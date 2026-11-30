@@ -50,6 +50,8 @@ func Parse(raw []byte) (*Message, error) {
 	// insurance against a nil-pointer panic on input nobody anticipated.
 	if env.Root != nil {
 		parseAddresses(m, env.Root.Header)
+		// Top-level headers only; an attached .eml's Received headers aren't this message's.
+		parseReceived(m, env.Root.Header)
 	}
 	parseAttachments(m, env)
 	return m, nil
