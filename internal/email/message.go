@@ -36,16 +36,6 @@ type ReceivedHop struct {
 	Raw   string // full header value, kept for the report
 }
 
-// AuthResult is one Authentication-Results header.
-type AuthResult struct {
-	AuthservID string // first token; identifies which server wrote the header
-	SPF        string // pass, fail, softfail, none, temperror, ...
-	DKIM       string
-	DMARC      string
-	Trusted    bool // true only if AuthservID matches the configured receiving server
-	Raw        string
-}
-
 // Attachment is the metadata kept for one attachment, inline or other non-body part.
 type Attachment struct {
 	Filename    string // as sent, decoded; may hold a path like ..\x.exe, so rules call filepath.Base

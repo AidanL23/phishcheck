@@ -1,0 +1,133 @@
+package email
+
+import (
+	"regexp"
+	"strings"
+)
+
+// AuthResult is one parsed Authentication-Results header (RFC 8601).
+// Rules only believe SPF/DKIM/DMARC when Trusted is true; trust is by authserv-id, not position.
+type AuthResult struct {
+	AuthservID string // e.g. "mx.google.com"; "" if missing
+	SPF        string // "pass", "fail", "softfail", ...; "" if absent
+	DKIM       string
+	DMARC      string
+	Trusted    bool
+	Raw        string // original value, used as evidence
+}
+
+// RFC 8601 allows whitespace around "=".
+var spacesAroundEquals = regexp.MustCompile(`\s*=\s*`)
+
+// Picks one result when a method repeats (e.g. several DKIM signatures).
+// "pass" wins: one valid signature is a DKIM pass; alignment is DMARC's job.
+var resultRank = map[string]int{
+	"pass": 7, "fail": 6, "softfail": 5, "neutral": 4,
+	"temperror": 3, "permerror": 2, "policy": 1, "none": 0,
+}
+
+// ParseAuthResults parses one header value. An empty trustedAuthserv trusts nothing.
+func ParseAuthResults(value, trustedAuthserv string) AuthResult {
+	ar := AuthResult{Raw: strings.TrimSpace(value)}
+
+	clauses := splitClauses(value)
+	if len(clauses) == 0 {
+		return ar
+	}
+
+	// Clause 0 is "authserv-id [version]"; drop the version.
+	if f := strings.Fields(clauses[0]); len(f) > 0 {
+		ar.AuthservID = f[0]
+	}
+
+	for _, clause := range clauses[1:] {
+		fields := strings.Fields(spacesAroundEquals.ReplaceAllString(clause, "="))
+		if len(fields) == 0 {
+			continue
+		}
+		// fields[0] is "method[/version]=result"; properties stay in Raw.
+		method, result, ok := strings.Cut(fields[0], "=")
+		if !ok {
+			continue // "none": no checks ran
+		}
+		method, _, _ = strings.Cut(method, "/")
+		result = strings.ToLower(result)
+
+		switch strings.ToLower(method) {
+		case "spf":
+			ar.SPF = better(ar.SPF, result)
+		case "dkim":
+			ar.DKIM = better(ar.DKIM, result)
+		case "dmarc":
+			ar.DMARC = better(ar.DMARC, result)
+		}
+	}
+
+	ar.Trusted = isTrustedAuthserv(ar.AuthservID, trustedAuthserv)
+	return ar
+}
+
+// Both must be non-empty, or a header with no authserv-id would match an unset config.
+func isTrustedAuthserv(id, trusted string) bool {
+	trusted = strings.TrimSpace(trusted)
+	return id != "" && trusted != "" && strings.EqualFold(id, trusted)
+}
+
+func better(current, next string) string {
+	if current == "" || resultRank[next] > resultRank[current] {
+		return next
+	}
+	return current
+}
+
+// splitClauses splits on ';', dropping (comments) and keeping "quoted strings" whole,
+// since both can contain ';' (e.g. Gmail's "spf=pass (google.com: domain of ...)").
+func splitClauses(value string) []string {
+	var (
+		clauses []string
+		cur     strings.Builder
+		depth   int // comments can nest
+		inQuote bool
+		escaped bool
+	)
+	for _, r := range value {
+		switch {
+		case escaped:
+			escaped = false
+			if depth == 0 {
+				cur.WriteRune(r)
+			}
+		case r == '\\' && (inQuote || depth > 0):
+			escaped = true
+			if depth == 0 {
+				cur.WriteRune(r)
+			}
+		case inQuote:
+			cur.WriteRune(r)
+			if r == '"' {
+				inQuote = false
+			}
+		case r == '(':
+			depth++
+		case r == ')' && depth > 0:
+			depth--
+			if depth == 0 {
+				cur.WriteRune(' ') // keep tokens around the comment apart
+			}
+		case depth > 0:
+			// inside a comment: drop
+		case r == '"':
+			inQuote = true
+			cur.WriteRune(r)
+		case r == ';':
+			clauses = append(clauses, strings.TrimSpace(cur.String())) // empty clause 0 = no authserv-id
+			cur.Reset()
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	if s := strings.TrimSpace(cur.String()); s != "" {
+		clauses = append(clauses, s)
+	}
+	return clauses
+}

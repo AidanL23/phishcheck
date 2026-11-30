@@ -18,9 +18,15 @@ var parser = enmime.NewParser(
 	enmime.MaxMIMEParts(500),
 )
 
+// Options carries the config values Parse needs. The caller fills it from config,
+// so the email package never imports internal/config.
+type Options struct {
+	TrustedAuthserv string // PHISHCHECK_TRUSTED_AUTHSERV; "" trusts no A-R header
+}
+
 // Parse turns raw .eml bytes into a Message. It errors only if the MIME
 // structure is unreadable; smaller problems go into ParseErrors.
-func Parse(raw []byte) (*Message, error) {
+func Parse(raw []byte, opts Options) (*Message, error) {
 	// Hash before parsing so even a failed parse can be traced to its file.
 	sum := sha256.Sum256(raw)
 	m := &Message{RawSHA256: hex.EncodeToString(sum[:])}
@@ -52,7 +58,16 @@ func Parse(raw []byte) (*Message, error) {
 		parseAddresses(m, env.Root.Header)
 		// Top-level headers only; an attached .eml's Received headers aren't this message's.
 		parseReceived(m, env.Root.Header)
+		// Same for A-R. Header order is kept for the report; trust is by authserv-id only.
+		for _, v := range env.Root.Header.Values("Authentication-Results") {
+			ar := ParseAuthResults(v, opts.TrustedAuthserv)
+			if ar.AuthservID == "" {
+				m.addParseError("Authentication-Results: missing authserv-id: %s", clip(ar.Raw))
+			}
+			m.AuthResults = append(m.AuthResults, ar)
+		}
 	}
+
 	parseAttachments(m, env)
 	return m, nil
 }
