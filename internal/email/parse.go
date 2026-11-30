@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/jhillyerd/enmime/v2"
 )
@@ -45,6 +46,27 @@ func Parse(raw []byte) (*Message, error) {
 		m.ParseErrors = append(m.ParseErrors, e.Error())
 	}
 
-	// From, Reply-To, Received, Authentication-Results and attachments come next.
+	// Root is non-nil whenever ReadEnvelope succeeds; the check is cheap
+	// insurance against a nil-pointer panic on input nobody anticipated.
+	if env.Root != nil {
+		parseAddresses(m, env.Root.Header)
+	}
 	return m, nil
+}
+
+// addParseError records a non-fatal problem, reported as INFO.
+// ToValidUTF8 keeps proto.Marshal from failing.
+func (m *Message) addParseError(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	m.ParseErrors = append(m.ParseErrors, strings.ToValidUTF8(msg, "\uFFFD"))
+}
+
+// clip truncates and quotes a header for an error message; %q escapes bad
+// bytes and control characters.
+func clip(s string) string {
+	const limit = 200
+	if len(s) > limit {
+		s = s[:limit] + "..."
+	}
+	return fmt.Sprintf("%q", s)
 }

@@ -18,9 +18,11 @@ type Message struct {
 
 // Address is one parsed mailbox from From or Reply-To.
 type Address struct {
-	Name    string // display name, decoded; empty if none
-	Address string // local@domain; empty if the header failed to parse
-	Raw     string // header value as received, kept as evidence
+	Name             string // display name, decoded; empty if none
+	Address          string // local@domain; empty if the header failed to parse
+	Domain           string // lowercased part after the last '@'; Day 5 looks this up in DNS
+	RegisteredDomain string // eTLD+1 of Domain; empty means unknown, so never treat two empties as a match
+	Raw              string // header value as received (invalid UTF-8 replaced), kept as evidence
 }
 
 // ReceivedHop is one Received header, split into fields but not validated.
