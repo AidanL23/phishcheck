@@ -46,10 +46,11 @@ type AuthResult struct {
 	Raw        string
 }
 
-// Attachment is the metadata kept for one attachment or inline part.
+// Attachment is the metadata kept for one attachment, inline or other non-body part.
 type Attachment struct {
-	Filename    string
-	ContentType string
+	Filename    string // as sent, decoded; may hold a path like ..\x.exe, so rules call filepath.Base
+	ContentType string // declared type without parameters, e.g. application/pdf
 	Size        int64  // bytes after transfer decoding
-	SHA256      string // hex; the only trace of the content we keep
+	SHA256      string // hex; what an analyst searches VirusTotal or the EDR for
+	Magic       []byte // first 8 bytes only, for Day 4's content-mismatch rule
 }

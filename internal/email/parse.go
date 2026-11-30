@@ -51,6 +51,7 @@ func Parse(raw []byte) (*Message, error) {
 	if env.Root != nil {
 		parseAddresses(m, env.Root.Header)
 	}
+	parseAttachments(m, env)
 	return m, nil
 }
 
