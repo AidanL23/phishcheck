@@ -1,0 +1,115 @@
+package rules
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+
+	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
+	"github.com/AidanL23/phishcheck/internal/email"
+)
+
+// Sender rules: what the From and Reply-To headers claim about who sent the mail.
+
+// replyToMismatch fires when a reply would go to a different organization
+// than the one the mail claims to be from: the classic BEC and invoice-fraud setup.
+type replyToMismatch struct{}
+
+func (replyToMismatch) ID() string { return "REPLY_TO_MISMATCH" }
+
+func (r replyToMismatch) Check(_ context.Context, m *email.Message) []Finding {
+	// An unknown From domain can't be compared; ParseErrors already reports why.
+	if m.From == nil || m.From.RegisteredDomain == "" {
+		return nil
+	}
+	var out []Finding
+	// Every Reply-To, so a matching first address can't hide a second one.
+	for _, rt := range m.ReplyTo {
+		// Empty means unknown, and unknown is not evidence of a mismatch.
+		if rt.RegisteredDomain == "" || rt.RegisteredDomain == m.From.RegisteredDomain {
+			continue
+		}
+		out = append(out, Finding{
+			RuleID:      r.ID(),
+			Severity:    pb.Severity_SEVERITY_MEDIUM,
+			Description: "Reply-To goes to a different domain than From, so replies reach someone else",
+			Evidence:    fmt.Sprintf("From: %s; Reply-To: %s", m.From.Address, rt.Address),
+		})
+	}
+	return out
+}
+
+// displayNameEmbeddedAddress fires on `"john@paypal.com" <x@evil.net>`: many
+// mail clients show only the name, so the reader sees the fake address.
+type displayNameEmbeddedAddress struct{}
+
+func (displayNameEmbeddedAddress) ID() string { return "DISPLAY_NAME_EMBEDDED_ADDRESS" }
+
+// embeddedDomain finds "@domain" in a display name. \p{L} so a Unicode domain
+// like "@раураl.com" is caught too; the local part isn't needed.
+var embeddedDomain = regexp.MustCompile(`@((?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+)`)
+
+func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) []Finding {
+	// Only From: it's the name the reader sees. No real domain, nothing to compare.
+	if m.From == nil || m.From.Name == "" || m.From.RegisteredDomain == "" {
+		return nil
+	}
+	var out []Finding
+	// visible() first, so "john＠paypal.com" (fullwidth @) still matches.
+	for _, match := range embeddedDomain.FindAllStringSubmatch(strings.ToLower(visible(m.From.Name)), -1) {
+		claimed, err := email.RegisteredDomain(match[1])
+		if err != nil {
+			claimed = match[1] // not a registrable domain; compare it as written
+		}
+		// Same domain is legitimate: Outlook sends "jane@x.com" <jane@x.com>.
+		if claimed == m.From.RegisteredDomain {
+			continue
+		}
+		out = append(out, Finding{
+			RuleID:      r.ID(),
+			Severity:    pb.Severity_SEVERITY_HIGH,
+			Description: "Display name contains an email address from a different domain than the real sender",
+			Evidence:    fromEvidence(m.From),
+		})
+		break // one finding per header; the evidence would be identical anyway
+	}
+	return out
+}
+
+// displayNameBrandMismatch fires on `"PayPal Support" <alerts@secure-login.net>`:
+// the name claims a brand from brands.go, the address isn't one of its domains.
+type displayNameBrandMismatch struct{}
+
+func (displayNameBrandMismatch) ID() string { return "DISPLAY_NAME_BRAND_MISMATCH" }
+
+func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []Finding {
+	// Address == "" means From failed to parse: there's no real sender to judge.
+	// An empty RegisteredDomain (e.g. an IP literal) still fires, since it
+	// can't be the brand's domain.
+	if m.From == nil || m.From.Name == "" || m.From.Address == "" {
+		return nil
+	}
+	var out []Finding
+	for _, b := range brandsInName(m.From.Name) {
+		if b.ownsDomain(m.From.RegisteredDomain) {
+			continue
+		}
+		out = append(out, Finding{
+			RuleID:      r.ID(),
+			Severity:    pb.Severity_SEVERITY_MEDIUM,
+			Description: "Display name names a well-known brand, but the address is not one of that brand's domains",
+			// Brand in the evidence: "PayPal via DocuSign" gives two findings,
+			// and dedupe would merge them if the evidence were the same.
+			Evidence: fmt.Sprintf("%s (brand: %s)", fromEvidence(m.From), b.Name),
+		})
+	}
+	return out
+}
+
+// fromEvidence shows From as `"Name" <address>`. %q escapes control and
+// invisible characters, so a zero-width space shows up as \u200b instead of
+// hiding the trick from the analyst.
+func fromEvidence(a *email.Address) string {
+	return fmt.Sprintf("%q <%s>", a.Name, a.Address)
+}

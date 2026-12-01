@@ -6,6 +6,8 @@ package rules
 func All() []Rule {
 	// A fresh slice per call, so no caller can change another's rule list.
 	return []Rule{
-		// Header rules (§3.6) go here first.
+		replyToMismatch{},
+		displayNameEmbeddedAddress{},
+		displayNameBrandMismatch{},
 	}
 }
