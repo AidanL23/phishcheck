@@ -1,0 +1,121 @@
+package rules
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
+	"github.com/AidanL23/phishcheck/internal/email"
+)
+
+// Auth rules: what Authentication-Results headers say about SPF, DKIM and DMARC.
+// Only a header whose authserv-id matches PHISHCHECK_TRUSTED_AUTHSERV is
+// believed; anyone can add an A-R header claiming "pass" before the mail
+// reaches your server.
+
+// authFail fires when a trusted header reports a failing result for one
+// method. The three fail rules differ only in data, so they share this type.
+type authFail struct {
+	id     string
+	sev    pb.Severity
+	desc   string
+	result func(email.AuthResult) string // picks this rule's method from the parsed header
+	fails  []string                      // results that count as failing; anything else stays quiet
+}
+
+func (r authFail) ID() string { return r.id }
+
+func (r authFail) Check(_ context.Context, m *email.Message) []Finding {
+	var out []Finding
+	for _, ar := range m.AuthResults {
+		if !ar.Trusted || !slices.Contains(r.fails, r.result(ar)) {
+			continue
+		}
+		out = append(out, Finding{
+			RuleID:      r.id,
+			Severity:    r.sev,
+			Description: r.desc,
+			Evidence:    arEvidence(ar),
+		})
+	}
+	return out
+}
+
+// DMARC fail is HIGH: the From domain's owner published a policy and this
+// mail broke it. temperror/permerror are not fails, since they say nothing about the sender.
+var authDMARCFail = authFail{
+	id:     "AUTH_DMARC_FAIL",
+	sev:    pb.Severity_SEVERITY_HIGH,
+	desc:   "Trusted Authentication-Results reports DMARC fail: the From domain did not authorize this mail",
+	result: func(ar email.AuthResult) string { return ar.DMARC },
+	fails:  []string{"fail"},
+}
+
+// softfail counts: it's the domain owner saying "probably not us".
+var authSPFFail = authFail{
+	id:     "AUTH_SPF_FAIL",
+	sev:    pb.Severity_SEVERITY_MEDIUM,
+	desc:   "Trusted Authentication-Results reports SPF fail or softfail: the sending server is not allowed to send for this domain",
+	result: func(ar email.AuthResult) string { return ar.SPF },
+	fails:  []string{"fail", "softfail"},
+}
+
+// The parser already keeps "pass" if any signature passed, so "fail" here
+// means no DKIM signature on the mail verified.
+var authDKIMFail = authFail{
+	id:     "AUTH_DKIM_FAIL",
+	sev:    pb.Severity_SEVERITY_MEDIUM,
+	desc:   "Trusted Authentication-Results reports DKIM fail: the signature did not verify, so the mail may have been altered or forged",
+	result: func(ar email.AuthResult) string { return ar.DKIM },
+	fails:  []string{"fail"},
+}
+
+// authResultsUntrusted reports each A-R header the analyzer did not believe,
+// with its claims as evidence, so an analyst sees a forged "dmarc=pass" instead
+// of it silently vanishing. INFO: an untrusted header is normal (every hop can
+// add one), so it never adds to the score.
+type authResultsUntrusted struct{}
+
+func (authResultsUntrusted) ID() string { return "AUTH_RESULTS_UNTRUSTED" }
+
+func (r authResultsUntrusted) Check(_ context.Context, m *email.Message) []Finding {
+	var out []Finding
+	for _, ar := range m.AuthResults {
+		if ar.Trusted {
+			continue
+		}
+		out = append(out, Finding{
+			RuleID:      r.ID(),
+			Severity:    pb.Severity_SEVERITY_INFO,
+			Description: "Authentication-Results header not from the trusted server; its SPF/DKIM/DMARC claims were ignored",
+			Evidence:    arEvidence(ar),
+		})
+	}
+	return out
+}
+
+// authResultsMissing notes that no server recorded any SPF/DKIM/DMARC result,
+// so the auth rules had nothing to check. INFO, not evidence of phishing:
+// mail exported from some clients simply has no such header.
+type authResultsMissing struct{}
+
+func (authResultsMissing) ID() string { return "AUTH_RESULTS_MISSING" }
+
+func (r authResultsMissing) Check(_ context.Context, m *email.Message) []Finding {
+	if len(m.AuthResults) > 0 {
+		return nil
+	}
+	return []Finding{{
+		RuleID:      r.ID(),
+		Severity:    pb.Severity_SEVERITY_INFO,
+		Description: "No Authentication-Results header, so SPF, DKIM and DMARC could not be checked",
+		Evidence:    "no Authentication-Results header", // fixed text so the report line isn't blank
+	}}
+}
+
+// arEvidence is the header as received. ToValidUTF8 because the parser keeps
+// Raw byte-for-byte, and invalid UTF-8 in a proto string fails proto.Marshal on Day 5.
+func arEvidence(ar email.AuthResult) string {
+	return strings.ToValidUTF8(ar.Raw, "\uFFFD")
+}
