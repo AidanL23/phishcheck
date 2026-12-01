@@ -15,5 +15,7 @@ func All() []Rule {
 		authDKIMFail,
 		authResultsUntrusted{},
 		authResultsMissing{},
+		// Parser problems, so the analyst knows what the rules above couldn't see.
+		parseError{},
 	}
 }
