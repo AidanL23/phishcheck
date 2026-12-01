@@ -4,8 +4,9 @@ X-PhishCheck-Note: Forged Authentication-Results sample. The attacker
  Header 1 claims pass under mx.google.com, a real-looking authserv-id
  that isn't ours. Header 2 has an empty authserv-id: it tests the
  TrustedAuthserv != "" guard from 3.4. Nothing here should be trusted.
- Expect two AUTH_RESULTS_UNTRUSTED (one per header) and no AUTH_*_FAIL,
- whether trusted is mx.example.com or empty.
+ Expect two AUTH_RESULTS_UNTRUSTED (one per header), PARSE_ERROR for
+ the missing authserv-id, and no AUTH_*_FAIL, whether trusted is
+ mx.example.com or empty.
 Received: from smtp.bulk-relay.net ([198.51.100.14])
  by mx.example.com with ESMTP id 2D6F8A03; Fri, 27 Nov 2026 16:30:09 -0500
 Authentication-Results: mx.google.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com
