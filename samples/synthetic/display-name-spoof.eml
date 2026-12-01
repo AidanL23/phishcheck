@@ -1,0 +1,22 @@
+X-PhishCheck-Note: Display-name spoof sample. The display name is a full
+ PayPal address, but the real sender is account-alerts-center.net. The
+ attacker owns that domain, so SPF/DKIM/DMARC all pass. Auth vouches
+ for the real domain, not the name a mail client shows, which is why the
+ display-name rules exist. Expect DISPLAY_NAME_EMBEDDED_ADDRESS and
+ DISPLAY_NAME_BRAND_MISMATCH (the name contains "paypal").
+Received: from mta7.account-alerts-center.net (mta7.account-alerts-center.net [198.51.100.77])
+ by mx.example.com with ESMTPS id 9C3E0B12; Wed, 25 Nov 2026 08:41:37 -0500
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=account-alerts-center.net; dkim=pass header.d=account-alerts-center.net; dmarc=pass header.from=account-alerts-center.net
+From: "service@paypal.com" <noreply@account-alerts-center.net>
+To: user@example.com
+Subject: Your account access has been limited
+Date: Wed, 25 Nov 2026 08:41:30 -0500
+Message-ID: <a7f3c2e1.9C3E0B12@account-alerts-center.net>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+We noticed unusual activity on your account and limited some features.
+Reply to this message with the email address on your account to begin
+the review.
+
+Case ID: PP-L-482-117-903
