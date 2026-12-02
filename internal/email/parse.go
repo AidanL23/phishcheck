@@ -47,8 +47,13 @@ func Parse(raw []byte, opts Options) (*Message, error) {
 		m.HTMLParts = append(m.HTMLParts, env.HTML)
 	}
 
-	// Problems enmime recovered from, e.g. "[W] Plain Text from HTML: ...".
+	// Problems enmime recovered from, e.g. "[W] Malformed Base64: ...".
 	for _, e := range env.Errors {
+		// enmime adds this to every HTML-only email, even with text conversion
+		// off. It describes a normal message, not a parse problem.
+		if e.Name == enmime.ErrorPlainTextFromHTML && !e.Severe {
+			continue
+		}
 		m.ParseErrors = append(m.ParseErrors, e.Error())
 	}
 
