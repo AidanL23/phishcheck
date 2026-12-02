@@ -114,8 +114,9 @@ func (r authResultsMissing) Check(_ context.Context, m *email.Message) []Finding
 	}}
 }
 
-// arEvidence is the header as received. ToValidUTF8 because the parser keeps
-// Raw byte-for-byte, and invalid UTF-8 in a proto string fails proto.Marshal on Day 5.
+// arEvidence is the header as received. Parse already makes Raw valid UTF-8;
+// ToValidUTF8 repeats it so evidence from a hand-built Message is safe too,
+// since invalid UTF-8 in a proto string fails proto.Marshal on Day 5.
 func arEvidence(ar email.AuthResult) string {
 	return strings.ToValidUTF8(ar.Raw, "\uFFFD")
 }
