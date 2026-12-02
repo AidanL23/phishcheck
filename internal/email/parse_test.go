@@ -1,6 +1,7 @@
 package email
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -35,5 +36,13 @@ func TestParseSkipsPlainTextFromHTML(t *testing.T) {
 		if strings.Contains(e, "Plain Text from HTML") {
 			t.Errorf("unexpected ParseError: %s", e)
 		}
+	}
+}
+
+func TestDedupe(t *testing.T) {
+	got := dedupe([]string{"a", "b", "a", "c", "b"})
+	want := []string{"a", "b", "c"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("dedupe = %q, want %q", got, want)
 	}
 }

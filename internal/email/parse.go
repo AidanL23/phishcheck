@@ -81,6 +81,9 @@ func Parse(raw []byte, opts Options) (*Message, error) {
 	for _, p := range m.stringFields() {
 		*p = strings.ToValidUTF8(*p, "\uFFFD")
 	}
+	// After the clean-up, so strings that only became equal once cleaned
+	// are also merged. The PARSE_ERROR cap then counts distinct errors.
+	m.ParseErrors = dedupe(m.ParseErrors)
 	return m, nil
 }
 
@@ -99,4 +102,19 @@ func clip(s string) string {
 		s = s[:limit] + "..."
 	}
 	return fmt.Sprintf("%q", s)
+}
+
+// dedupe keeps the first copy of each string, in order. It reuses ss's
+// backing array, which is fine because Parse owns ParseErrors.
+func dedupe(ss []string) []string {
+	seen := make(map[string]struct{}, len(ss))
+	out := ss[:0]
+	for _, s := range ss {
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
 }
