@@ -1,0 +1,100 @@
+// Package email turns a raw .eml into a neutral Message that rules can inspect.
+package email
+
+// Message is everything the rules are allowed to see. Rules never touch raw
+// bytes or MIME, so a rule test can build a Message literal by hand.
+// Parse guarantees every string field is valid UTF-8 (see stringFields).
+type Message struct {
+	From        *Address      // nil if there is no From header
+	ReplyTo     []*Address    // empty if there is no Reply-To header
+	Subject     string        // encoded-words decoded
+	Received    []ReceivedHop // header order: index 0 is the most recent hop
+	AuthResults []AuthResult  // one per Authentication-Results header, header order
+	TextParts   []string      // decoded text/plain bodies
+	HTMLParts   []string      // decoded text/html bodies
+	Attachments []Attachment  // metadata only; content bytes are never kept
+	ParseErrors []string      // non-fatal problems, surfaced as INFO findings
+	RawSHA256   string        // hex SHA-256 of the exact bytes submitted
+}
+
+// Address is one parsed mailbox from From or Reply-To.
+type Address struct {
+	Name             string // display name, decoded; empty if none
+	Address          string // local@domain; empty if the header failed to parse
+	Domain           string // lowercased part after the last '@'; Day 5 looks this up in DNS
+	RegisteredDomain string // eTLD+1 of Domain; empty means unknown, so never treat two empties as a match
+	Raw              string // header value as received, kept as evidence
+}
+
+// ReceivedHop is one Received header, split into fields but not validated.
+type ReceivedHop struct {
+	Index int    // 0 = most recent hop
+	From  string // host after "from"
+	By    string // host after "by"
+	With  string // protocol after "with"
+	IP    string // bracketed IP, if present
+	Date  string // text after the last ';'
+	Raw   string // full header value, kept for the report
+}
+
+// Attachment is the metadata kept for one attachment, inline or other non-body part.
+type Attachment struct {
+	Filename    string // as sent, decoded; may hold a path like ..\x.exe, so rules call filepath.Base
+	ContentType string // declared type without parameters, e.g. application/pdf
+	Size        int64  // bytes after transfer decoding
+	SHA256      string // hex; what an analyst searches VirusTotal or the EDR for
+	Magic       []byte // first 8 bytes only, for Day 4's content-mismatch rule
+}
+
+// stringFields returns a pointer to every string in m, including nested
+// structs and slice elements. Parse runs strings.ToValidUTF8 over all of them,
+// so this list is the single place that guarantees valid UTF-8 for the report.
+// TestStringFieldsCoversEveryString fails if a string field is added to
+// Message (or a nested struct) without being listed here.
+func (m *Message) stringFields() []*string {
+	ps := []*string{&m.Subject, &m.RawSHA256}
+	if m.From != nil {
+		ps = append(ps, m.From.stringFields()...)
+	}
+	for _, a := range m.ReplyTo {
+		if a != nil { // the slice holds pointers, so a nil entry is possible
+			ps = append(ps, a.stringFields()...)
+		}
+	}
+	// Index with i rather than "for _, h := range": h would be a copy, and
+	// &h.Raw would point at the copy, not the hop stored in m.
+	for i := range m.Received {
+		ps = append(ps, m.Received[i].stringFields()...)
+	}
+	for i := range m.AuthResults {
+		ps = append(ps, m.AuthResults[i].stringFields()...)
+	}
+	for i := range m.Attachments {
+		ps = append(ps, m.Attachments[i].stringFields()...)
+	}
+	for i := range m.TextParts {
+		ps = append(ps, &m.TextParts[i])
+	}
+	for i := range m.HTMLParts {
+		ps = append(ps, &m.HTMLParts[i])
+	}
+	for i := range m.ParseErrors {
+		ps = append(ps, &m.ParseErrors[i])
+	}
+	return ps
+}
+
+func (a *Address) stringFields() []*string {
+	return []*string{&a.Name, &a.Address, &a.Domain, &a.RegisteredDomain, &a.Raw}
+}
+
+// Index is an int, so it is not listed.
+func (h *ReceivedHop) stringFields() []*string {
+	return []*string{&h.From, &h.By, &h.With, &h.IP, &h.Date, &h.Raw}
+}
+
+// Size is an int64 and Magic is []byte (proto bytes, not a string), so
+// neither is listed.
+func (at *Attachment) stringFields() []*string {
+	return []*string{&at.Filename, &at.ContentType, &at.SHA256}
+}

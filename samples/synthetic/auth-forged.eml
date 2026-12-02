@@ -1,0 +1,26 @@
+X-PhishCheck-Note: Forged Authentication-Results sample. The attacker
+ added both A-R headers before sending, which is why they sit below the
+ receiving MTA's Received hop. That MTA added no A-R of its own.
+ Header 1 claims pass under mx.google.com, a real-looking authserv-id
+ that isn't ours. Header 2 has an empty authserv-id: it tests the
+ TrustedAuthserv != "" guard from 3.4. Nothing here should be trusted.
+ Expect two AUTH_RESULTS_UNTRUSTED (one per header), PARSE_ERROR for
+ the missing authserv-id, and no AUTH_*_FAIL, whether trusted is
+ mx.example.com or empty.
+Received: from smtp.bulk-relay.net ([198.51.100.14])
+ by mx.example.com with ESMTP id 2D6F8A03; Fri, 27 Nov 2026 16:30:09 -0500
+Authentication-Results: mx.google.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com
+Authentication-Results: ; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com
+From: "Example HR" <hr@example.com>
+To: user@example.com
+Subject: Confirm your direct deposit before Friday's payroll run
+Date: Fri, 27 Nov 2026 16:30:02 -0500
+Message-ID: <2D6F8A03.20261127213002@example.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Payroll is moving to a new provider this cycle. To avoid a delayed
+deposit, reply with your employee ID and the last four digits of the
+account your pay goes to.
+
+Example HR

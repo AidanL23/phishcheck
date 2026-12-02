@@ -1,0 +1,23 @@
+X-PhishCheck-Note: Auth-fail sample (direct spoof of the recipient's own
+ domain). Sent from an IP example.com does not authorize, with a DKIM
+ signature copied from real mail, so its body hash fails. It was delivered
+ because example.com's DMARC policy is p=none (monitor only). The
+ parenthetical comments are deliberate: Gmail and Microsoft both add them.
+ Trusted: expect AUTH_DMARC_FAIL, AUTH_SPF_FAIL, AUTH_DKIM_FAIL.
+ Untrusted: expect only AUTH_RESULTS_UNTRUSTED.
+Received: from desk-relay.example-support.net ([198.51.100.200])
+ by mx.example.com with ESMTP id 71B8D4E9; Thu, 26 Nov 2026 10:15:52 -0500
+Authentication-Results: mx.example.com; spf=fail (domain of example.com does not designate 198.51.100.200 as permitted sender) smtp.mailfrom=example.com; dkim=fail (body hash did not verify) header.d=example.com; dmarc=fail (p=NONE sp=NONE dis=NONE) header.from=example.com
+From: "Example IT Service Desk" <it-servicedesk@example.com>
+To: user@example.com
+Subject: Action required: mailbox storage limit reached
+Date: Thu, 26 Nov 2026 10:15:47 -0500
+Message-ID: <71B8D4E9.20261126151547@example.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Your mailbox has reached 98% of its storage limit. Incoming mail will be
+held after 5:00 PM today. Reply with your username and the best number
+to reach you, and the Service Desk will raise your quota.
+
+Example IT Service Desk

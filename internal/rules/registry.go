@@ -1,0 +1,21 @@
+package rules
+
+// All returns every rule in the order they run. Report order is decided at
+// assembly (Day 5 sorts by severity, then rule ID), so order here is only for
+// reading. A new rule does nothing until it's listed here.
+func All() []Rule {
+	// A fresh slice per call, so no caller can change another's rule list.
+	return []Rule{
+		replyToMismatch{},
+		displayNameEmbeddedAddress{},
+		displayNameBrandMismatch{},
+		// Header rules (§3.6): Authentication-Results.
+		authDMARCFail,
+		authSPFFail,
+		authDKIMFail,
+		authResultsUntrusted{},
+		authResultsMissing{},
+		// Parser problems, so the analyst knows what the rules above couldn't see.
+		parseError{},
+	}
+}

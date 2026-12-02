@@ -1,0 +1,26 @@
+X-PhishCheck-Note: REPLY_TO_MISMATCH sample (BEC invoice redirect).
+ From is the vendor's real domain; Reply-To is a free-mail inbox the
+ attacker controls. Auth passes on purpose: the vendor mailbox is
+ compromised, so SPF/DKIM/DMARC prove nothing. With mx.example.com
+ trusted, REPLY_TO_MISMATCH should be the only header finding.
+Received: from mail.northwind-supply.com (mail.northwind-supply.com [203.0.113.25])
+ by mx.example.com with ESMTPS id 4F2A91C0; Tue, 24 Nov 2026 14:02:11 -0500
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=northwind-supply.com; dkim=pass header.d=northwind-supply.com; dmarc=pass header.from=northwind-supply.com
+From: "Dana Whitfield" <dana.whitfield@northwind-supply.com>
+Reply-To: "Dana Whitfield" <northwind.ap.dept@gmail.com>
+To: accounts.payable@example.com
+Subject: Updated remittance details for INV-20931
+Date: Tue, 24 Nov 2026 14:02:05 -0500
+Message-ID: <20261124190205.4F2A91C0@northwind-supply.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hi,
+
+Our bank details changed this month. Please hold payment on INV-20931
+until you receive the new remittance form. Reply to this email and I will
+send it over today.
+
+Thanks,
+Dana Whitfield
+Accounts Receivable, Northwind Supply

@@ -1,0 +1,120 @@
+package email
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strings"
+
+	"github.com/jhillyerd/enmime/v2"
+)
+
+// parser is shared by all workers; ReadEnvelope never mutates it.
+var parser = enmime.NewParser(
+	// Don't convert HTML to text, or Day 4 extracts HTML links twice.
+	enmime.DisableTextConversion(true),
+	// Real mail has a few parts; thousands is a resource-exhaustion attempt.
+	enmime.MaxMIMEParts(500),
+)
+
+// Options carries the config values Parse needs. The caller fills it from config,
+// so the email package never imports internal/config.
+type Options struct {
+	TrustedAuthserv string // PHISHCHECK_TRUSTED_AUTHSERV; "" trusts no A-R header
+}
+
+// Parse turns raw .eml bytes into a Message. It errors only if the MIME
+// structure is unreadable; smaller problems go into ParseErrors.
+func Parse(raw []byte, opts Options) (*Message, error) {
+	// Hash before parsing so even a failed parse can be traced to its file.
+	sum := sha256.Sum256(raw)
+	m := &Message{RawSHA256: hex.EncodeToString(sum[:])}
+
+	env, err := parser.ReadEnvelope(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("email: parse %s: %w", m.RawSHA256[:12], err)
+	}
+
+	// GetHeader decodes encoded-words (=?UTF-8?B?...?=).
+	m.Subject = env.GetHeader("Subject")
+
+	// Bodies arrive decoded. Skip empties so len()==0 means "no body".
+	if env.Text != "" {
+		m.TextParts = append(m.TextParts, env.Text)
+	}
+	if env.HTML != "" {
+		m.HTMLParts = append(m.HTMLParts, env.HTML)
+	}
+
+	// Problems enmime recovered from, e.g. "[W] Malformed Base64: ...".
+	for _, e := range env.Errors {
+		// enmime adds this to every HTML-only email, even with text conversion
+		// off. It describes a normal message, not a parse problem.
+		if e.Name == enmime.ErrorPlainTextFromHTML && !e.Severe {
+			continue
+		}
+		m.ParseErrors = append(m.ParseErrors, e.Error())
+	}
+
+	// Root is non-nil whenever ReadEnvelope succeeds; the check is cheap
+	// insurance against a nil-pointer panic on input nobody anticipated.
+	if env.Root != nil {
+		parseAddresses(m, env.Root.Header)
+		// Top-level headers only; an attached .eml's Received headers aren't this message's.
+		parseReceived(m, env.Root.Header)
+		// Same for A-R. Header order is kept for the report; trust is by authserv-id only.
+		for _, v := range env.Root.Header.Values("Authentication-Results") {
+			ar := ParseAuthResults(v, opts.TrustedAuthserv)
+			if ar.AuthservID == "" {
+				m.addParseError("Authentication-Results: missing authserv-id: %s", clip(ar.Raw))
+			}
+			m.AuthResults = append(m.AuthResults, ar)
+		}
+	}
+
+	parseAttachments(m, env)
+
+	// Last step: guarantee every string is valid UTF-8 so proto.Marshal can't
+	// fail on this email. Must stay the final step; anything appended after
+	// this loop would bypass it.
+	for _, p := range m.stringFields() {
+		*p = strings.ToValidUTF8(*p, "\uFFFD")
+	}
+	// After the clean-up, so strings that only became equal once cleaned
+	// are also merged. The PARSE_ERROR cap then counts distinct errors.
+	m.ParseErrors = dedupe(m.ParseErrors)
+	return m, nil
+}
+
+// addParseError records a non-fatal problem, reported as INFO.
+// ToValidUTF8 keeps proto.Marshal from failing.
+func (m *Message) addParseError(format string, args ...any) {
+	msg := fmt.Sprintf(format, args...)
+	m.ParseErrors = append(m.ParseErrors, strings.ToValidUTF8(msg, "\uFFFD"))
+}
+
+// clip truncates and quotes a header for an error message; %q escapes bad
+// bytes and control characters.
+func clip(s string) string {
+	const limit = 200
+	if len(s) > limit {
+		s = s[:limit] + "..."
+	}
+	return fmt.Sprintf("%q", s)
+}
+
+// dedupe keeps the first copy of each string, in order. It reuses ss's
+// backing array, which is fine because Parse owns ParseErrors.
+func dedupe(ss []string) []string {
+	seen := make(map[string]struct{}, len(ss))
+	out := ss[:0]
+	for _, s := range ss {
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}

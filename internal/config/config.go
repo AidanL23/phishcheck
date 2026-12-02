@@ -12,11 +12,15 @@ import (
 
 // Config holds every setting the API and worker read at startup.
 type Config struct {
-	GRPCAddr        string        // PHISHCHECK_GRPC_ADDR
-	RedisAddr       string        // REDIS_ADDR
-	RedisPassword   string        // REDIS_PASSWORD; never logged
-	MaxEmailBytes   int64         // PHISHCHECK_MAX_EMAIL_BYTES
-	TTL             time.Duration // PHISHCHECK_TTL
+	GRPCAddr      string        // PHISHCHECK_GRPC_ADDR
+	RedisAddr     string        // REDIS_ADDR
+	RedisPassword string        // REDIS_PASSWORD; never logged
+	MaxEmailBytes int64         // PHISHCHECK_MAX_EMAIL_BYTES
+	TTL           time.Duration // PHISHCHECK_TTL
+	// TrustedAuthserv is the authserv-id of the receiving MTA. Trusting it is
+	// only safe if that MTA strips inbound Authentication-Results headers that
+	// carry its own authserv-id (RFC 8601 §5); otherwise an attacker can forge
+	// a "pass" header with that ID and it will be trusted.
 	TrustedAuthserv string        // PHISHCHECK_TRUSTED_AUTHSERV; empty means trust nothing
 	DNSTimeout      time.Duration // PHISHCHECK_DNS_TIMEOUT
 	DebugSleep      time.Duration // PHISHCHECK_DEBUG_SLEEP; demo only, 0 = off
