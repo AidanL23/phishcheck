@@ -34,7 +34,7 @@ func parseReceived(m *Message, h textproto.MIMEHeader) {
 // parseHop splits "from X (rdns [ip]) by Y with Z id N; date".
 // Missing parts stay "" and are not errors.
 func parseHop(m *Message, index int, raw string) ReceivedHop {
-	// Every field is a substring of s, so all are valid UTF-8 for proto.
+	// UTF-8 for proto is guaranteed once, at the end of Parse (see Message.stringFields).
 	s := strings.ToValidUTF8(raw, "\uFFFD")
 	hop := ReceivedHop{Index: index, Raw: s}
 

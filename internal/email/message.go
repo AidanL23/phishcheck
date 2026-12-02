@@ -3,14 +3,15 @@ package email
 
 // Message is everything the rules are allowed to see. Rules never touch raw
 // bytes or MIME, so a rule test can build a Message literal by hand.
+// Parse guarantees every string field is valid UTF-8 (see stringFields).
 type Message struct {
 	From        *Address      // nil if there is no From header
 	ReplyTo     []*Address    // empty if there is no Reply-To header
-	Subject     string        // encoded-words decoded to UTF-8
+	Subject     string        // encoded-words decoded
 	Received    []ReceivedHop // header order: index 0 is the most recent hop
 	AuthResults []AuthResult  // one per Authentication-Results header, header order
-	TextParts   []string      // decoded text/plain bodies, UTF-8
-	HTMLParts   []string      // decoded text/html bodies, UTF-8
+	TextParts   []string      // decoded text/plain bodies
+	HTMLParts   []string      // decoded text/html bodies
 	Attachments []Attachment  // metadata only; content bytes are never kept
 	ParseErrors []string      // non-fatal problems, surfaced as INFO findings
 	RawSHA256   string        // hex SHA-256 of the exact bytes submitted
@@ -22,7 +23,7 @@ type Address struct {
 	Address          string // local@domain; empty if the header failed to parse
 	Domain           string // lowercased part after the last '@'; Day 5 looks this up in DNS
 	RegisteredDomain string // eTLD+1 of Domain; empty means unknown, so never treat two empties as a match
-	Raw              string // header value as received (invalid UTF-8 replaced), kept as evidence
+	Raw              string // header value as received, kept as evidence
 }
 
 // ReceivedHop is one Received header, split into fields but not validated.

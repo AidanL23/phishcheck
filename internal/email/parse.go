@@ -36,10 +36,10 @@ func Parse(raw []byte, opts Options) (*Message, error) {
 		return nil, fmt.Errorf("email: parse %s: %w", m.RawSHA256[:12], err)
 	}
 
-	// GetHeader decodes encoded-words (=?UTF-8?B?...?=) to UTF-8.
+	// GetHeader decodes encoded-words (=?UTF-8?B?...?=).
 	m.Subject = env.GetHeader("Subject")
 
-	// Bodies arrive decoded and in UTF-8. Skip empties so len()==0 means "no body".
+	// Bodies arrive decoded. Skip empties so len()==0 means "no body".
 	if env.Text != "" {
 		m.TextParts = append(m.TextParts, env.Text)
 	}
