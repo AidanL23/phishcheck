@@ -69,6 +69,13 @@ func Parse(raw []byte, opts Options) (*Message, error) {
 	}
 
 	parseAttachments(m, env)
+
+	// Last step: guarantee every string is valid UTF-8 so proto.Marshal can't
+	// fail on this email. Must stay the final step; anything appended after
+	// this loop would bypass it.
+	for _, p := range m.stringFields() {
+		*p = strings.ToValidUTF8(*p, "\uFFFD")
+	}
 	return m, nil
 }
 

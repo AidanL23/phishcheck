@@ -16,6 +16,12 @@ type AuthResult struct {
 	Raw        string // original value, used as evidence
 }
 
+// stringFields lists every string in a, for Message.stringFields.
+// Trusted is a bool, so it is not listed.
+func (a *AuthResult) stringFields() []*string {
+	return []*string{&a.AuthservID, &a.SPF, &a.DKIM, &a.DMARC, &a.Raw}
+}
+
 // RFC 8601 allows whitespace around "=".
 var spacesAroundEquals = regexp.MustCompile(`\s*=\s*`)
 

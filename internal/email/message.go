@@ -44,3 +44,56 @@ type Attachment struct {
 	SHA256      string // hex; what an analyst searches VirusTotal or the EDR for
 	Magic       []byte // first 8 bytes only, for Day 4's content-mismatch rule
 }
+
+// stringFields returns a pointer to every string in m, including nested
+// structs and slice elements. Parse runs strings.ToValidUTF8 over all of them,
+// so this list is the single place that guarantees valid UTF-8 for the report.
+// TestStringFieldsCoversEveryString fails if a string field is added to
+// Message (or a nested struct) without being listed here.
+func (m *Message) stringFields() []*string {
+	ps := []*string{&m.Subject, &m.RawSHA256}
+	if m.From != nil {
+		ps = append(ps, m.From.stringFields()...)
+	}
+	for _, a := range m.ReplyTo {
+		if a != nil { // the slice holds pointers, so a nil entry is possible
+			ps = append(ps, a.stringFields()...)
+		}
+	}
+	// Index with i rather than "for _, h := range": h would be a copy, and
+	// &h.Raw would point at the copy, not the hop stored in m.
+	for i := range m.Received {
+		ps = append(ps, m.Received[i].stringFields()...)
+	}
+	for i := range m.AuthResults {
+		ps = append(ps, m.AuthResults[i].stringFields()...)
+	}
+	for i := range m.Attachments {
+		ps = append(ps, m.Attachments[i].stringFields()...)
+	}
+	for i := range m.TextParts {
+		ps = append(ps, &m.TextParts[i])
+	}
+	for i := range m.HTMLParts {
+		ps = append(ps, &m.HTMLParts[i])
+	}
+	for i := range m.ParseErrors {
+		ps = append(ps, &m.ParseErrors[i])
+	}
+	return ps
+}
+
+func (a *Address) stringFields() []*string {
+	return []*string{&a.Name, &a.Address, &a.Domain, &a.RegisteredDomain, &a.Raw}
+}
+
+// Index is an int, so it is not listed.
+func (h *ReceivedHop) stringFields() []*string {
+	return []*string{&h.From, &h.By, &h.With, &h.IP, &h.Date, &h.Raw}
+}
+
+// Size is an int64 and Magic is []byte (proto bytes, not a string), so
+// neither is listed.
+func (at *Attachment) stringFields() []*string {
+	return []*string{&at.Filename, &at.ContentType, &at.SHA256}
+}
