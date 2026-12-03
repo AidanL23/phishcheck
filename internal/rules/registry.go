@@ -19,6 +19,10 @@ func All() []Rule {
 		linkTextMismatch{},
 		urlIPHost{},
 		urlCredentialsInURL{},
+		urlPunycode{},
+		urlLookalikeDomain{},
+		urlBrandInUnrelatedDomain{},
+		urlShortener{},
 		// Parser problems, so the analyst knows what the rules above couldn't see.
 		parseError{},
 	}
