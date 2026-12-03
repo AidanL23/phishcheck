@@ -12,7 +12,7 @@ type Message struct {
 	AuthResults []AuthResult  // one per Authentication-Results header, header order
 	TextParts   []string      // decoded text/plain bodies
 	HTMLParts   []string      // decoded text/html bodies
-	Links       []Link        // URLs from the HTML bodies, document order; never fetched
+	Links       []Link        // every URL found, one entry per occurrence (not deduped); never fetched
 	Attachments []Attachment  // metadata only; content bytes are never kept
 	ParseErrors []string      // non-fatal problems, surfaced as INFO findings
 	RawSHA256   string        // hex SHA-256 of the exact bytes submitted
@@ -49,9 +49,10 @@ type Attachment struct {
 
 // Link is one URL found in the email. Nothing is fetched or resolved.
 type Link struct {
-	Href   string // attribute value, entities decoded, spaces trimmed; may be relative or mailto:
+	Href   string // as written in the email, entities decoded, spaces trimmed; kept for evidence
 	Text   string // visible text of an <a>, whitespace collapsed; empty for other sources
-	Source string // which tag it came from: one of the Source constants
+	Host   string // lowercased hostname, no port, brackets or trailing dot; empty for mailto:, cid:, relative or unparseable
+	Source string // where it came from: one of the Source constants
 }
 
 // Where a Link was found. Rules filter on this, e.g. LINK_TEXT_MISMATCH
@@ -61,6 +62,7 @@ const (
 	SourceHTMLForm   = "html-form"   // <form action>
 	SourceHTMLImg    = "html-img"    // <img src>
 	SourceHTMLIframe = "html-iframe" // <iframe src>
+	SourceText       = "text"        // bare URL in a text body, or in HTML text outside any <a>
 )
 
 // stringFields returns a pointer to every string in m, including nested
@@ -122,5 +124,5 @@ func (at *Attachment) stringFields() []*string {
 // Source is always one of our constants, but the coverage test counts every
 // string field, and cleaning it costs nothing.
 func (l *Link) stringFields() []*string {
-	return []*string{&l.Href, &l.Text, &l.Source}
+	return []*string{&l.Href, &l.Text, &l.Host, &l.Source}
 }
