@@ -26,6 +26,7 @@ func All() []Rule {
 		// Attachment rules (§4.3): what a file would do if opened.
 		attachmentRiskyType{},
 		attachmentDoubleExtension{},
+		attachmentContentMismatch{},
 		// Parser problems, so the analyst knows what the rules above couldn't see.
 		parseError{},
 	}
