@@ -23,6 +23,9 @@ func All() []Rule {
 		urlLookalikeDomain{},
 		urlBrandInUnrelatedDomain{},
 		urlShortener{},
+		// Attachment rules (§4.3): what a file would do if opened.
+		attachmentRiskyType{},
+		attachmentDoubleExtension{},
 		// Parser problems, so the analyst knows what the rules above couldn't see.
 		parseError{},
 	}
