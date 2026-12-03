@@ -27,6 +27,17 @@ jobs:
           test -z "$(git status --porcelain gen/)"
       - run: go build ./...
       - run: go vet ./...
+      # The worker analyzes untrusted mail, so it must never fetch a URL or
+      # open an attachment. Banning net/http makes that a build failure, not a
+      # promise. The only outbound call it may make is the Day 5 DNS lookup,
+      # which goes through the Resolver interface. The pattern has no closing
+      # quote so it also catches net/http/httptest, /httputil and /pprof.
+      - name: Worker makes no HTTP requests
+        run: |
+          if grep -rn --include='*.go' '"net/http' internal/ cmd/worker/; then
+            echo "::error::net/http imported in worker code; see docs on the no-network guard"
+            exit 1
+          fi
       - run: go test ./...
 
   # The Day 1 slice end to end: real Redis (a container the script starts),
