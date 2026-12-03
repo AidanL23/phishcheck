@@ -74,6 +74,8 @@ func Parse(raw []byte, opts Options) (*Message, error) {
 	}
 
 	parseAttachments(m, env)
+	// Before the UTF-8 pass: link hrefs and text come straight from the HTML.
+	parseLinks(m)
 
 	// Last step: guarantee every string is valid UTF-8 so proto.Marshal can't
 	// fail on this email. Must stay the final step; anything appended after

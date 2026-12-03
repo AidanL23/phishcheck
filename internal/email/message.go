@@ -12,6 +12,7 @@ type Message struct {
 	AuthResults []AuthResult  // one per Authentication-Results header, header order
 	TextParts   []string      // decoded text/plain bodies
 	HTMLParts   []string      // decoded text/html bodies
+	Links       []Link        // URLs from the HTML bodies, document order; never fetched
 	Attachments []Attachment  // metadata only; content bytes are never kept
 	ParseErrors []string      // non-fatal problems, surfaced as INFO findings
 	RawSHA256   string        // hex SHA-256 of the exact bytes submitted
@@ -46,6 +47,22 @@ type Attachment struct {
 	Magic       []byte // first 8 bytes only, for Day 4's content-mismatch rule
 }
 
+// Link is one URL found in the email. Nothing is fetched or resolved.
+type Link struct {
+	Href   string // attribute value, entities decoded, spaces trimmed; may be relative or mailto:
+	Text   string // visible text of an <a>, whitespace collapsed; empty for other sources
+	Source string // which tag it came from: one of the Source constants
+}
+
+// Where a Link was found. Rules filter on this, e.g. LINK_TEXT_MISMATCH
+// only looks at anchors.
+const (
+	SourceHTMLAnchor = "html-anchor" // <a href>
+	SourceHTMLForm   = "html-form"   // <form action>
+	SourceHTMLImg    = "html-img"    // <img src>
+	SourceHTMLIframe = "html-iframe" // <iframe src>
+)
+
 // stringFields returns a pointer to every string in m, including nested
 // structs and slice elements. Parse runs strings.ToValidUTF8 over all of them,
 // so this list is the single place that guarantees valid UTF-8 for the report.
@@ -78,6 +95,9 @@ func (m *Message) stringFields() []*string {
 	for i := range m.HTMLParts {
 		ps = append(ps, &m.HTMLParts[i])
 	}
+	for i := range m.Links {
+		ps = append(ps, m.Links[i].stringFields()...)
+	}
 	for i := range m.ParseErrors {
 		ps = append(ps, &m.ParseErrors[i])
 	}
@@ -97,4 +117,10 @@ func (h *ReceivedHop) stringFields() []*string {
 // neither is listed.
 func (at *Attachment) stringFields() []*string {
 	return []*string{&at.Filename, &at.ContentType, &at.SHA256}
+}
+
+// Source is always one of our constants, but the coverage test counts every
+// string field, and cleaning it costs nothing.
+func (l *Link) stringFields() []*string {
+	return []*string{&l.Href, &l.Text, &l.Source}
 }
