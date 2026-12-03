@@ -30,8 +30,9 @@ func (r parseError) Check(_ context.Context, m *email.Message) []Finding {
 			out = append(out, r.finding(fmt.Sprintf("parse errors not shown: %d more", len(m.ParseErrors)-i)))
 			break
 		}
-		// ToValidUTF8: enmime's own errors are copied into ParseErrors as-is,
-		// and invalid UTF-8 in a proto string fails proto.Marshal on Day 5.
+		// Parse already makes ParseErrors valid UTF-8; this repeats it so the
+		// rule is safe on a hand-built Message too (rule tests build them directly).
+		// Invalid UTF-8 in a proto string fails proto.Marshal on Day 5.
 		out = append(out, r.finding(strings.ToValidUTF8(pe, "\uFFFD")))
 	}
 	return out
