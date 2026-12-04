@@ -180,3 +180,18 @@ func TestHostFromBrowserSpelledURL(t *testing.T) {
 		}
 	}
 }
+
+// TestNestedAnchorText: a click on the inner link goes to it, so its text is
+// its own. Copying it into every outer link also grew memory with
+// links times text. An <a> with no href is not a link and its text stays.
+func TestNestedAnchorText(t *testing.T) {
+	m := parseHTML(t, `<a href="http://example.com/1">one<object><a href="http://example.com/2">two</a></object></a>`+
+		`<a href="http://example.com/3">three<object><a name="x">four</a></object></a>`)
+	var got []string
+	for _, l := range m.Links {
+		got = append(got, l.Text)
+	}
+	if want := []string{"one", "two", "threefour"}; !slices.Equal(got, want) {
+		t.Errorf("texts = %q, want %q", got, want)
+	}
+}

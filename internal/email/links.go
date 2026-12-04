@@ -319,7 +319,7 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 // visibleText joins the text under an anchor and collapses whitespace. Nodes
 // are joined with no separator, because kits split a domain across tags
 // (pay<b>pal</b><span>.com</span>) to dodge text matching, and a space
-// would break it apart again.
+// would break it apart again. A link nested inside n keeps its own text.
 func visibleText(n *html.Node) string {
 	var b strings.Builder
 	appendText(&b, n, false)
@@ -327,10 +327,12 @@ func visibleText(n *html.Node) string {
 }
 
 // appendText writes the text under n to b, skipping <script> and <style>,
-// whose contents a mail client never shows. With bodyScan set it also skips
-// <a> subtrees (anchor text is already Link.Text, not a URL to report) and
-// puts a space after each text node, so URLs on separate lines
-// ("a.com<br>b.com") don't merge into one match.
+// whose contents a mail client never shows. It also skips nested links, so
+// each text node is copied for one anchor only; otherwise nesting grows memory
+// with links times text. With bodyScan set it skips every <a> subtree (anchor
+// text is already Link.Text, not a URL to report) and puts a space after each
+// text node, so URLs on separate lines ("a.com<br>b.com") don't merge into
+// one match.
 func appendText(b *strings.Builder, n *html.Node, bodyScan bool) {
 	for c := range n.ChildNodes() {
 		switch {
@@ -341,8 +343,8 @@ func appendText(b *strings.Builder, n *html.Node, bodyScan bool) {
 			}
 		case c.Type == html.ElementNode && (c.DataAtom == atom.Script || c.DataAtom == atom.Style):
 			// not visible
-		case bodyScan && c.Type == html.ElementNode && c.DataAtom == atom.A:
-			// anchor text: handled by visibleText
+		case c.Type == html.ElementNode && c.DataAtom == atom.A && (bodyScan || attr(c.Attr, "href") != ""):
+			// anchor text: handled by that anchor's visibleText
 		default:
 			appendText(b, c, bodyScan)
 		}
