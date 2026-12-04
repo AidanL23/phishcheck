@@ -69,6 +69,8 @@ func TestLinkRules(t *testing.T) {
 
 		{"credentials", urlCredentialsInURL{}, link("http://paypal.com@evil.net/", "evil.net"),
 			one(medium, `http://paypal.com@evil.net/ (before @: "paypal.com", real host: evil.net)`)},
+		{"credentials: tab before @", urlCredentialsInURL{}, link("http://paypal.com\t@evil.net/", "evil.net"),
+			one(medium, "http://paypal.com\t@evil.net/ (before @: \"paypal.com\", real host: evil.net)")},
 		{"credentials: empty username", urlCredentialsInURL{}, link("http://@evil.net/", "evil.net"), nil},
 
 		{"punycode", urlPunycode{}, link("http://xn--pypal-4ve.com/", "xn--pypal-4ve.com"),

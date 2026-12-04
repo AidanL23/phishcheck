@@ -1,6 +1,7 @@
 package email
 
 import (
+	"fmt"
 	"net"
 	"net/url"
 	"regexp"
@@ -46,7 +47,7 @@ func parseLinks(m *Message) {
 
 	// Index with i so Host is set on the stored link, not a copy.
 	for i := range m.Links {
-		u, err := url.Parse(m.Links[i].Href)
+		u, err := ParseURL(m.Links[i].Href)
 		if err != nil {
 			// Still a link the victim can click; the analyst should know the
 			// URL rules couldn't check it.
@@ -78,6 +79,44 @@ func capLinks(links []Link) []Link {
 	}
 	slices.SortStableFunc(links, func(a, b Link) int { return rank(a) - rank(b) })
 	return links[:min(len(links), maxLinks)]
+}
+
+// ParseURL is url.Parse for an href as a browser reads it. Browsers trim
+// control characters and spaces from the ends, delete tabs and newlines
+// anywhere, and open a URL whose path holds a stray "%" or control byte.
+// url.Parse rejects those, which would leave the link with no Host and every
+// URL rule silent. The host part is not repaired beyond that.
+func ParseURL(href string) (*url.URL, error) {
+	href = strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
+	href = tabsAndNewlines.Replace(href)
+
+	// Escape only after the authority, so a bad host still fails.
+	start := 0
+	if i := strings.Index(href, "//"); i >= 0 {
+		start = len(href)
+		if j := strings.IndexAny(href[i+2:], "/?#"); j >= 0 {
+			start = i + 2 + j
+		}
+	}
+	var b strings.Builder
+	b.WriteString(href[:start])
+	for i := start; i < len(href); i++ {
+		switch c := href[i]; {
+		case c < ' ' || c == 0x7f:
+			fmt.Fprintf(&b, "%%%02X", c)
+		case c == '%' && !(i+2 < len(href) && isHex(href[i+1]) && isHex(href[i+2])):
+			b.WriteString("%25")
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return url.Parse(b.String())
+}
+
+var tabsAndNewlines = strings.NewReplacer("\t", "", "\n", "", "\r", "")
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
 // hostOf lowercases the hostname and drops a trailing dot: "PayPal.com." is
@@ -132,7 +171,7 @@ func (m *Message) URLs() []string {
 // trailing dot and default port dropped. ok is false for hrefs with no host
 // (mailto:, cid:, relative), which aren't URLs an analyst would block.
 func normalize(href string) (key string, ok bool) {
-	u, err := url.Parse(href)
+	u, err := ParseURL(href)
 	if err != nil {
 		// Keep an unparseable http(s) URL, keyed as written: a URL Go can't
 		// parse is no less clickable in a mail client.

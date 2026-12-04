@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -208,8 +207,8 @@ func (r urlCredentialsInURL) Check(_ context.Context, m *email.Message) []Findin
 			continue // unparseable or no authority; PARSE_ERROR already covers it
 		}
 		// Link keeps only Host, so parse again. It can't fail here: Parse set
-		// Host from this same url.Parse call.
-		u, err := url.Parse(l.Href)
+		// Host from this same ParseURL call.
+		u, err := email.ParseURL(l.Href)
 		// String() == "" skips http://@evil.net/: an empty username fools no one.
 		if err != nil || u.User == nil || u.User.String() == "" {
 			continue

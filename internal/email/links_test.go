@@ -152,3 +152,31 @@ func TestLinkCapTextRepeats(t *testing.T) {
 		t.Errorf("URLs\n got: %q\nwant: %q", got, want)
 	}
 }
+
+// TestHostFromBrowserSpelledURL: a mail client opens these, so each must get
+// a Host even though url.Parse alone rejects it.
+func TestHostFromBrowserSpelledURL(t *testing.T) {
+	for href, host := range map[string]string{
+		"http://203.0.113.9/%zz":     "203.0.113.9",
+		"http://203.0.113.9/a#%":     "203.0.113.9",
+		"http://203.0.113.9/a&#10;b": "203.0.113.9",
+		"http://203.0.113.9/a&#1;b":  "203.0.113.9",
+		"&#1;http://203.0.113.9/":    "203.0.113.9",
+		"http://paypa1.com/a&#9;b":   "paypa1.com",
+		"http://203.0.113&#10;.9/":   "203.0.113.9",
+		"ht&#9;tp://example.net/":    "example.net",
+		"http://ex%zz.com/":          "", // a bad escape in the host opens nowhere
+	} {
+		m := parseHTML(t, `<a href="`+href+`">go</a>`)
+		if len(m.Links) != 1 || m.Links[0].Host != host {
+			t.Errorf("%s: links = %+v, want Host %q", href, m.Links, host)
+			continue
+		}
+		if host == "" {
+			continue
+		}
+		if len(m.ParseErrors) != 0 || len(m.URLs()) != 1 {
+			t.Errorf("%s: ParseErrors = %q, URLs = %q", href, m.ParseErrors, m.URLs())
+		}
+	}
+}
