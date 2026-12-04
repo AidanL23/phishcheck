@@ -38,7 +38,7 @@ jobs:
             echo "::error::net/http imported in worker code; see docs on the no-network guard"
             exit 1
           fi
-      - run: go test ./...
+      - run: go test -race ./...
 
   # The Day 1 slice end to end: real Redis (a container the script starts),
   # real API and worker, driven through the CLI. ubuntu-latest has docker,
