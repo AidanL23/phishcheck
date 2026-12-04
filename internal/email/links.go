@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -81,36 +82,103 @@ func capLinks(links []Link) []Link {
 	return links[:min(len(links), maxLinks)]
 }
 
-// ParseURL is url.Parse for an href as a browser reads it. Browsers trim
-// control characters and spaces from the ends, delete tabs and newlines
-// anywhere, and open a URL whose path holds a stray "%" or control byte.
-// url.Parse rejects those, which would leave the link with no Host and every
-// URL rule silent. The host part is not repaired beyond that.
+// ParseURL is url.Parse for an href as a browser reads it. url.Parse rejects
+// several things a browser opens, which would leave the link with no Host and
+// every URL rule silent. As browsers do, it trims control characters and
+// spaces from the ends, deletes tabs and newlines, reads "\" as "/" in http
+// URLs, decodes escaped letters in the host, and escapes stray bytes before
+// "@" and after the host. A host that is still invalid stays an error.
 func ParseURL(href string) (*url.URL, error) {
 	href = strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
 	href = tabsAndNewlines.Replace(href)
 
-	// Escape only after the authority, so a bad host still fails.
-	start := 0
-	if i := strings.Index(href, "//"); i >= 0 {
-		start = len(href)
-		if j := strings.IndexAny(href[i+2:], "/?#"); j >= 0 {
-			start = i + 2 + j
+	// Before looking for the host: "\" ends it, so http://evil.net\@good.com
+	// goes to evil.net.
+	scheme := urlScheme.FindString(href)
+	if s := strings.ToLower(scheme); s == "http:" || s == "https:" {
+		end := strings.IndexAny(href, "?#")
+		if end < 0 {
+			end = len(href)
 		}
+		href = strings.ReplaceAll(href[:end], `\`, "/") + href[end:]
 	}
+
 	var b strings.Builder
-	b.WriteString(href[:start])
-	for i := start; i < len(href); i++ {
-		switch c := href[i]; {
-		case c < ' ' || c == 0x7f:
+	b.WriteString(scheme)
+	rest := href[len(scheme):]
+	if after, ok := strings.CutPrefix(rest, "//"); ok {
+		authority := after
+		rest = ""
+		if i := strings.IndexAny(after, "/?#"); i >= 0 {
+			authority, rest = after[:i], after[i:]
+		}
+		b.WriteString("//")
+		if i := strings.LastIndexByte(authority, '@'); i >= 0 {
+			escapeUserinfo(&b, authority[:i])
+			b.WriteByte('@')
+			authority = authority[i+1:]
+		}
+		b.WriteString(decodeHost(authority))
+	}
+
+	for i := 0; i < len(rest); i++ {
+		switch c := rest[i]; {
+		case c < ' ' || c == 0x7f || c == '%' && !isEscape(rest[i:]):
 			fmt.Fprintf(&b, "%%%02X", c)
-		case c == '%' && !(i+2 < len(href) && isHex(href[i+1]) && isHex(href[i+2])):
-			b.WriteString("%25")
 		default:
 			b.WriteByte(c)
 		}
 	}
 	return url.Parse(b.String())
+}
+
+// urlScheme matches a leading "scheme:" as RFC 3986 spells it.
+var urlScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
+
+// escapeUserinfo writes s with every byte url.Parse rejects before "@"
+// percent-encoded. Parse decodes them again, so the username reads as written.
+func escapeUserinfo(b *strings.Builder, s string) {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		allowed := isAlnum(c) || strings.IndexByte("-._~!$&'()*+,;=:@", c) >= 0 || isEscape(s[i:])
+		if allowed {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(b, "%%%02X", c)
+		}
+	}
+}
+
+// decodeHost turns escaped letters, digits, "-" and "." in a host back into
+// characters: url.Parse rejects paypa%6C.com, a browser opens paypal.com.
+// Other escapes stay, so a "%2F" can't move where the host ends.
+func decodeHost(hostport string) string {
+	if strings.HasPrefix(hostport, "[") {
+		return hostport // in an IPv6 host, "%25" starts the zone
+	}
+	host, port, hasPort := strings.Cut(hostport, ":")
+	host = escapedByte.ReplaceAllStringFunc(host, func(esc string) string {
+		n, err := strconv.ParseUint(esc[1:], 16, 8)
+		if c := byte(n); err == nil && (isAlnum(c) || c == '-' || c == '.') {
+			return string(c)
+		}
+		return esc
+	})
+	if hasPort {
+		return host + ":" + port
+	}
+	return host
+}
+
+var escapedByte = regexp.MustCompile(`%[0-9a-fA-F]{2}`)
+
+// isEscape reports whether s starts with a well-formed "%XX".
+func isEscape(s string) bool {
+	return len(s) >= 3 && s[0] == '%' && isHex(s[1]) && isHex(s[2])
+}
+
+func isAlnum(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 }
 
 var tabsAndNewlines = strings.NewReplacer("\t", "", "\n", "", "\r", "")

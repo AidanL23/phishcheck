@@ -71,6 +71,9 @@ func TestLinkRules(t *testing.T) {
 			one(medium, `http://paypal.com@evil.net/ (before @: "paypal.com", real host: evil.net)`)},
 		{"credentials: tab before @", urlCredentialsInURL{}, link("http://paypal.com\t@evil.net/", "evil.net"),
 			one(medium, "http://paypal.com\t@evil.net/ (before @: \"paypal.com\", real host: evil.net)")},
+		{"credentials: bracketed username", urlCredentialsInURL{}, link("https://[tag]@bit.ly/abc", "bit.ly"),
+			one(medium, `https://[tag]@bit.ly/abc (before @: "[tag]", real host: bit.ly)`)},
+		{"credentials: @ after a backslash is path", urlCredentialsInURL{}, link(`http://evil.net\@paypal.com/`, "evil.net"), nil},
 		{"credentials: empty username", urlCredentialsInURL{}, link("http://@evil.net/", "evil.net"), nil},
 
 		{"punycode", urlPunycode{}, link("http://xn--pypal-4ve.com/", "xn--pypal-4ve.com"),

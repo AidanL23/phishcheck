@@ -166,6 +166,17 @@ func TestHostFromBrowserSpelledURL(t *testing.T) {
 		"http://203.0.113&#10;.9/":   "203.0.113.9",
 		"ht&#9;tp://example.net/":    "example.net",
 		"http://ex%zz.com/":          "", // a bad escape in the host opens nowhere
+		"//ex%zz.com/":               "",
+		"http://ex%2Fa.com/":         "",
+		"http://[2001:db8::1]/a":     "2001:db8::1",
+
+		"http://paypa%6C.com/":       "paypal.com",
+		"http://203.0.113%2E9/":      "203.0.113.9",
+		"https://[tag]@bit.ly/abc":   "bit.ly",
+		"http://a%zz>b@example.net/": "example.net",
+		`http:\\203.0.113.9\a`:       "203.0.113.9",
+		// "\" ends the host in a browser, so this goes to evil.net.
+		`HTTP://evil.net\@paypal.com/`: "evil.net",
 	} {
 		m := parseHTML(t, `<a href="`+href+`">go</a>`)
 		if len(m.Links) != 1 || m.Links[0].Host != host {
