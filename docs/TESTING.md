@@ -239,6 +239,9 @@ go tool cover -func=/tmp/cover.out
 | `TestURLsFromTextAndHTML` | the exact URL list from a text part; a URL in both parts is returned once |
 | `TestLinksSurviveDeepNesting` | HTML too deeply nested for `html.Parse` still yields its anchor (with text), form and bare URLs, skips `<script>`, and records a ParseError |
 | `TestLinkCapKeepsAnchors` | the last anchor survives the 1000-link cap after 1000 images, or 1000 repeats of one anchor |
+| `TestLinkCapTextRepeats` | a bare URL after 1001 copies of another in a text body is still found |
+| `TestHostFromBrowserSpelledURL` | hrefs with tabs, newlines, control bytes or a stray `%` still get a Host; a bad escape in the host does not |
+| `TestNestedAnchorText` | a link inside another link keeps its own text; an `<a>` without `href` does not |
 | `TestLinkRules` | exact severity and evidence for each link rule on one hand-built Link, including bracketed IPv6, decimal, hex, octal and short IPv4, and the must-not-fire hosts |
 | `TestAttachmentRules`, `TestRiskyTypeSeverities` | exact severity and evidence for the three attachment rules, the `..\..\x.exe` path, and every extension in the §4.3 table |
 | `TestSampleEvidence` | exact rule IDs, severity and evidence for the seven §4.5 samples |
