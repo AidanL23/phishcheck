@@ -138,3 +138,17 @@ func TestLinkCapKeepsAnchors(t *testing.T) {
 		})
 	}
 }
+
+// TestLinkCapTextRepeats: repeats of one bare URL must not use up the room
+// before a later one is seen.
+func TestLinkCapTextRepeats(t *testing.T) {
+	body := strings.Repeat("http://example.com/\n", 1001) + "http://example.net/bad\n"
+	m, err := email.Parse([]byte("From: a@example.org\nContent-Type: text/plain; charset=utf-8\n\n"+body), email.Options{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	want := []string{"http://example.com/", "http://example.net/bad"}
+	if got := m.URLs(); !slices.Equal(got, want) {
+		t.Errorf("URLs\n got: %q\nwant: %q", got, want)
+	}
+}

@@ -12,7 +12,7 @@ type Message struct {
 	AuthResults []AuthResult  // one per Authentication-Results header, header order
 	TextParts   []string      // decoded text/plain bodies
 	HTMLParts   []string      // decoded text/html bodies
-	Links       []Link        // every URL found, one entry per occurrence (not deduped); never fetched
+	Links       []Link        // URLs found, not deduped except repeats within one text scan; never fetched
 	Attachments []Attachment  // metadata only; content bytes are never kept
 	ParseErrors []string      // non-fatal problems, surfaced as INFO findings
 	RawSHA256   string        // hex SHA-256 of the exact bytes submitted

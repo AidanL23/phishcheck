@@ -87,14 +87,25 @@ func hostOf(u *url.URL) string {
 	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
 
-// extractTextLinks returns the bare URLs in s, with trailing sentence
-// punctuation trimmed ("see https://x.com/a." means https://x.com/a).
-// FindAllString stops one past the cap, so a huge body can't allocate
-// millions of matches; parseLinks then reports the overflow.
+// extractTextLinks returns each bare URL in s once, with trailing sentence
+// punctuation trimmed ("see https://x.com/a." means https://x.com/a). It
+// stops one past the cap, so a huge body can't allocate millions of links;
+// parseLinks then reports the overflow. Repeats don't count toward that,
+// or padding with one URL would hide every URL after it.
 func extractTextLinks(s string) []Link {
 	var links []Link
-	for _, u := range bareURL.FindAllString(s, maxLinks+1) {
-		links = append(links, Link{Href: strings.TrimRight(u, ".,;:!?"), Source: SourceText})
+	seen := make(map[string]bool)
+	for len(links) <= maxLinks {
+		loc := bareURL.FindStringIndex(s)
+		if loc == nil {
+			break
+		}
+		u := strings.TrimRight(s[loc[0]:loc[1]], ".,;:!?")
+		s = s[loc[1]:]
+		if !seen[u] {
+			seen[u] = true
+			links = append(links, Link{Href: u, Source: SourceText})
+		}
 	}
 	return links
 }
