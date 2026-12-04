@@ -15,6 +15,18 @@ func All() []Rule {
 		authDKIMFail,
 		authResultsUntrusted{},
 		authResultsMissing{},
+		// Link rules (§4.2): where a click really goes.
+		linkTextMismatch{},
+		urlIPHost{},
+		urlCredentialsInURL{},
+		urlPunycode{},
+		urlLookalikeDomain{},
+		urlBrandInUnrelatedDomain{},
+		urlShortener{},
+		// Attachment rules (§4.3): what a file would do if opened.
+		attachmentRiskyType{},
+		attachmentDoubleExtension{},
+		attachmentContentMismatch{},
 		// Parser problems, so the analyst knows what the rules above couldn't see.
 		parseError{},
 	}

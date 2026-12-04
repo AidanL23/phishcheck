@@ -1,0 +1,181 @@
+package rules
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
+	"github.com/AidanL23/phishcheck/internal/email"
+)
+
+const (
+	low    = pb.Severity_SEVERITY_LOW
+	medium = pb.Severity_SEVERITY_MEDIUM
+	high   = pb.Severity_SEVERITY_HIGH
+)
+
+// found is the part of a Finding these tables assert exactly.
+type found struct {
+	Severity pb.Severity
+	Evidence string
+}
+
+func check(r Rule, m *email.Message) []found {
+	var out []found
+	for _, f := range r.Check(context.Background(), m) {
+		out = append(out, found{f.Severity, f.Evidence})
+	}
+	return out
+}
+
+// TestLinkRules runs one rule against one hand-built Link. A nil want means the
+// rule must stay quiet.
+func TestLinkRules(t *testing.T) {
+	// anchor is a Link as Parse would fill it.
+	anchor := func(href, host, text string) email.Link {
+		return email.Link{Href: href, Host: host, Text: text, Source: email.SourceHTMLAnchor}
+	}
+	link := func(href, host string) email.Link { return anchor(href, host, "") }
+	one := func(s pb.Severity, evidence string) []found { return []found{{s, evidence}} }
+
+	longText := "paypal.com " + strings.Repeat("a", 300)
+
+	tests := []struct {
+		name string
+		rule Rule
+		link email.Link
+		want []found
+	}{
+		{"mismatch", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "https://www.paypal.com/"),
+			one(high, `text="https://www.paypal.com/" href=http://evil.net/x`)},
+		{"mismatch: long text clipped at 200 bytes", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", longText),
+			one(high, `text="`+longText[:200]+`..." href=http://evil.net/x`)},
+		{"mismatch: file name is not a domain", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "invoice.pdf"), nil},
+
+		{"ip: dotted", urlIPHost{}, link("http://192.168.1.1/a", "192.168.1.1"), one(high, "http://192.168.1.1/a")},
+		{"ip: bracketed IPv6", urlIPHost{}, link("http://[2001:db8::1]/a", "2001:db8::1"), one(high, "http://[2001:db8::1]/a")},
+		{"ip: decimal", urlIPHost{}, link("http://3232235777/", "3232235777"),
+			one(high, "http://3232235777/ (browsers read host 3232235777 as 192.168.1.1)")},
+		{"ip: hex", urlIPHost{}, link("http://0xC0A80101/", "0xc0a80101"),
+			one(high, "http://0xC0A80101/ (browsers read host 0xc0a80101 as 192.168.1.1)")},
+		{"ip: octal", urlIPHost{}, link("http://0300.0250.1.1/", "0300.0250.1.1"),
+			one(high, "http://0300.0250.1.1/ (browsers read host 0300.0250.1.1 as 192.168.1.1)")},
+		{"ip: short form", urlIPHost{}, link("http://192.168.257/", "192.168.257"),
+			one(high, "http://192.168.257/ (browsers read host 192.168.257 as 192.168.1.1)")},
+		{"ip: part over 255", urlIPHost{}, link("http://256.1.1.1/", "256.1.1.1"), nil},
+		{"ip: name", urlIPHost{}, link("http://example.com/", "example.com"), nil},
+
+		{"credentials", urlCredentialsInURL{}, link("http://paypal.com@evil.net/", "evil.net"),
+			one(medium, `http://paypal.com@evil.net/ (before @: "paypal.com", real host: evil.net)`)},
+		{"credentials: tab before @", urlCredentialsInURL{}, link("http://paypal.com\t@evil.net/", "evil.net"),
+			one(medium, "http://paypal.com\t@evil.net/ (before @: \"paypal.com\", real host: evil.net)")},
+		{"credentials: bracketed username", urlCredentialsInURL{}, link("https://[tag]@bit.ly/abc", "bit.ly"),
+			one(medium, `https://[tag]@bit.ly/abc (before @: "[tag]", real host: bit.ly)`)},
+		{"credentials: @ after a backslash is path", urlCredentialsInURL{}, link(`http://evil.net\@paypal.com/`, "evil.net"), nil},
+		{"credentials: empty username", urlCredentialsInURL{}, link("http://@evil.net/", "evil.net"), nil},
+
+		{"punycode", urlPunycode{}, link("http://xn--pypal-4ve.com/", "xn--pypal-4ve.com"),
+			one(medium, "xn--pypal-4ve.com (decodes to pаypal.com, spelled \"p\\u0430ypal.com\")")},
+		{"punycode: raw Unicode host", urlPunycode{}, link("http://pаypal.com/", "pаypal.com"),
+			one(medium, "xn--pypal-4ve.com (decodes to pаypal.com, spelled \"p\\u0430ypal.com\")")},
+		{"punycode: invalid", urlPunycode{}, link("http://xn--a-.com/", "xn--a-.com"),
+			one(medium, "xn--a-.com (not valid punycode)")},
+		{"punycode: plain host", urlPunycode{}, link("http://paypal.com/", "paypal.com"), nil},
+
+		{"lookalike", urlLookalikeDomain{}, link("http://paypa1.com/", "paypa1.com"), one(high, "paypa1.com ~ paypal.com")},
+		{"lookalike: brand's own domain", urlLookalikeDomain{}, link("http://paypal.com/", "paypal.com"), nil},
+		{"lookalike: short brand", urlLookalikeDomain{}, link("http://ubs.com/", "ubs.com"), nil},
+
+		{"brand", urlBrandInUnrelatedDomain{}, link("http://paypal-secure.net/", "paypal-secure.net"),
+			one(medium, "paypal-secure.net (brand: paypal, registered domain: paypal-secure.net)")},
+		{"brand: ups.com", urlBrandInUnrelatedDomain{}, link("http://ups.com/", "ups.com"), nil},
+		{"brand: startups.com", urlBrandInUnrelatedDomain{}, link("http://startups.com/", "startups.com"), nil},
+		{"brand: country site", urlBrandInUnrelatedDomain{}, link("http://amazon.co.uk/", "amazon.co.uk"), nil},
+
+		{"shortener", urlShortener{}, link("https://www.bit.ly/abc", "www.bit.ly"), one(low, "https://www.bit.ly/abc")},
+		{"shortener: other host", urlShortener{}, link("https://example.com/abc", "example.com"), nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := check(tc.rule, &email.Message{Links: []email.Link{tc.link}})
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("got  %q\nwant %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestAttachmentRules runs all three attachment rules against one Attachment.
+func TestAttachmentRules(t *testing.T) {
+	const ctype = "application/octet-stream"
+	pe := []byte("MZ\x90\x00")
+	ole := []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
+	ev := func(quoted string) string { return quoted + " (" + ctype + ")" }
+
+	tests := []struct {
+		name                   string
+		filename               string
+		magic                  []byte
+		risky, double, content []found
+	}{
+		{"traversal path reduced to x.exe", `..\..\x.exe`, pe,
+			[]found{{high, ev(`"..\\..\\x.exe"`)}}, nil, nil},
+		{"double extension", "invoice.pdf.exe", pe,
+			[]found{{high, ev(`"invoice.pdf.exe"`)}}, []found{{high, ev(`"invoice.pdf.exe"`)}}, nil},
+		{"spaces, trailing dot, upper case", "Invoice.PDF   .EXE.", nil,
+			[]found{{high, ev(`"Invoice.PDF   .EXE."`)}}, []found{{high, ev(`"Invoice.PDF   .EXE."`)}}, nil},
+		{"zipped PDF is not a double extension", "report.pdf.zip", []byte("PK\x03\x04"),
+			[]found{{high, ev(`"report.pdf.zip"`)}}, nil, nil},
+		{"html is medium", "form.html", nil, []found{{medium, ev(`"form.html"`)}}, nil, nil},
+		{"htm is medium", "form.htm", nil, []found{{medium, ev(`"form.htm"`)}}, nil, nil},
+		{"one is medium", "notes.one", nil, []found{{medium, ev(`"notes.one"`)}}, nil, nil},
+		{"password-protected docx", "plan.docx", ole, nil, nil, nil},
+		{"no extension", "README", pe, nil, nil, nil},
+		{"disguised executable is high", "invoice.pdf", pe, nil, nil,
+			[]found{{high, ev(`"invoice.pdf"`) + ", content starts with MZ (Windows executable)"}}},
+		{"executable under unlisted extension", "photo.jpg", []byte("\x7fELF"), nil, nil,
+			[]found{{high, ev(`"photo.jpg"`) + `, content starts with \x7fELF (Linux executable)`}}},
+		{"other mismatch is medium", "invoice.pdf", []byte("PK\x03\x04"), nil, nil,
+			[]found{{medium, ev(`"invoice.pdf"`) + `, content starts with PK\x03\x04 (ZIP archive or Office 2007+ file)`}}},
+		{"zip under unlisted extension", "book.epub", []byte("PK\x03\x04"), nil, nil, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &email.Message{Attachments: []email.Attachment{{Filename: tc.filename, ContentType: ctype, Magic: tc.magic}}}
+			for _, c := range []struct {
+				rule Rule
+				want []found
+			}{
+				{attachmentRiskyType{}, tc.risky},
+				{attachmentDoubleExtension{}, tc.double},
+				{attachmentContentMismatch{}, tc.content},
+			} {
+				if got := check(c.rule, m); !slices.Equal(got, c.want) {
+					t.Errorf("%s\ngot  %q\nwant %q", c.rule.ID(), got, c.want)
+				}
+			}
+		})
+	}
+}
+
+// TestRiskyTypeSeverities pins every extension in the §4.3 table.
+func TestRiskyTypeSeverities(t *testing.T) {
+	want := map[pb.Severity]string{
+		high:   ".exe .scr .js .vbs .bat .cmd .ps1 .lnk .iso .img .zip .rar .7z .docm .xlsm .pptm",
+		medium: ".html .htm .one",
+	}
+	n := 0
+	for sev, exts := range want {
+		for _, ext := range strings.Fields(exts) {
+			n++
+			if riskyTypes[ext] != sev {
+				t.Errorf("%s: severity %v, want %v", ext, riskyTypes[ext], sev)
+			}
+		}
+	}
+	if len(riskyTypes) != n {
+		t.Errorf("riskyTypes has %d entries, want %d", len(riskyTypes), n)
+	}
+}

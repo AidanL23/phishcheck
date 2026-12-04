@@ -108,7 +108,7 @@ make test          # go test ./... (about 11 s; -short skips the two BLOCK waits
 make e2e           # real Redis in a throwaway container; needs docker and jq
 ```
 
-- `-race` needs cgo, which this WSL box lacks. CI's e2e job builds the binaries with `-race`, so a race only shows up there.
+- `go test -race ./...` runs locally (it needs cgo and gcc, both present). CI runs the unit tests and the e2e binaries with `-race`.
 - `make e2e` uses Redis on 6390 and the API on 50061. The dev stack (`make up`) uses 6379 and 50051; don't touch it from tests.
 - New tests follow `docs/TESTING.md`: unit tests need no Redis or socket (pass a nil store to prove "rejected before Redis"; miniredis for store, queue and worker). Update `docs/TESTING.md` when coverage changes.
 - At the end of each day, review against `docs/review/CHECKLIST.md` and write the result to `docs/review/YYYY-MM-DD-dayN.md`.

@@ -1,0 +1,16 @@
+X-PhishCheck-Note: URL_LOOKALIKE_DOMAIN sample. paypa1.com uses the digit 1
+ for the letter l. Expect only that finding.
+Received: from mail.payment-alerts.example.org (mail.payment-alerts.example.org [203.0.113.34])
+ by mx.example.com with ESMTPS id 3A1F0C04; Tue, 01 Dec 2026 09:30:00 -0500
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=payment-alerts.example.org; dkim=pass header.d=payment-alerts.example.org; dmarc=pass header.from=payment-alerts.example.org
+From: "Payment Alerts" <alerts@payment-alerts.example.org>
+To: user@example.com
+Subject: You sent a payment
+Date: Tue, 01 Dec 2026 09:30:00 -0500
+Message-ID: <20261201093000.3A1F0C04@payment-alerts.example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+You sent a payment of $489.00. To dispute it, sign in:
+
+https://paypa1.com/disputes

@@ -1,0 +1,208 @@
+package email_test
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/AidanL23/phishcheck/internal/email"
+)
+
+// linkFixture packs the extraction cases into one HTML body.
+const linkFixture = `From: a@example.org
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<html><body>
+<a href="https://example.com/a?x=1&amp;y=2">Account</a>
+<A HREF="HTTPS://Example.com:443/b">upper case</A>
+<a href="https://example.com/b">same URL as the line above</a>
+<form action="http://example.net/post"></form>
+<img src="http://example.net/pixel.png">
+<iframe src="http://example.net/frame"></iframe>
+<p>Or visit http://example.org/bare.</p>
+<a href="mailto:help@example.org">mail us</a>
+<a href="/relative">relative</a>
+<a name="top">no href</a>
+<!-- <a href="http://example.org/commented">hidden</a> -->
+<script src="http://example.org/script.js"></script>
+</body></html>
+`
+
+// TestURLsFromHTML asserts the exact list, so both a missed URL and an extra
+// one fail. This list becomes Report.urls on Day 5.
+func TestURLsFromHTML(t *testing.T) {
+	m, err := email.Parse([]byte(linkFixture), email.Options{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	// Elements come first in document order, then bare URLs from the page text.
+	// The duplicate /b keeps its first spelling.
+	want := []string{
+		"https://example.com/a?x=1&y=2",
+		"HTTPS://Example.com:443/b",
+		"http://example.net/post",
+		"http://example.net/pixel.png",
+		"http://example.net/frame",
+		"http://example.org/bare",
+	}
+	if got := m.URLs(); !slices.Equal(got, want) {
+		t.Errorf("URLs\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// TestURLsFromTextAndHTML: the exact list from a text part, with a URL that is
+// also in the HTML part returned once. Parse reads HTML parts first.
+func TestURLsFromTextAndHTML(t *testing.T) {
+	raw := `From: a@example.org
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset=utf-8
+
+See https://example.com/shared, then HTTP://Example.net:80/a.
+(http://example.org/paren) [http://example.org/square]
+--b1
+Content-Type: text/html; charset=utf-8
+
+<a href="https://example.com/shared">open</a>
+--b1--
+`
+	m, err := email.Parse([]byte(raw), email.Options{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	want := []string{
+		"https://example.com/shared",
+		"HTTP://Example.net:80/a",
+		"http://example.org/paren",
+		"http://example.org/square",
+	}
+	if got := m.URLs(); !slices.Equal(got, want) {
+		t.Errorf("URLs\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// parseHTML parses body as a single text/html email.
+func parseHTML(t *testing.T, body string) *email.Message {
+	t.Helper()
+	m, err := email.Parse([]byte("From: a@example.org\nContent-Type: text/html; charset=utf-8\n\n"+body), email.Options{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	return m
+}
+
+// TestLinksSurviveDeepNesting: html.Parse gives up past 512 open elements, but
+// a mail client still shows the link, so it must still be extracted.
+func TestLinksSurviveDeepNesting(t *testing.T) {
+	m := parseHTML(t, strings.Repeat("<div>", 600)+
+		`<a href="http://example.net/a">pay<b>pal</b>.com</a> or http://example.net/bare`+
+		`<form action="http://example.net/post"></form><script>"http://example.net/script"</script>`)
+
+	want := []string{"http://example.net/a", "http://example.net/post", "http://example.net/bare"}
+	if got := m.URLs(); !slices.Equal(got, want) {
+		t.Errorf("URLs\n got: %q\nwant: %q", got, want)
+	}
+	// LINK_TEXT_MISMATCH needs the anchor text too.
+	if len(m.Links) == 0 || m.Links[0].Text != "paypal.com" {
+		t.Errorf("links = %+v, want first Text %q", m.Links, "paypal.com")
+	}
+	if len(m.ParseErrors) != 1 {
+		t.Errorf("ParseErrors = %q, want the nesting error", m.ParseErrors)
+	}
+}
+
+// TestLinkCapKeepsAnchors: padding must not push the link the reader clicks
+// past the cap.
+func TestLinkCapKeepsAnchors(t *testing.T) {
+	var images strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&images, `<img src="http://example.com/%d.png">`, i)
+	}
+	for name, padding := range map[string]string{
+		"distinct images": images.String(),
+		"repeated anchor": strings.Repeat(`<a href="http://example.com/">x</a>`, 1000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := parseHTML(t, padding+`<a href="http://example.net/bad">go</a>`)
+			if !slices.Contains(m.URLs(), "http://example.net/bad") {
+				t.Errorf("the last anchor was dropped; ParseErrors = %q", m.ParseErrors)
+			}
+			if len(m.Links) > 1000 {
+				t.Errorf("kept %d links, want at most 1000", len(m.Links))
+			}
+		})
+	}
+}
+
+// TestLinkCapTextRepeats: repeats of one bare URL must not use up the room
+// before a later one is seen.
+func TestLinkCapTextRepeats(t *testing.T) {
+	body := strings.Repeat("http://example.com/\n", 1001) + "http://example.net/bad\n"
+	m, err := email.Parse([]byte("From: a@example.org\nContent-Type: text/plain; charset=utf-8\n\n"+body), email.Options{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	want := []string{"http://example.com/", "http://example.net/bad"}
+	if got := m.URLs(); !slices.Equal(got, want) {
+		t.Errorf("URLs\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// TestHostFromBrowserSpelledURL: a mail client opens these, so each must get
+// a Host even though url.Parse alone rejects it.
+func TestHostFromBrowserSpelledURL(t *testing.T) {
+	for href, host := range map[string]string{
+		"http://203.0.113.9/%zz":     "203.0.113.9",
+		"http://203.0.113.9/a#%":     "203.0.113.9",
+		"http://203.0.113.9/a&#10;b": "203.0.113.9",
+		"http://203.0.113.9/a&#1;b":  "203.0.113.9",
+		"&#1;http://203.0.113.9/":    "203.0.113.9",
+		"http://paypa1.com/a&#9;b":   "paypa1.com",
+		"http://203.0.113&#10;.9/":   "203.0.113.9",
+		"ht&#9;tp://example.net/":    "example.net",
+		"http://ex%zz.com/":          "", // a bad escape in the host opens nowhere
+		"//ex%zz.com/":               "",
+		"http://ex%2Fa.com/":         "",
+		"http://[2001:db8::1]/a":     "2001:db8::1",
+
+		"http://paypa%6C.com/":       "paypal.com",
+		"http://203.0.113%2E9/":      "203.0.113.9",
+		"https://[tag]@bit.ly/abc":   "bit.ly",
+		"http://a%zz>b@example.net/": "example.net",
+		`http:\\203.0.113.9\a`:       "203.0.113.9",
+		// "\" ends the host in a browser, so this goes to evil.net.
+		`HTTP://evil.net\@paypal.com/`: "evil.net",
+	} {
+		m := parseHTML(t, `<a href="`+href+`">go</a>`)
+		if len(m.Links) != 1 || m.Links[0].Host != host {
+			t.Errorf("%s: links = %+v, want Host %q", href, m.Links, host)
+			continue
+		}
+		if host == "" {
+			continue
+		}
+		if len(m.ParseErrors) != 0 || len(m.URLs()) != 1 {
+			t.Errorf("%s: ParseErrors = %q, URLs = %q", href, m.ParseErrors, m.URLs())
+		}
+	}
+}
+
+// TestNestedAnchorText: a click on the inner link goes to it, so its text is
+// its own. Copying it into every outer link also grew memory with
+// links times text. An <a> with no href is not a link and its text stays.
+func TestNestedAnchorText(t *testing.T) {
+	m := parseHTML(t, `<a href="http://example.com/1">one<object><a href="http://example.com/2">two</a></object></a>`+
+		`<a href="http://example.com/3">three<object><a name="x">four</a></object></a>`)
+	var got []string
+	for _, l := range m.Links {
+		got = append(got, l.Text)
+	}
+	if want := []string{"one", "two", "threefour"}; !slices.Equal(got, want) {
+		t.Errorf("texts = %q, want %q", got, want)
+	}
+}

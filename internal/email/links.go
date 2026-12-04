@@ -1,0 +1,420 @@
+package email
+
+import (
+	"fmt"
+	"net"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+// maxLinks caps the links kept per email. Real mail has tens; tens of
+// thousands is an attempt to bloat the report or tie up the rules.
+const maxLinks = 1000
+
+// bareURL finds http(s) URLs in plain text. (?i) because kits write HTTPS://
+// and clients still link it. The class stops at whitespace, \p{Z} (Unicode
+// spaces such as &nbsp;, which \s doesn't match in Go), quotes, angle brackets,
+// ) and ]. Go's regexp is RE2, so it runs in linear time on any input.
+var bareURL = regexp.MustCompile(`(?i)https?://[^\s\p{Z}<>"'\)\]]+`)
+
+// parseLinks fills m.Links from every body and sets each link's Host. It must
+// run before Parse's UTF-8 pass, because everything here comes from the email.
+func parseLinks(m *Message) {
+	for _, body := range m.HTMLParts {
+		links, text, err := extractHTMLLinks(body)
+		if err != nil {
+			// html.Parse gives up past 512 open elements. A mail client still
+			// shows the links, so scan the tokens instead of skipping the body.
+			m.addParseError("HTML body: %v", err)
+			links, text = tokenizeHTMLLinks(body)
+		}
+		m.Links = append(m.Links, links...)
+		m.Links = append(m.Links, extractTextLinks(text)...)
+	}
+	for _, body := range m.TextParts {
+		m.Links = append(m.Links, extractTextLinks(body)...)
+	}
+
+	if len(m.Links) > maxLinks {
+		m.addParseError("links: found %d, kept at most %d", len(m.Links), maxLinks)
+		m.Links = capLinks(m.Links)
+	}
+
+	// Index with i so Host is set on the stored link, not a copy.
+	for i := range m.Links {
+		u, err := ParseURL(m.Links[i].Href)
+		if err != nil {
+			// Still a link the victim can click; the analyst should know the
+			// URL rules couldn't check it.
+			m.addParseError("link: unparseable URL %s", clip(m.Links[i].Href))
+			continue
+		}
+		m.Links[i].Host = hostOf(u)
+	}
+}
+
+// capLinks cuts links to maxLinks so padding can't choose what is dropped:
+// exact repeats go first, then anchors and forms (what the reader acts on) are
+// kept ahead of the rest, and images last.
+func capLinks(links []Link) []Link {
+	seen := make(map[Link]bool, len(links))
+	links = slices.DeleteFunc(links, func(l Link) bool {
+		repeat := seen[l]
+		seen[l] = true
+		return repeat
+	})
+	rank := func(l Link) int {
+		switch l.Source {
+		case SourceHTMLAnchor, SourceHTMLForm:
+			return 0
+		case SourceHTMLImg:
+			return 2
+		}
+		return 1
+	}
+	slices.SortStableFunc(links, func(a, b Link) int { return rank(a) - rank(b) })
+	return links[:min(len(links), maxLinks)]
+}
+
+// ParseURL is url.Parse for an href as a browser reads it. url.Parse rejects
+// several things a browser opens, which would leave the link with no Host and
+// every URL rule silent. As browsers do, it trims control characters and
+// spaces from the ends, deletes tabs and newlines, reads "\" as "/" in http
+// URLs, decodes escaped letters in the host, and escapes stray bytes before
+// "@" and after the host. A host that is still invalid stays an error.
+func ParseURL(href string) (*url.URL, error) {
+	href = strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
+	href = tabsAndNewlines.Replace(href)
+
+	// Before looking for the host: "\" ends it, so http://evil.net\@good.com
+	// goes to evil.net.
+	scheme := urlScheme.FindString(href)
+	if s := strings.ToLower(scheme); s == "http:" || s == "https:" {
+		end := strings.IndexAny(href, "?#")
+		if end < 0 {
+			end = len(href)
+		}
+		href = strings.ReplaceAll(href[:end], `\`, "/") + href[end:]
+	}
+
+	var b strings.Builder
+	b.WriteString(scheme)
+	rest := href[len(scheme):]
+	if after, ok := strings.CutPrefix(rest, "//"); ok {
+		authority := after
+		rest = ""
+		if i := strings.IndexAny(after, "/?#"); i >= 0 {
+			authority, rest = after[:i], after[i:]
+		}
+		b.WriteString("//")
+		if i := strings.LastIndexByte(authority, '@'); i >= 0 {
+			escapeUserinfo(&b, authority[:i])
+			b.WriteByte('@')
+			authority = authority[i+1:]
+		}
+		b.WriteString(decodeHost(authority))
+	}
+
+	for i := 0; i < len(rest); i++ {
+		switch c := rest[i]; {
+		case c < ' ' || c == 0x7f || c == '%' && !isEscape(rest[i:]):
+			fmt.Fprintf(&b, "%%%02X", c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return url.Parse(b.String())
+}
+
+// urlScheme matches a leading "scheme:" as RFC 3986 spells it.
+var urlScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
+
+// escapeUserinfo writes s with every byte url.Parse rejects before "@"
+// percent-encoded. Parse decodes them again, so the username reads as written.
+func escapeUserinfo(b *strings.Builder, s string) {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		allowed := isAlnum(c) || strings.IndexByte("-._~!$&'()*+,;=:@", c) >= 0 || isEscape(s[i:])
+		if allowed {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(b, "%%%02X", c)
+		}
+	}
+}
+
+// decodeHost turns escaped letters, digits, "-" and "." in a host back into
+// characters: url.Parse rejects paypa%6C.com, a browser opens paypal.com.
+// Other escapes stay, so a "%2F" can't move where the host ends.
+func decodeHost(hostport string) string {
+	if strings.HasPrefix(hostport, "[") {
+		return hostport // in an IPv6 host, "%25" starts the zone
+	}
+	host, port, hasPort := strings.Cut(hostport, ":")
+	host = escapedByte.ReplaceAllStringFunc(host, func(esc string) string {
+		n, err := strconv.ParseUint(esc[1:], 16, 8)
+		if c := byte(n); err == nil && (isAlnum(c) || c == '-' || c == '.') {
+			return string(c)
+		}
+		return esc
+	})
+	if hasPort {
+		return host + ":" + port
+	}
+	return host
+}
+
+var escapedByte = regexp.MustCompile(`%[0-9a-fA-F]{2}`)
+
+// isEscape reports whether s starts with a well-formed "%XX".
+func isEscape(s string) bool {
+	return len(s) >= 3 && s[0] == '%' && isHex(s[1]) && isHex(s[2])
+}
+
+func isAlnum(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
+var tabsAndNewlines = strings.NewReplacer("\t", "", "\n", "", "\r", "")
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+// hostOf lowercases the hostname and drops a trailing dot: "PayPal.com." is
+// the same site as "paypal.com", and the dot would defeat domain comparisons.
+// Hostname() already strips the port and IPv6 brackets.
+func hostOf(u *url.URL) string {
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+}
+
+// extractTextLinks returns each bare URL in s once, with trailing sentence
+// punctuation trimmed ("see https://x.com/a." means https://x.com/a). It
+// stops one past the cap, so a huge body can't allocate millions of links;
+// parseLinks then reports the overflow. Repeats don't count toward that,
+// or padding with one URL would hide every URL after it.
+func extractTextLinks(s string) []Link {
+	var links []Link
+	seen := make(map[string]bool)
+	for len(links) <= maxLinks {
+		loc := bareURL.FindStringIndex(s)
+		if loc == nil {
+			break
+		}
+		u := strings.TrimRight(s[loc[0]:loc[1]], ".,;:!?")
+		s = s[loc[1]:]
+		if !seen[u] {
+			seen[u] = true
+			links = append(links, Link{Href: u, Source: SourceText})
+		}
+	}
+	return links
+}
+
+// URLs returns each absolute URL in m once, in first-seen order, spelled as
+// it first appeared in the email (that spelling is the evidence). Duplicates
+// are matched on the normalized form, so HTTPS://PayPal.com:443/x and
+// https://paypal.com/x count once. Day 5 sets Report.urls from this.
+func (m *Message) URLs() []string {
+	seen := make(map[string]bool, len(m.Links))
+	var out []string
+	for _, l := range m.Links {
+		key, ok := normalize(l.Href)
+		if !ok || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, l.Href)
+	}
+	return out
+}
+
+// normalize returns the dedupe key for href: scheme and host lowercased,
+// trailing dot and default port dropped. ok is false for hrefs with no host
+// (mailto:, cid:, relative), which aren't URLs an analyst would block.
+func normalize(href string) (key string, ok bool) {
+	u, err := ParseURL(href)
+	if err != nil {
+		// Keep an unparseable http(s) URL, keyed as written: a URL Go can't
+		// parse is no less clickable in a mail client.
+		lower := strings.ToLower(href)
+		return href, strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://")
+	}
+	if u.Host == "" {
+		return "", false
+	}
+
+	host, port := hostOf(u), u.Port()
+	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+		port = ""
+	}
+	switch {
+	case port != "":
+		u.Host = net.JoinHostPort(host, port) // adds IPv6 brackets itself
+	case strings.Contains(host, ":"):
+		u.Host = "[" + host + "]" // bare IPv6 needs its brackets back
+	default:
+		u.Host = host
+	}
+	return u.String(), true // url.Parse already lowercased the scheme
+}
+
+// extractHTMLLinks returns every <a href>, <form action>, <img src> and
+// <iframe src> in body, in document order, plus the body's text outside
+// any <a> for the bare-URL scan. Empty attributes are skipped. Comments are
+// never parsed as elements, so a link inside <!-- --> is ignored.
+func extractHTMLLinks(body string) (links []Link, text string, err error) {
+	// html.Parse is the browser's algorithm: it repairs broken markup the same
+	// way the victim's mail client would, so we see the links they'd see.
+	root, err := html.Parse(strings.NewReader(body))
+	if err != nil {
+		return nil, "", err
+	}
+
+	for n := range root.Descendants() {
+		if n.Type != html.ElementNode {
+			continue
+		}
+		// DataAtom matches tag names case-insensitively, so <A HREF> counts.
+		l, ok := elementLink(n.DataAtom, n.Attr)
+		if !ok {
+			continue
+		}
+		if l.Source == SourceHTMLAnchor {
+			l.Text = visibleText(n)
+		}
+		links = append(links, l)
+	}
+
+	var b strings.Builder
+	appendText(&b, root, true)
+	return links, b.String(), nil
+}
+
+// elementLink returns the link a start tag carries, if any. Text is left for
+// the caller.
+func elementLink(tag atom.Atom, attrs []html.Attribute) (Link, bool) {
+	var key, source string
+	switch tag {
+	case atom.A:
+		key, source = "href", SourceHTMLAnchor
+	case atom.Form:
+		key, source = "action", SourceHTMLForm
+	case atom.Img:
+		key, source = "src", SourceHTMLImg
+	case atom.Iframe:
+		key, source = "src", SourceHTMLIframe
+	default:
+		return Link{}, false
+	}
+	// <a> without href is an anchor target, not a link.
+	href := strings.TrimSpace(attr(attrs, key))
+	return Link{Href: href, Source: source}, href != ""
+}
+
+// attr returns the attribute key, or "". The parser lowercases keys and
+// decodes entities, so &amp; in an href is already &.
+func attr(attrs []html.Attribute, key string) string {
+	for _, a := range attrs {
+		if a.Namespace == "" && a.Key == key {
+			return a.Val
+		}
+	}
+	return ""
+}
+
+// tokenizeHTMLLinks is extractHTMLLinks for a body html.Parse rejects. The
+// tokenizer keeps no element stack, so nesting depth can't stop it.
+func tokenizeHTMLLinks(body string) (links []Link, text string) {
+	var outside, inside strings.Builder
+	open := -1         // index of the anchor whose text is being read, or -1
+	var skip atom.Atom // set inside <script> or <style>
+
+	closeAnchor := func() {
+		if open >= 0 {
+			links[open].Text = strings.Join(strings.Fields(inside.String()), " ")
+			open = -1
+			inside.Reset()
+		}
+	}
+
+	z := html.NewTokenizer(strings.NewReader(body))
+	for {
+		switch z.Next() {
+		case html.ErrorToken: // end of input
+			closeAnchor()
+			return links, outside.String()
+		case html.StartTagToken, html.SelfClosingTagToken:
+			t := z.Token()
+			if t.DataAtom == atom.Script || t.DataAtom == atom.Style {
+				skip = t.DataAtom
+			}
+			if t.DataAtom == atom.A {
+				closeAnchor() // anchors don't nest
+			}
+			if l, ok := elementLink(t.DataAtom, t.Attr); ok {
+				links = append(links, l)
+				if l.Source == SourceHTMLAnchor {
+					open = len(links) - 1
+				}
+			}
+		case html.EndTagToken:
+			switch t := z.Token(); t.DataAtom {
+			case atom.A:
+				closeAnchor()
+			case skip:
+				skip = 0
+			}
+		case html.TextToken:
+			switch {
+			case skip != 0:
+			case open >= 0:
+				inside.Write(z.Text())
+			default:
+				outside.Write(z.Text())
+				outside.WriteByte(' ')
+			}
+		}
+	}
+}
+
+// visibleText joins the text under an anchor and collapses whitespace. Nodes
+// are joined with no separator, because kits split a domain across tags
+// (pay<b>pal</b><span>.com</span>) to dodge text matching, and a space
+// would break it apart again. A link nested inside n keeps its own text.
+func visibleText(n *html.Node) string {
+	var b strings.Builder
+	appendText(&b, n, false)
+	return strings.Join(strings.Fields(b.String()), " ")
+}
+
+// appendText writes the text under n to b, skipping <script> and <style>,
+// whose contents a mail client never shows. It also skips nested links, so
+// each text node is copied for one anchor only; otherwise nesting grows memory
+// with links times text. With bodyScan set it skips every <a> subtree (anchor
+// text is already Link.Text, not a URL to report) and puts a space after each
+// text node, so URLs on separate lines ("a.com<br>b.com") don't merge into
+// one match.
+func appendText(b *strings.Builder, n *html.Node, bodyScan bool) {
+	for c := range n.ChildNodes() {
+		switch {
+		case c.Type == html.TextNode:
+			b.WriteString(c.Data)
+			if bodyScan {
+				b.WriteByte(' ')
+			}
+		case c.Type == html.ElementNode && (c.DataAtom == atom.Script || c.DataAtom == atom.Style):
+			// not visible
+		case c.Type == html.ElementNode && c.DataAtom == atom.A && (bodyScan || attr(c.Attr, "href") != ""):
+			// anchor text: handled by that anchor's visibleText
+		default:
+			appendText(b, c, bodyScan)
+		}
+	}
+}

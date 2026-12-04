@@ -4,7 +4,7 @@ Submit a suspicious .eml file through a CLI. A worker analyzes it and returns a 
 
 ## Status
 
-**Day 3 of 7: the email parser and the first header rules are built, but the worker doesn't use them yet.** Every submitted email still comes back `CLEAN` with score 0. The parser and rules run only in tests until Day 5, when the worker switches to the real analysis and scoring.
+**Day 4 of 7: the email parser and the header, link and attachment rules are built, but the worker doesn't use them yet.** Every submitted email still comes back `CLEAN` with score 0. The parser and rules run only in tests until Day 5, when the worker switches to the real analysis and scoring.
 
 What works today:
 
@@ -19,9 +19,10 @@ What works today:
   - the Received chain, one hop per header with from, by, protocol, IP, date and the raw header (at most 100 hops)
   - each Authentication-Results header's SPF, DKIM and DMARC results
   - attachment metadata: filename, content type, size, SHA-256 and the first 8 bytes. The content itself is discarded.
+  - every link, from `<a>`, `<form>`, `<img>` and `<iframe>` and from bare URLs in the text, with the host read the way a browser would read it (at most 1000 links)
 
   A malformed header is recorded as a parse error rather than failing the email, and every string in the `Message` is valid UTF-8. On a corpus of 12,865 real phishing emails, none failed to parse.
-- **Header rules** (`internal/rules`): `analyze.Run` runs every rule and drops findings that share the same rule ID and evidence.
+- **Rules** (`internal/rules`): `analyze.Run` runs every rule and drops findings that share the same rule ID and evidence.
 
   | Rule | Severity | Fires when |
   |---|---|---|
@@ -35,9 +36,29 @@ What works today:
   | `AUTH_RESULTS_MISSING` | Info | The email has no Authentication-Results header |
   | `PARSE_ERROR` | Info | Part of the email didn't parse cleanly. The first 20 are listed, then a count of the rest. |
 
+  Link rules look only at what is written in the email. Nothing is fetched or resolved.
+
+  | Rule | Severity | Fires when |
+  |---|---|---|
+  | `LINK_TEXT_MISMATCH` | High | A link's text names one site and the link goes to another |
+  | `URL_IP_HOST` | High | The host is an IP address, including decimal, hex, octal and short forms |
+  | `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's domain, as in `paypa1.com` |
+  | `URL_CREDENTIALS_IN_URL` | Medium | There is a username before `@`, as in `http://paypal.com@evil.net/` |
+  | `URL_PUNYCODE` | Medium | The host uses international characters |
+  | `URL_BRAND_IN_UNRELATED_DOMAIN` | Medium | A brand name is in the host, but the domain isn't the brand's |
+  | `URL_SHORTENER` | Low | The link goes through one of 10 URL shorteners |
+
+  Attachment rules look at the filename and the first bytes. Attachments are never opened or extracted.
+
+  | Rule | Severity | Fires when |
+  |---|---|---|
+  | `ATTACHMENT_RISKY_TYPE` | High or Medium | The extension can run code or hide a payload (`.exe`, `.docm`, `.zip`; Medium for `.html`, `.htm`, `.one`) |
+  | `ATTACHMENT_DOUBLE_EXTENSION` | High | A document extension hides an executable one, as in `invoice.pdf.exe` |
+  | `ATTACHMENT_CONTENT_MISMATCH` | High or Medium | The first bytes contradict the extension (High if they are an executable) |
+
   An Authentication-Results header is trusted only when its authserv-id matches `PHISHCHECK_TRUSTED_AUTHSERV`. Where it sits in the email doesn't matter. If the setting is empty, no header is trusted, and a header with no authserv-id is never trusted.
 
-Next: Day 4 adds link and attachment rules.
+Next: Day 5 connects the worker to the rules and adds the DNS check, scoring and the verdict.
 
 ## Run it locally
 
@@ -63,15 +84,18 @@ go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 60s ./internal/email   # fuzz th
 go test -tags real -run '^TestParseCorpus$' -v ./internal/email        # parse every email under samples/real/
 ```
 
-Rule tests use the synthetic emails in `samples/synthetic/`. The corpus test needs a local clone of [rf-peixoto/phishing_pot](https://github.com/rf-peixoto/phishing_pot) in `samples/real/`. Real emails are gitignored and never committed.
+Sample tests use the synthetic emails in `samples/synthetic/`. The corpus test needs a local clone of [rf-peixoto/phishing_pot](https://github.com/rf-peixoto/phishing_pot) in `samples/real/`. Real emails are gitignored and never committed.
 
-CI runs `make test` and `make e2e` on every pull request, with the race detector on in the e2e job. [docs/TESTING.md](docs/TESTING.md) describes what each layer covers. [docs/review/CHECKLIST.md](docs/review/CHECKLIST.md) is the checklist for the review at the end of each day.
+CI runs on every pull request, with the race detector on in both the unit and end-to-end tests. It also checks that the generated protobuf code is current, and fails if anything under `internal/` or `cmd/worker/` imports `net/http`. [docs/TESTING.md](docs/TESTING.md) describes what each layer covers. [docs/review/CHECKLIST.md](docs/review/CHECKLIST.md) is the checklist for the review at the end of each day.
 
 ## Known limitations
 
-- **Findings aren't in reports yet.** Until Day 5, the worker writes the stub report and never calls the parser or the rules.
+- **Findings aren't in reports yet.** Until Day 5, the worker writes the stub report and never calls the parser or the rules. The report's URL list is also empty until then.
+- **Some links get past the rules.** An IPv6 address in a plain-text URL is cut short. 1000 different links placed first push later ones past the cap. `<area>`, `<base>` and meta refresh links aren't extracted. Fullwidth digits can hide an IP address, `http:host` without slashes gets no host, and a domain split across two nested links isn't compared.
+- **Some rules over-report.** Mail gateways that rewrite links trigger `LINK_TEXT_MISMATCH`, and `share.google` is flagged as unrelated to Google.
+- **Rule output isn't bounded yet.** URL evidence is not clipped, which has to be fixed before findings go into reports. The lookalike check also compares hosts of any length. Details on the link and rule gaps are in the [Day 4 review](docs/review/2026-12-04-day4.md).
 - **Trusting Authentication-Results depends on your mail server.** It's only safe if the server named in `PHISHCHECK_TRUSTED_AUTHSERV` strips incoming Authentication-Results headers that carry its own authserv-id (RFC 8601 §5). If it doesn't, an attacker can add a header with that ID claiming `pass`.
-- **Lookalike letters get past the brand check.** Fullwidth letters and zero-width characters are normalized, but `PаyPal` spelled with a Cyrillic `а` isn't caught.
+- **Lookalike letters get past the display-name brand check.** Fullwidth letters and zero-width characters are normalized, but `PаyPal` spelled with a Cyrillic `а` isn't caught. (In link hosts, the punycode and lookalike rules do catch it.)
 - **Plaintext and unauthenticated.** The API listens without TLS or auth, and gRPC reflection is on. It's meant for a local machine only.
 - **A failed enqueue strands a job.** If the email and job hash are written but the XADD fails, the job says QUEUED with nothing on the stream. No worker will ever pick it up; it disappears when its TTL expires.
 - **A pending job can be trimmed away.** The jobs stream is capped at about 10,000 entries. If the cap trims a job that is still pending, Redis drops it, and reclaim can only log it as lost. The job hash stays RUNNING or QUEUED, and `submit --wait` on it never gets a report: it runs until its `--timeout` and exits with an error.

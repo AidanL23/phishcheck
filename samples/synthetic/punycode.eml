@@ -1,0 +1,17 @@
+X-PhishCheck-Note: Punycode sample. xn--pypal-4ve.com is paypal.com
+ spelled with a Cyrillic a (U+0430). It is also one character from the
+ real domain, so expect URL_PUNYCODE and URL_LOOKALIKE_DOMAIN.
+Received: from mail.secure-notices.example.org (mail.secure-notices.example.org [203.0.113.33])
+ by mx.example.com with ESMTPS id 3A1F0C03; Tue, 01 Dec 2026 09:20:00 -0500
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=secure-notices.example.org; dkim=pass header.d=secure-notices.example.org; dmarc=pass header.from=secure-notices.example.org
+From: "Account Security" <security@secure-notices.example.org>
+To: user@example.com
+Subject: New sign-in to your account
+Date: Tue, 01 Dec 2026 09:20:00 -0500
+Message-ID: <20261201092000.3A1F0C03@secure-notices.example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+We saw a new sign-in. If this was not you, secure your account:
+
+https://xn--pypal-4ve.com/security

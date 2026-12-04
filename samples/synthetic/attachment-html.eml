@@ -1,0 +1,24 @@
+X-PhishCheck-Note: ATTACHMENT_RISKY_TYPE (MEDIUM) sample. A harmless HTML
+ page with no form or script. Expect only that finding.
+Received: from mail.doc-share.example.org (mail.doc-share.example.org [203.0.113.36])
+ by mx.example.com with ESMTPS id 3A1F0C06; Tue, 01 Dec 2026 09:50:00 -0500
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=doc-share.example.org; dkim=pass header.d=doc-share.example.org; dmarc=pass header.from=doc-share.example.org
+From: "Document Share" <share@doc-share.example.org>
+To: user@example.com
+Subject: A document was shared with you
+Date: Tue, 01 Dec 2026 09:50:00 -0500
+Message-ID: <20261201095000.3A1F0C06@doc-share.example.org>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset=utf-8
+
+Open the attached file to view the document.
+--b1
+Content-Type: text/html; name="shared-document.html"
+Content-Disposition: attachment; filename="shared-document.html"
+Content-Transfer-Encoding: base64
+
+PCFkb2N0eXBlIGh0bWw+Cjx0aXRsZT5JbmVydCBzYW1wbGU8L3RpdGxlPgo8cD5QaGlzaENoZWNrIHRlc3QgZmlsZS4gTm8gZm9ybSwgbm8gc2NyaXB0LjwvcD4K
+--b1--

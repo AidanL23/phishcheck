@@ -1,0 +1,237 @@
+package rules
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"golang.org/x/net/publicsuffix"
+
+	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
+	"github.com/AidanL23/phishcheck/internal/email"
+)
+
+// Link rules: what the URLs in the body say about where a click really goes.
+// Every rule reads m.Links only. Nothing is fetched or resolved.
+
+// linkTextMismatch fires on <a href="http://evil.net/x">https://www.paypal.com/</a>:
+// the reader sees one site, and the click goes to another.
+type linkTextMismatch struct{}
+
+func (linkTextMismatch) ID() string { return "LINK_TEXT_MISMATCH" }
+
+// domainInText finds domain-shaped words in anchor text: "paypal.com",
+// "www.paypal.com" inside "https://www.paypal.com/login", and IPv4 such as
+// "185.220.101.4". It stops at "/", ":" and "@", so a URL or an email address
+// in the text gives just its host. \p{L} so Unicode lookalikes are caught too.
+var domainInText = regexp.MustCompile(`(?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+`)
+
+// maxTextDomains caps the words checked per anchor. Real anchor text names one
+// or two domains; a wall of them is an attempt to slow the rules down.
+const maxTextDomains = 20
+
+func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
+	var out []Finding
+	for _, l := range m.Links {
+		// Text is set only for <a>. No Host means mailto:, cid:, relative or
+		// unparseable: there's no real site to compare against.
+		if l.Text == "" || l.Host == "" {
+			continue
+		}
+		real := siteOf(l.Host)
+		// visible() first, so "ｐａｙｐａｌ．ｃｏｍ" (fullwidth) and
+		// "pay\u200bpal.com" (zero-width space) read as the reader sees them.
+		for _, word := range domainInText.FindAllString(strings.ToLower(visible(l.Text)), maxTextDomains) {
+			claimed, ok := claimedSite(word)
+			// Same site is legitimate: "www.paypal.com" linking to click.paypal.com.
+			if !ok || claimed == real {
+				continue
+			}
+			out = append(out, Finding{
+				RuleID:      r.ID(),
+				Severity:    pb.Severity_SEVERITY_HIGH,
+				Description: "Link text shows one site, but the link goes to a different one",
+				// %q, as in fromEvidence, so a hidden character in the text shows
+				// as \u200b instead of hiding the trick. Clipped: text can be long.
+				Evidence: fmt.Sprintf("text=%s href=%s", quoteClip(l.Text), l.Href),
+			})
+			break // one finding per link; a second domain wouldn't change the verdict
+		}
+	}
+	return out
+}
+
+// siteOf returns what to compare a link's host on: the IP for an IP host
+// (including forms like 3105179652), else the registered domain, else the
+// host as written ("localhost", or something the Public Suffix List rejects).
+func siteOf(host string) string {
+	if ip, ok := ipHost(host); ok {
+		return ip.String()
+	}
+	if rd, err := email.RegisteredDomain(host); err == nil {
+		return rd
+	}
+	return host
+}
+
+// claimedSite is siteOf for a word in anchor text, with one extra check:
+// the word must end in a real public suffix. Without it, "invoice.pdf" and
+// "v1.2" look like domains (the library treats any unknown TLD as valid),
+// and every attachment-style link text would fire. ok is false for those.
+func claimedSite(word string) (site string, ok bool) {
+	word = strings.TrimSuffix(word, ".")
+	if ip, ok := ipHost(word); ok {
+		return ip.String(), true
+	}
+	// icann is false for both private suffixes (github.io) and made-up TLDs
+	// (pdf). Only made-up TLDs come back as one label with no dot.
+	suffix, icann := publicsuffix.PublicSuffix(word)
+	if !icann && !strings.Contains(suffix, ".") {
+		return "", false
+	}
+	rd, err := email.RegisteredDomain(word)
+	if err != nil {
+		return "", false // a bare suffix like "co.uk" names no one
+	}
+	return rd, true
+}
+
+// urlIPHost fires on http://185.220.101.4/login: legitimate senders link to
+// names, and a raw IP dodges domain blocklists and reputation checks.
+type urlIPHost struct{}
+
+func (urlIPHost) ID() string { return "URL_IP_HOST" }
+
+func (r urlIPHost) Check(_ context.Context, m *email.Message) []Finding {
+	var out []Finding
+	for _, l := range m.Links {
+		ip, ok := ipHost(l.Host)
+		if !ok {
+			continue
+		}
+		evidence := l.Href
+		// Spell out obfuscated forms: an analyst can't tell that
+		// http://3105179652/ is an IP, let alone which one.
+		if ip.String() != l.Host {
+			evidence = fmt.Sprintf("%s (browsers read host %s as %s)", l.Href, l.Host, ip)
+		}
+		out = append(out, Finding{
+			RuleID:      r.ID(),
+			Severity:    pb.Severity_SEVERITY_HIGH,
+			Description: "Link points at a raw IP address instead of a domain name",
+			Evidence:    evidence,
+		})
+	}
+	return out
+}
+
+// ipHost reports whether host is an IP address, the way a browser reads it.
+// Host comes from url.Hostname(), so IPv6 brackets are already gone.
+func ipHost(host string) (netip.Addr, bool) {
+	if host == "" {
+		return netip.Addr{}, false
+	}
+	// netip, not net.ParseIP: it also accepts an IPv6 zone ("fe80::1%eth0").
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip, true
+	}
+	return webIPv4(host)
+}
+
+// webIPv4 parses the IPv4 forms browsers accept but net.ParseIP rejects, as
+// the WHATWG URL standard defines them: one to four parts, each decimal, hex
+// (0x) or octal (leading 0), with the last part filling the remaining bytes.
+// So 3105179652, 0xb9.0xdc.0x65.04 and 0271.0334.0145.04 all reach
+// 185.220.101.4 when clicked. Phishing kits use these to hide the IP.
+func webIPv4(host string) (netip.Addr, bool) {
+	parts := strings.Split(host, ".")
+	if len(parts) > 4 {
+		return netip.Addr{}, false
+	}
+	var n uint64
+	for i, p := range parts {
+		v, ok := ipv4Number(p)
+		if !ok {
+			return netip.Addr{}, false // "paypal.com" ends up here and is rejected
+		}
+		if i < len(parts)-1 {
+			if v > 255 {
+				return netip.Addr{}, false // browsers reject the URL; not an IP
+			}
+			n = n<<8 | v
+			continue
+		}
+		// The last part fills the bytes left: 1.2.3 is 1.2.0.3, 1.2 is 1.0.0.2.
+		bits := uint(8 * (5 - len(parts)))
+		if v >= 1<<bits {
+			return netip.Addr{}, false
+		}
+		n = n<<bits | v
+	}
+	return netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)}), true
+}
+
+// ipv4Number parses one part of a browser-style IPv4 address. It doesn't use
+// ParseUint's base 0, which would also accept 0b101 and 1_000; browsers don't.
+func ipv4Number(s string) (uint64, bool) {
+	base := 10
+	switch {
+	case s == "0x" || s == "0X":
+		return 0, true // the standard reads a bare 0x as zero
+	case strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X"):
+		s, base = s[2:], 16
+	case len(s) > 1 && s[0] == '0':
+		s, base = s[1:], 8
+	}
+	if s == "" {
+		return 0, false // an empty part, as in "1..2"
+	}
+	v, err := strconv.ParseUint(s, base, 32)
+	return v, err == nil
+}
+
+// urlCredentialsInURL fires on http://paypal.com@evil.net/: everything before
+// the @ is a username, so the browser goes to evil.net while the reader sees
+// paypal.com at the start of the link.
+type urlCredentialsInURL struct{}
+
+func (urlCredentialsInURL) ID() string { return "URL_CREDENTIALS_IN_URL" }
+
+func (r urlCredentialsInURL) Check(_ context.Context, m *email.Message) []Finding {
+	var out []Finding
+	for _, l := range m.Links {
+		if l.Host == "" {
+			continue // unparseable or no authority; PARSE_ERROR already covers it
+		}
+		// Link keeps only Host, so parse again. It can't fail here: Parse set
+		// Host from this same ParseURL call.
+		u, err := email.ParseURL(l.Href)
+		// String() == "" skips http://@evil.net/: an empty username fools no one.
+		if err != nil || u.User == nil || u.User.String() == "" {
+			continue
+		}
+		out = append(out, Finding{
+			RuleID:      r.ID(),
+			Severity:    pb.Severity_SEVERITY_MEDIUM,
+			Description: "Link has a username before @, so the real destination is the host after it",
+			// Username() is decoded, so user%40paypal.com shows as user@paypal.com.
+			// %q escapes anything hidden in it. The password, if any, stays in the
+			// URL rather than being repeated.
+			Evidence: fmt.Sprintf("%s (before @: %q, real host: %s)", l.Href, u.User.Username(), l.Host),
+		})
+	}
+	return out
+}
+
+// quoteClip quotes s for evidence and cuts it at 200 bytes, so one huge
+// anchor can't swamp the report. %q also escapes any bytes the cut splits.
+func quoteClip(s string) string {
+	const limit = 200
+	if len(s) > limit {
+		s = s[:limit] + "..."
+	}
+	return fmt.Sprintf("%q", s)
+}

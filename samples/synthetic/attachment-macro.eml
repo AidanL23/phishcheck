@@ -1,0 +1,25 @@
+X-PhishCheck-Note: ATTACHMENT_RISKY_TYPE (HIGH) sample. The .docm is only
+ a ZIP signature plus zero bytes: no document and no macro. The signature
+ matches the extension, so expect only that finding.
+Received: from mail.hr-forms.example.org (mail.hr-forms.example.org [203.0.113.37])
+ by mx.example.com with ESMTPS id 3A1F0C07; Tue, 01 Dec 2026 10:00:00 -0500
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=hr-forms.example.org; dkim=pass header.d=hr-forms.example.org; dmarc=pass header.from=hr-forms.example.org
+From: "HR Forms" <forms@hr-forms.example.org>
+To: user@example.com
+Subject: Updated benefits form
+Date: Tue, 01 Dec 2026 10:00:00 -0500
+Message-ID: <20261201100000.3A1F0C07@hr-forms.example.org>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset=utf-8
+
+Please complete the attached form by Friday.
+--b1
+Content-Type: application/vnd.ms-word.document.macroEnabled.12; name="benefits-form.docm"
+Content-Disposition: attachment; filename="benefits-form.docm"
+Content-Transfer-Encoding: base64
+
+UEsDBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+--b1--

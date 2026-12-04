@@ -46,6 +46,28 @@ Content-Type: text/plain; charset=utf-8
 Still on for Thursday?
 `
 
+// htmlMail is the header block for the inline HTML cases below.
+const htmlMail = `From: "Newsletter" <news@news.example.org>
+To: user@example.com
+Subject: This week
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+`
+
+// disguisedExe is an executable's first bytes (MZ) under a .pdf name. No sample
+// file covers ATTACHMENT_CONTENT_MISMATCH, so it lives inline.
+const disguisedExe = `From: "Vendor Invoices" <billing@vendor-invoices.example.org>
+To: user@example.com
+Subject: Invoice 40818
+MIME-Version: 1.0
+Content-Type: application/pdf; name="invoice.pdf"
+Content-Disposition: attachment; filename="invoice.pdf"
+Content-Transfer-Encoding: base64
+
+TVqQAAMAAAAEAAAA
+`
+
 func TestRulesOnSamples(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -79,7 +101,34 @@ func TestRulesOnSamples(t *testing.T) {
 		{"forged/untrusted", "auth-forged.eml", "", "",
 			[]string{"AUTH_RESULTS_UNTRUSTED", "AUTH_RESULTS_UNTRUSTED", "PARSE_ERROR"}},
 
-		// Inline cases for the two rules no sample triggers.
+		// Link and attachment samples (4.5). Their A-R header passes under the trusted
+		// ID, so every finding here comes from the body or the attachment.
+		{"link-mismatch", "link-mismatch.eml", "", trusted, []string{"LINK_TEXT_MISMATCH"}},
+		{"ip-url", "ip-url.eml", "", trusted, []string{"URL_IP_HOST"}},
+		{"punycode", "punycode.eml", "", trusted, []string{"URL_PUNYCODE", "URL_LOOKALIKE_DOMAIN"}},
+		{"lookalike", "lookalike.eml", "", trusted, []string{"URL_LOOKALIKE_DOMAIN"}},
+		{"double-ext", "attachment-double-ext.eml", "", trusted,
+			[]string{"ATTACHMENT_RISKY_TYPE", "ATTACHMENT_DOUBLE_EXTENSION"}},
+		{"html-attachment", "attachment-html.eml", "", trusted, []string{"ATTACHMENT_RISKY_TYPE"}},
+		{"macro-attachment", "attachment-macro.eml", "", trusted, []string{"ATTACHMENT_RISKY_TYPE"}},
+
+		// Rules none of the seven samples trigger.
+		{"credentials-in-url", "", htmlMail + `<a href="http://user@example.net/">Read more</a>`, trusted,
+			[]string{"URL_CREDENTIALS_IN_URL", "AUTH_RESULTS_MISSING"}},
+		{"brand-in-unrelated", "", htmlMail + `<a href="https://paypal.com.verify-login.example.net/">Read more</a>`, trusted,
+			[]string{"URL_BRAND_IN_UNRELATED_DOMAIN", "AUTH_RESULTS_MISSING"}},
+		{"shortener", "", htmlMail + `<a href="https://bit.ly/abc123">Read more</a>`, trusted,
+			[]string{"URL_SHORTENER", "AUTH_RESULTS_MISSING"}},
+		{"content-mismatch", "", disguisedExe, trusted,
+			[]string{"ATTACHMENT_CONTENT_MISMATCH", "AUTH_RESULTS_MISSING"}},
+
+		// Negative case: ordinary links must stay quiet. Same-site text and href,
+		// and a file name in link text that must not be read as a domain.
+		{"benign-links", "", htmlMail + `<a href="https://click.paypal.com/x">www.paypal.com</a>
+<a href="https://news.example.org/a.pdf">invoice.pdf</a>`, trusted,
+			[]string{"AUTH_RESULTS_MISSING"}},
+
+		// Inline cases for a missing A-R header and an unparseable From.
 		{"missing", "", noAuthResults, trusted, []string{"AUTH_RESULTS_MISSING"}},
 		{"badfrom", "", badFrom, trusted, []string{"PARSE_ERROR", "AUTH_RESULTS_MISSING"}},
 	}
@@ -129,6 +178,43 @@ func TestRulesOnSamples(t *testing.T) {
 				if f.Evidence == "" && f.RuleID != "AUTH_RESULTS_MISSING" { // MISSING has nothing to quote
 					t.Errorf("%s: empty Evidence", f.RuleID)
 				}
+			}
+		})
+	}
+}
+
+// TestSampleEvidence pins severity and evidence for the §4.5 samples, end to end
+// from the bytes. TestRulesOnSamples above checks which rules fire.
+func TestSampleEvidence(t *testing.T) {
+	const high, medium = "SEVERITY_HIGH", "SEVERITY_MEDIUM"
+	const cyrillic = "xn--pypal-4ve.com (decodes to p\u0430ypal.com, spelled \"p\\u0430ypal.com\")"
+	want := map[string][]string{
+		"link-mismatch.eml": {"LINK_TEXT_MISMATCH " + high + ` text="https://www.paypal.com/" href=http://account-check.example.net/x`},
+		"ip-url.eml":        {"URL_IP_HOST " + high + " http://203.0.113.50/login"},
+		"punycode.eml": {
+			"URL_PUNYCODE " + medium + " " + cyrillic,
+			"URL_LOOKALIKE_DOMAIN " + high + " " + cyrillic + " ~ paypal.com",
+		},
+		"lookalike.eml": {"URL_LOOKALIKE_DOMAIN " + high + " paypa1.com ~ paypal.com"},
+		"attachment-double-ext.eml": {
+			"ATTACHMENT_RISKY_TYPE " + high + ` "invoice.pdf.exe" (application/octet-stream)`,
+			"ATTACHMENT_DOUBLE_EXTENSION " + high + ` "invoice.pdf.exe" (application/octet-stream)`,
+		},
+		"attachment-html.eml":  {"ATTACHMENT_RISKY_TYPE " + medium + ` "shared-document.html" (text/html)`},
+		"attachment-macro.eml": {"ATTACHMENT_RISKY_TYPE " + high + ` "benefits-form.docm" (application/vnd.ms-word.document.macroenabled.12)`},
+	}
+	for file, lines := range want {
+		t.Run(file, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join(samplesDir, file))
+			if err != nil {
+				t.Fatalf("read sample: %v", err)
+			}
+			var got []string
+			for _, f := range analyzeRaw(t, raw, trusted) {
+				got = append(got, fmt.Sprintf("%s %s %s", f.RuleID, f.Severity, f.Evidence))
+			}
+			if !slices.Equal(got, lines) {
+				t.Errorf("got  %q\nwant %q", got, lines)
 			}
 		})
 	}
