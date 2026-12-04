@@ -1,0 +1,16 @@
+X-PhishCheck-Note: URL_IP_HOST sample. The link goes to a raw IP from a
+ documentation range, so it reaches no real host. Expect only that finding.
+Received: from mail.helpdesk.example.org (mail.helpdesk.example.org [203.0.113.32])
+ by mx.example.com with ESMTPS id 3A1F0C02; Tue, 01 Dec 2026 09:10:00 -0500
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=helpdesk.example.org; dkim=pass header.d=helpdesk.example.org; dmarc=pass header.from=helpdesk.example.org
+From: "Help Desk" <helpdesk@helpdesk.example.org>
+To: user@example.com
+Subject: Your password expires today
+Date: Tue, 01 Dec 2026 09:10:00 -0500
+Message-ID: <20261201091000.3A1F0C02@helpdesk.example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Your password expires today. Keep your current one here:
+
+http://203.0.113.50/login

@@ -1,0 +1,15 @@
+X-PhishCheck-Note: LINK_TEXT_MISMATCH sample. The anchor text shows
+ paypal.com but the href goes to example.net. Expect only that finding.
+Received: from mail.billing-notices.example.org (mail.billing-notices.example.org [203.0.113.31])
+ by mx.example.com with ESMTPS id 3A1F0C01; Tue, 01 Dec 2026 09:00:00 -0500
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=billing-notices.example.org; dkim=pass header.d=billing-notices.example.org; dmarc=pass header.from=billing-notices.example.org
+From: "Billing Notices" <notices@billing-notices.example.org>
+To: user@example.com
+Subject: Please review your recent payment
+Date: Tue, 01 Dec 2026 09:00:00 -0500
+Message-ID: <20261201090000.3A1F0C01@billing-notices.example.org>
+MIME-Version: 1.0
+Content-Type: text/html; charset=utf-8
+
+<p>A payment on your account needs review:</p>
+<p><a href="http://account-check.example.net/x">https://www.paypal.com/</a></p>

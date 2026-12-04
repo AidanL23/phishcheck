@@ -1,0 +1,26 @@
+X-PhishCheck-Note: Double-extension sample. The attachment is a truncated
+ DOS header (starts with MZ) that cannot run. Expect ATTACHMENT_RISKY_TYPE
+ and ATTACHMENT_DOUBLE_EXTENSION, but no content mismatch: .exe is honest
+ about being a PE file.
+Received: from mail.vendor-invoices.example.org (mail.vendor-invoices.example.org [203.0.113.35])
+ by mx.example.com with ESMTPS id 3A1F0C05; Tue, 01 Dec 2026 09:40:00 -0500
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=vendor-invoices.example.org; dkim=pass header.d=vendor-invoices.example.org; dmarc=pass header.from=vendor-invoices.example.org
+From: "Vendor Invoices" <billing@vendor-invoices.example.org>
+To: user@example.com
+Subject: Invoice 40817
+Date: Tue, 01 Dec 2026 09:40:00 -0500
+Message-ID: <20261201094000.3A1F0C05@vendor-invoices.example.org>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset=utf-8
+
+See attached invoice.
+--b1
+Content-Type: application/octet-stream; name="invoice.pdf.exe"
+Content-Disposition: attachment; filename="invoice.pdf.exe"
+Content-Transfer-Encoding: base64
+
+TVqQAAMAAAAEAAAA//8AALgAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+--b1--
