@@ -240,7 +240,7 @@ go tool cover -func=/tmp/cover.out
 | `TestLinksSurviveDeepNesting` | HTML too deeply nested for `html.Parse` still yields its anchor (with text), form and bare URLs, skips `<script>`, and records a ParseError |
 | `TestLinkCapKeepsAnchors` | the last anchor survives the 1000-link cap after 1000 images, or 1000 repeats of one anchor |
 | `TestLinkCapTextRepeats` | a bare URL after 1001 copies of another in a text body is still found |
-| `TestHostFromBrowserSpelledURL` | hrefs with tabs, newlines, control bytes or a stray `%` still get a Host; a bad escape in the host does not |
+| `TestHostFromBrowserSpelledURL` | hrefs with tabs, newlines, control bytes, stray `%`, backslashes, escaped host letters or brackets before `@` get the Host a browser would; an invalid host gets none |
 | `TestNestedAnchorText` | a link inside another link keeps its own text; an `<a>` without `href` does not |
 | `TestLinkRules` | exact severity and evidence for each link rule on one hand-built Link, including bracketed IPv6, decimal, hex, octal and short IPv4, and the must-not-fire hosts |
 | `TestAttachmentRules`, `TestRiskyTypeSeverities` | exact severity and evidence for the three attachment rules, the `..\..\x.exe` path, and every extension in the §4.3 table |
@@ -265,7 +265,7 @@ Open defects are in [the Day 4 review](review/2026-12-04-day4.md); no test pins
 their current behavior. Not tested yet:
 
 - **Branches never run:** an unparseable URL in `URLs()`, a non-default port
-  or IPv6 host in URL dedupe, an attachment name with no extension, a bare
+  in URL dedupe, an attachment name with no extension, a bare
   `0x` IPv4 part, evidence over 200 bytes anywhere but `LINK_TEXT_MISMATCH`
   text, text or iframe links competing for room under the link cap.
 - **Not asserted in the nesting fallback:** `<style>` skipping, and an anchor
