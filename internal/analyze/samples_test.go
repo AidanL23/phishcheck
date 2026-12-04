@@ -183,6 +183,43 @@ func TestRulesOnSamples(t *testing.T) {
 	}
 }
 
+// TestSampleEvidence pins severity and evidence for the §4.5 samples, end to end
+// from the bytes. TestRulesOnSamples above checks which rules fire.
+func TestSampleEvidence(t *testing.T) {
+	const high, medium = "SEVERITY_HIGH", "SEVERITY_MEDIUM"
+	const cyrillic = "xn--pypal-4ve.com (decodes to p\u0430ypal.com, spelled \"p\\u0430ypal.com\")"
+	want := map[string][]string{
+		"link-mismatch.eml": {"LINK_TEXT_MISMATCH " + high + ` text="https://www.paypal.com/" href=http://account-check.example.net/x`},
+		"ip-url.eml":        {"URL_IP_HOST " + high + " http://203.0.113.50/login"},
+		"punycode.eml": {
+			"URL_PUNYCODE " + medium + " " + cyrillic,
+			"URL_LOOKALIKE_DOMAIN " + high + " " + cyrillic + " ~ paypal.com",
+		},
+		"lookalike.eml": {"URL_LOOKALIKE_DOMAIN " + high + " paypa1.com ~ paypal.com"},
+		"attachment-double-ext.eml": {
+			"ATTACHMENT_RISKY_TYPE " + high + ` "invoice.pdf.exe" (application/octet-stream)`,
+			"ATTACHMENT_DOUBLE_EXTENSION " + high + ` "invoice.pdf.exe" (application/octet-stream)`,
+		},
+		"attachment-html.eml":  {"ATTACHMENT_RISKY_TYPE " + medium + ` "shared-document.html" (text/html)`},
+		"attachment-macro.eml": {"ATTACHMENT_RISKY_TYPE " + high + ` "benefits-form.docm" (application/vnd.ms-word.document.macroenabled.12)`},
+	}
+	for file, lines := range want {
+		t.Run(file, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join(samplesDir, file))
+			if err != nil {
+				t.Fatalf("read sample: %v", err)
+			}
+			var got []string
+			for _, f := range analyzeRaw(t, raw, trusted) {
+				got = append(got, fmt.Sprintf("%s %s %s", f.RuleID, f.Severity, f.Evidence))
+			}
+			if !slices.Equal(got, lines) {
+				t.Errorf("got  %q\nwant %q", got, lines)
+			}
+		})
+	}
+}
+
 // analyzeRaw runs the same pipeline the worker will: bytes -> Parse -> every registered rule.
 func analyzeRaw(t *testing.T, raw []byte, trustedAuthserv string) []rules.Finding {
 	t.Helper()
