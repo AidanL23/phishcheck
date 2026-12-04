@@ -236,6 +236,12 @@ go tool cover -func=/tmp/cover.out
 | `FuzzParse` | no panic and valid UTF-8 on mutated input; seeded from the synthetic samples |
 | `TestParseCorpus` (`-tags real`) | under 5% of real mail fails to parse |
 | `TestURLsFromHTML` | the exact URL list from an HTML body: anchors, form, image, iframe, bare text, entities, dedupe by normalized form, comments and `<script>` ignored |
+| `TestURLsFromTextAndHTML` | the exact URL list from a text part; a URL in both parts is returned once |
+| `TestLinksSurviveDeepNesting` | HTML too deeply nested for `html.Parse` still yields its anchor (with text), form and bare URLs, skips `<script>`, and records a ParseError |
+| `TestLinkCapKeepsAnchors` | the last anchor survives the 1000-link cap after 1000 images, or 1000 repeats of one anchor |
+| `TestLinkRules` | exact severity and evidence for each link rule on one hand-built Link, including bracketed IPv6, decimal, hex, octal and short IPv4, and the must-not-fire hosts |
+| `TestAttachmentRules`, `TestRiskyTypeSeverities` | exact severity and evidence for the three attachment rules, the `..\..\x.exe` path, and every extension in the §4.3 table |
+| `TestSampleEvidence` | exact rule IDs, severity and evidence for the seven §4.5 samples |
 | `TestLevenshtein` | edit distance, counted in runes |
 | `TestRuleEdgeCases` | header rules (DMARC, Reply-To, display name) on hand-built Messages |
 | `TestRulesOnSamples` | the exact list of rule IDs for each sample and inline case, so an extra finding fails too; every sample needs a row. Checks that evidence is non-empty and severity is set, not their values |
@@ -252,20 +258,14 @@ It is a CI step only: `make test` does not run it.
 
 ### Gaps
 
-Day 4's "Done when" asks for the link and attachment rules to fire "with exact
-evidence". These are not tested yet:
+Open defects are in [the Day 4 review](review/2026-12-04-day4.md); no test pins
+their current behavior. Not tested yet:
 
-- **Exact evidence.** No test compares a Day 4 finding's evidence or severity.
-- **Named by the guide:** bracketed IPv6 hosts (§4.2); a path such as
-  `..\..\x.exe` as an attachment name (§4.3); the exact URL list from a text
-  part, and one URL in both the text and HTML parts (§4.1). `ip-url.eml` only
-  shows that a text-part URL reaches the rules.
-- **Obfuscated IPv4** (decimal, hex, octal and short forms): no test gets a
-  successful parse out of `webIPv4`.
-- **Branches never run:** the 1000-link cap, an unparseable URL, a non-default
-  port or IPv6 host in URL dedupe, a raw Unicode host, invalid punycode, an
-  attachment name with no extension, evidence over 200 bytes in `quoteClip`.
-- **Negatives the code comments promise:** `report.pdf.zip`, a password-protected
-  `.docx` (OLE), `ups.com` and `startups.com`, `amazon.co.uk`, `http://@host`.
+- **Branches never run:** an unparseable URL in `URLs()`, a non-default port
+  or IPv6 host in URL dedupe, an attachment name with no extension, a bare
+  `0x` IPv4 part, evidence over 200 bytes anywhere but `LINK_TEXT_MISMATCH`
+  text, text or iframe links competing for room under the link cap.
+- **Not asserted in the nesting fallback:** `<style>` skipping, and an anchor
+  closed by the next `<a>`.
 - **`Report.urls`** is not filled yet. `Message.URLs()` is tested; the report
   assembly is §5.4.
