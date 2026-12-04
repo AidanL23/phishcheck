@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -26,10 +27,10 @@ func parseLinks(m *Message) {
 	for _, body := range m.HTMLParts {
 		links, text, err := extractHTMLLinks(body)
 		if err != nil {
-			// html.Parse only fails on a reader error, which a strings.Reader
-			// never returns; recorded anyway instead of dropped silently.
+			// html.Parse gives up past 512 open elements. A mail client still
+			// shows the links, so scan the tokens instead of skipping the body.
 			m.addParseError("HTML body: %v", err)
-			continue
+			links, text = tokenizeHTMLLinks(body)
 		}
 		m.Links = append(m.Links, links...)
 		m.Links = append(m.Links, extractTextLinks(text)...)
@@ -39,8 +40,8 @@ func parseLinks(m *Message) {
 	}
 
 	if len(m.Links) > maxLinks {
-		m.addParseError("links: found %d, kept the first %d", len(m.Links), maxLinks)
-		m.Links = m.Links[:maxLinks]
+		m.addParseError("links: found %d, kept at most %d", len(m.Links), maxLinks)
+		m.Links = capLinks(m.Links)
 	}
 
 	// Index with i so Host is set on the stored link, not a copy.
@@ -54,6 +55,29 @@ func parseLinks(m *Message) {
 		}
 		m.Links[i].Host = hostOf(u)
 	}
+}
+
+// capLinks cuts links to maxLinks so padding can't choose what is dropped:
+// exact repeats go first, then anchors and forms (what the reader acts on) are
+// kept ahead of the rest, and images last.
+func capLinks(links []Link) []Link {
+	seen := make(map[Link]bool, len(links))
+	links = slices.DeleteFunc(links, func(l Link) bool {
+		repeat := seen[l]
+		seen[l] = true
+		return repeat
+	})
+	rank := func(l Link) int {
+		switch l.Source {
+		case SourceHTMLAnchor, SourceHTMLForm:
+			return 0
+		case SourceHTMLImg:
+			return 2
+		}
+		return 1
+	}
+	slices.SortStableFunc(links, func(a, b Link) int { return rank(a) - rank(b) })
+	return links[:min(len(links), maxLinks)]
 }
 
 // hostOf lowercases the hostname and drops a trailing dot: "PayPal.com." is
@@ -140,26 +164,11 @@ func extractHTMLLinks(body string) (links []Link, text string, err error) {
 			continue
 		}
 		// DataAtom matches tag names case-insensitively, so <A HREF> counts.
-		var key, source string
-		switch n.DataAtom {
-		case atom.A:
-			key, source = "href", SourceHTMLAnchor
-		case atom.Form:
-			key, source = "action", SourceHTMLForm
-		case atom.Img:
-			key, source = "src", SourceHTMLImg
-		case atom.Iframe:
-			key, source = "src", SourceHTMLIframe
-		default:
+		l, ok := elementLink(n.DataAtom, n.Attr)
+		if !ok {
 			continue
 		}
-
-		href := strings.TrimSpace(attr(n, key))
-		if href == "" {
-			continue // <a> without href is an anchor target, not a link
-		}
-		l := Link{Href: href, Source: source}
-		if source == SourceHTMLAnchor {
+		if l.Source == SourceHTMLAnchor {
 			l.Text = visibleText(n)
 		}
 		links = append(links, l)
@@ -170,15 +179,91 @@ func extractHTMLLinks(body string) (links []Link, text string, err error) {
 	return links, b.String(), nil
 }
 
-// attr returns n's attribute key, or "". The parser lowercases keys and
+// elementLink returns the link a start tag carries, if any. Text is left for
+// the caller.
+func elementLink(tag atom.Atom, attrs []html.Attribute) (Link, bool) {
+	var key, source string
+	switch tag {
+	case atom.A:
+		key, source = "href", SourceHTMLAnchor
+	case atom.Form:
+		key, source = "action", SourceHTMLForm
+	case atom.Img:
+		key, source = "src", SourceHTMLImg
+	case atom.Iframe:
+		key, source = "src", SourceHTMLIframe
+	default:
+		return Link{}, false
+	}
+	// <a> without href is an anchor target, not a link.
+	href := strings.TrimSpace(attr(attrs, key))
+	return Link{Href: href, Source: source}, href != ""
+}
+
+// attr returns the attribute key, or "". The parser lowercases keys and
 // decodes entities, so &amp; in an href is already &.
-func attr(n *html.Node, key string) string {
-	for _, a := range n.Attr {
+func attr(attrs []html.Attribute, key string) string {
+	for _, a := range attrs {
 		if a.Namespace == "" && a.Key == key {
 			return a.Val
 		}
 	}
 	return ""
+}
+
+// tokenizeHTMLLinks is extractHTMLLinks for a body html.Parse rejects. The
+// tokenizer keeps no element stack, so nesting depth can't stop it.
+func tokenizeHTMLLinks(body string) (links []Link, text string) {
+	var outside, inside strings.Builder
+	open := -1         // index of the anchor whose text is being read, or -1
+	var skip atom.Atom // set inside <script> or <style>
+
+	closeAnchor := func() {
+		if open >= 0 {
+			links[open].Text = strings.Join(strings.Fields(inside.String()), " ")
+			open = -1
+			inside.Reset()
+		}
+	}
+
+	z := html.NewTokenizer(strings.NewReader(body))
+	for {
+		switch z.Next() {
+		case html.ErrorToken: // end of input
+			closeAnchor()
+			return links, outside.String()
+		case html.StartTagToken, html.SelfClosingTagToken:
+			t := z.Token()
+			if t.DataAtom == atom.Script || t.DataAtom == atom.Style {
+				skip = t.DataAtom
+			}
+			if t.DataAtom == atom.A {
+				closeAnchor() // anchors don't nest
+			}
+			if l, ok := elementLink(t.DataAtom, t.Attr); ok {
+				links = append(links, l)
+				if l.Source == SourceHTMLAnchor {
+					open = len(links) - 1
+				}
+			}
+		case html.EndTagToken:
+			switch t := z.Token(); t.DataAtom {
+			case atom.A:
+				closeAnchor()
+			case skip:
+				skip = 0
+			}
+		case html.TextToken:
+			switch {
+			case skip != 0:
+			case open >= 0:
+				inside.Write(z.Text())
+			default:
+				outside.Write(z.Text())
+				outside.WriteByte(' ')
+			}
+		}
+	}
 }
 
 // visibleText joins the text under an anchor and collapses whitespace. Nodes

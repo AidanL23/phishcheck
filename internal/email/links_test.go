@@ -1,7 +1,9 @@
 package email_test
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/AidanL23/phishcheck/internal/email"
@@ -48,5 +50,91 @@ func TestURLsFromHTML(t *testing.T) {
 	}
 	if got := m.URLs(); !slices.Equal(got, want) {
 		t.Errorf("URLs\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// TestURLsFromTextAndHTML: the exact list from a text part, with a URL that is
+// also in the HTML part returned once. Parse reads HTML parts first.
+func TestURLsFromTextAndHTML(t *testing.T) {
+	raw := `From: a@example.org
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset=utf-8
+
+See https://example.com/shared, then HTTP://Example.net:80/a.
+(http://example.org/paren) [http://example.org/square]
+--b1
+Content-Type: text/html; charset=utf-8
+
+<a href="https://example.com/shared">open</a>
+--b1--
+`
+	m, err := email.Parse([]byte(raw), email.Options{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	want := []string{
+		"https://example.com/shared",
+		"HTTP://Example.net:80/a",
+		"http://example.org/paren",
+		"http://example.org/square",
+	}
+	if got := m.URLs(); !slices.Equal(got, want) {
+		t.Errorf("URLs\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// parseHTML parses body as a single text/html email.
+func parseHTML(t *testing.T, body string) *email.Message {
+	t.Helper()
+	m, err := email.Parse([]byte("From: a@example.org\nContent-Type: text/html; charset=utf-8\n\n"+body), email.Options{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	return m
+}
+
+// TestLinksSurviveDeepNesting: html.Parse gives up past 512 open elements, but
+// a mail client still shows the link, so it must still be extracted.
+func TestLinksSurviveDeepNesting(t *testing.T) {
+	m := parseHTML(t, strings.Repeat("<div>", 600)+
+		`<a href="http://example.net/a">pay<b>pal</b>.com</a> or http://example.net/bare`+
+		`<form action="http://example.net/post"></form><script>"http://example.net/script"</script>`)
+
+	want := []string{"http://example.net/a", "http://example.net/post", "http://example.net/bare"}
+	if got := m.URLs(); !slices.Equal(got, want) {
+		t.Errorf("URLs\n got: %q\nwant: %q", got, want)
+	}
+	// LINK_TEXT_MISMATCH needs the anchor text too.
+	if len(m.Links) == 0 || m.Links[0].Text != "paypal.com" {
+		t.Errorf("links = %+v, want first Text %q", m.Links, "paypal.com")
+	}
+	if len(m.ParseErrors) != 1 {
+		t.Errorf("ParseErrors = %q, want the nesting error", m.ParseErrors)
+	}
+}
+
+// TestLinkCapKeepsAnchors: padding must not push the link the reader clicks
+// past the cap.
+func TestLinkCapKeepsAnchors(t *testing.T) {
+	var images strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&images, `<img src="http://example.com/%d.png">`, i)
+	}
+	for name, padding := range map[string]string{
+		"distinct images": images.String(),
+		"repeated anchor": strings.Repeat(`<a href="http://example.com/">x</a>`, 1000),
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := parseHTML(t, padding+`<a href="http://example.net/bad">go</a>`)
+			if !slices.Contains(m.URLs(), "http://example.net/bad") {
+				t.Errorf("the last anchor was dropped; ParseErrors = %q", m.ParseErrors)
+			}
+			if len(m.Links) > 1000 {
+				t.Errorf("kept %d links, want at most 1000", len(m.Links))
+			}
+		})
 	}
 }
