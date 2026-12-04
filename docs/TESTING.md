@@ -1,18 +1,18 @@
 # Testing
 
-Three layers. Run the first two before every commit; the third is the review at the end of each day.
+Three layers. Run the first two before every commit; the third is the review at the end of each day. Parser and rule tests are in [section 4](#4-days-3-and-4-parser-rules-and-analyze).
 
 | Layer | Command | Needs | Time |
 |---|---|---|---|
-| Unit tests (pure logic: no Redis, no network) | `make test` | Go | ~1 s |
+| Unit tests (no real Redis, no outside network) | `make test` | Go | ~11 s |
 | End-to-end slice with a real Redis | `make e2e` | Go, Docker, jq | ~12 s |
 | Code review against the fixed checklist | [review/CHECKLIST.md](review/CHECKLIST.md) | you | — |
 
-Optional: `make fuzz` runs `FuzzClean` for 30 s. `go test` alone already runs its seed corpus.
+Optional: `make fuzz` runs `FuzzClean` for 30 s. It does not run `FuzzParse` (see section 4). `go test` alone already runs both seed corpora.
 
 ## 1. Unit tests
 
-Every test runs without Redis or a socket. Where the code takes a gRPC client or stream, the test passes an in-memory fake. Where a function would reach Redis, the test passes a **nil** store or client: if the code under test touches it, the nil pointer panics and the test fails. That is how the tests prove "rejected before Redis".
+No test here needs a real Redis. The `store`, `queue` and `worker` suites in section 3 use miniredis, an in-memory server. Where the code takes a gRPC client or stream, the test passes an in-memory fake. Where a function would reach Redis, the test passes a **nil** store or client: if the code under test touches it, the nil pointer panics and the test fails. That is how the tests prove "rejected before Redis".
 
 | Package | What is covered |
 |---|---|
@@ -22,16 +22,17 @@ Every test runs without Redis or a socket. Where the code takes a gRPC client or
 | `internal/store` | key names and prefix, `New` refuses a TTL ≤ 0 |
 | `internal/queue` | `Enqueue("")` refused before Redis |
 | `internal/config` | defaults, overrides, bad values, **every** bad variable reported at once, `LogValue` never prints the password |
+| `internal/email`, `internal/rules`, `internal/analyze` | see section 4 |
 
-Not unit-tested on purpose: the Redis-backed methods of `store` and `queue`, `worker.process`/`handle`, and `cmd/api` `main`. They are only meaningful against a real Redis, so the e2e script covers them.
+Not unit-tested on purpose: `cmd/api` `main`, which the e2e script covers.
 
 ## 2. End-to-end: `scripts/e2e.sh`
 
 This is the manual Day 1 run, written down. The script:
 
-1. Builds `api`, `worker` and `phishcheck`, with `-race` when cgo is available (it is in CI, but not on this WSL box).
+1. Builds `api`, `worker` and `phishcheck`, with `-race` when cgo and a C compiler are available (both CI and this WSL box have them).
 2. Starts a **throwaway** `redis:7-alpine` container on `127.0.0.1:6390`, an API on `127.0.0.1:50061` with a 256 KiB cap, and one worker. It never touches the dev Redis on 6379 or an API on 50051. To change the ports, set `E2E_REDIS_PORT` and `E2E_API_PORT`.
-3. Runs 56 checks, grouped:
+3. Runs 57 checks, grouped:
    - **happy path**: `submit --wait` on `samples/synthetic/clean.eml`, then `report --json`. Checks the verdict, score, filename, that sha256 equals `sha256sum`, and the worker ID.
    - **Redis state**: the job hash is DONE with the right worker and the filename kept from QUEUED; email, job and report keys all have a TTL; nothing is left in the pending list (XACK happened).
    - **size cap**: exactly 256 KiB (4 chunks) is accepted and hashes the same; one byte over is rejected with the server's message and creates no job; an empty file is refused; a file named with ESC and CR prints only a cleaned path in `submit` and `submit-dir` errors.
@@ -43,6 +44,8 @@ This is the manual Day 1 run, written down. The script:
 4. Stops everything and removes the container. On failure it prints the last log lines and keeps the work directory.
 
 CI runs it as the `e2e` job.
+
+It does not exercise the parser or the rules: the worker doesn't call `analyze.Run` until the §5.4 report assembly.
 
 The `test-integration` target (`go test -tags integration`) is unchanged and still has no tagged tests. It's left for Go-level Redis tests of `store` and `queue` if you want them later.
 
@@ -72,7 +75,7 @@ miniredis doesn't model sit behind `//go:build integration`, as §2.8 says.
 | Package | File | Covers |
 | --- | --- | --- |
 | `internal/store` | `store_redis_test.go` | Email, job and report round trips; the 7-day TTL on every key; the TTL refreshed on each job write; job state changes, `attempts` and timestamps; a retry clearing the previous error (§2.8) |
-| `internal/queue` | `queue_redis_test.go` | Enqueue, read and ack; the PEL; `EnsureGroup` running twice; malformed entries in Next and Claim; claiming only idle entries; dead-letter writes, the ack, and extra commands in the same transaction; Next ignoring cancel until the BLOCK ends (§2.7, below) (§2.8) |
+| `internal/queue` | `queue_redis_test.go` | Enqueue, read and ack; the PEL; `EnsureGroup` running twice; malformed entries in Next and Claim; claiming only idle entries; dead-letter writes, the ack, and extra commands in the same transaction; Next ignoring cancel until the BLOCK ends (§2.7) (§2.8) |
 | `internal/queue` | `claim_integration_test.go` | Real Redis only: a trimmed pending entry is reported by Claim; `OtherActiveConsumers` sees live consumers and drops quiet ones |
 | `internal/worker` | `worker_test.go` | Handle's ack decision, every reclaim() case and its order, the timing budget, and the §2.4 and §2.5 "Done when" scenarios (below) |
 | `cmd/phishcheck` | `main_test.go` | Output sanitizing, report and JSON printing, 64 KB chunking, `submit-dir`, `--wait`, and the §2.6 timeline (`TestTimeline`: ms and s offsets, missed phases, the reclaim RUNNING line, dead-letter, clock skew) |
@@ -81,8 +84,7 @@ miniredis doesn't model sit behind `//go:build integration`, as §2.8 says.
 
 #### internal/worker
 
-The guide's §2.8 asks only for store and queue tests. These tests were added
-because the worker holds the core Day 2 decisions: getting one wrong either
+These tests exist because the worker holds the core Day 2 decisions: getting one wrong either
 loses a job (acked too early) or retries it forever, and none of the other
 tests would notice.
 
@@ -152,20 +154,9 @@ one test fail:
 - **The `kill -9` and dead-letter demos (§2.4, §2.5) are not in CI.** The
   worker tests cover the same logic on miniredis. See "Demo runs" below for
   the last manual run against real Redis.
-- **`phishcheck report` does not show `attempts`.** §2.4 says the report shows
-  `attempts: 2`, but `Report` has no attempts field. The count is on the job
-  hash, in `JobStatus`, and on the `--wait` RUNNING line (`attempt 2`).
-
-### Where the code and the guide differ
-
-- **§2.7 says go-redis cancels a blocking read on context cancel. It doesn't.**
-  `TestNextIgnoresCancelUntilBlockEnds` shows Next waiting out the full 5 s
-  BLOCK on miniredis, and the same was measured on Redis 7.4. The worker
-  still shuts down correctly, but SIGTERM can take up to 5 s longer than the
-  in-flight job. The comment in `cmd/worker/main.go` was already right.
-- **Dead-letter entries carry more fields than B.3 lists.** B.3 has `job_id`
-  and `error`. The code also writes `stream_id`, `attempts` and
-  `dead_lettered_by`. The length cap matches B.3 (`MAXLEN ~ 1000`).
+- **`phishcheck report` does not show `attempts`.** `Report` has no attempts
+  field. The count is on the job hash, in `JobStatus`, and on the `--wait`
+  RUNNING line (`attempt 2`).
 
 ### Demo runs against real Redis
 
@@ -214,3 +205,67 @@ was empty afterwards. The worker logged 3 panics and stayed up, and
 - **Consumer idle times aren't tracked for XREADGROUP.** miniredis reports -1
   ("always active"), and its consumer timestamps ignore `SetTime`. The
   `OtherActiveConsumers` test is integration-only.
+
+## 4. Days 3 and 4: parser, rules and analyze
+
+### Running
+
+```bash
+go test ./internal/email/ ./internal/rules/ ./internal/analyze/
+
+# Parser fuzzing. Rerun after any change to parsing.
+go test -run '^$' -fuzz=FuzzParse -fuzztime=5m ./internal/email/
+
+# Real corpus (gitignored, so local only). Reads samples/real/, or PHISHCHECK_CORPUS.
+go test -tags real ./internal/email/ -run TestParseCorpus -v -count=1 -timeout 30m
+
+# Coverage of the parser and rules, counting the sample tests in analyze.
+go test -coverpkg=./internal/email,./internal/rules -coverprofile=/tmp/cover.out \
+  ./internal/email ./internal/rules ./internal/analyze
+go tool cover -func=/tmp/cover.out
+```
+
+### Suites
+
+| Test | Covers |
+| --- | --- |
+| `TestParseEverySample` | every `.eml` in `samples/synthetic/` parses with a From and no panic, with and without a trusted authserv-id |
+| `TestParseAuthResults`, `TestParseTrustsByAuthservIDNotPosition` | Authentication-Results parsing; trust goes by authserv-id, not header order; an empty ID or config trusts nothing |
+| `TestParseDecodedNameInvalidUTF8`, `TestStringFieldsCoversEveryString` | every string in `Message` is cleaned to valid UTF-8, and no field is left off the list |
+| `TestParseSkipsPlainTextFromHTML`, `TestDedupe` | enmime's HTML-only warning is dropped; ParseErrors are deduped |
+| `FuzzParse` | no panic and valid UTF-8 on mutated input; seeded from the synthetic samples |
+| `TestParseCorpus` (`-tags real`) | under 5% of real mail fails to parse |
+| `TestURLsFromHTML` | the exact URL list from an HTML body: anchors, form, image, iframe, bare text, entities, dedupe by normalized form, comments and `<script>` ignored |
+| `TestLevenshtein` | edit distance, counted in runes |
+| `TestRuleEdgeCases` | header rules (DMARC, Reply-To, display name) on hand-built Messages |
+| `TestRulesOnSamples` | the exact list of rule IDs for each sample and inline case, so an extra finding fails too; every sample needs a row. Checks that evidence is non-empty and severity is set, not their values |
+
+### The no-network guard (§4.4)
+
+The CI step "Worker makes no HTTP requests" greps `internal/` and
+`cmd/worker/` for imports starting `"net/http`. It bans **direct** imports
+only. `net/http` is still compiled into the worker through its dependencies
+(gRPC, `publicsuffix`'s `cookiejar` type, and enmime's HTML-to-text chain), so
+a dependency-graph check can't replace it. The grep also says nothing about
+`net.Dial`, DNS lookups or `os/exec`; the review checks those (CHECKLIST item 6).
+It is a CI step only: `make test` does not run it.
+
+### Gaps
+
+Day 4's "Done when" asks for the link and attachment rules to fire "with exact
+evidence". These are not tested yet:
+
+- **Exact evidence.** No test compares a Day 4 finding's evidence or severity.
+- **Named by the guide:** bracketed IPv6 hosts (§4.2); a path such as
+  `..\..\x.exe` as an attachment name (§4.3); the exact URL list from a text
+  part, and one URL in both the text and HTML parts (§4.1). `ip-url.eml` only
+  shows that a text-part URL reaches the rules.
+- **Obfuscated IPv4** (decimal, hex, octal and short forms): no test gets a
+  successful parse out of `webIPv4`.
+- **Branches never run:** the 1000-link cap, an unparseable URL, a non-default
+  port or IPv6 host in URL dedupe, a raw Unicode host, invalid punycode, an
+  attachment name with no extension, evidence over 200 bytes in `quoteClip`.
+- **Negatives the code comments promise:** `report.pdf.zip`, a password-protected
+  `.docx` (OLE), `ups.com` and `startups.com`, `amazon.co.uk`, `http://@host`.
+- **`Report.urls`** is not filled yet. `Message.URLs()` is tested; the report
+  assembly is §5.4.
