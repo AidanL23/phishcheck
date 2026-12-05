@@ -206,3 +206,12 @@ func TestNestedAnchorText(t *testing.T) {
 		t.Errorf("texts = %q, want %q", got, want)
 	}
 }
+func TestURLsClipped(t *testing.T) {
+	long := "http://evil.example.net/" + strings.Repeat("a", 10000)
+	m := &email.Message{Links: []email.Link{{Href: long, Host: "evil.example.net"}}}
+
+	got := m.URLs()
+	if len(got) != 1 || len(got[0]) > email.MaxURLBytes+30 || !strings.HasSuffix(got[0], " more bytes]") {
+		t.Errorf("URLs() = %d entries, first is %d bytes", len(got), len(got[0]))
+	}
+}

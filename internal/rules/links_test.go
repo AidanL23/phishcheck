@@ -93,6 +93,9 @@ func TestLinkRules(t *testing.T) {
 		{"brand: ups.com", urlBrandInUnrelatedDomain{}, link("http://ups.com/", "ups.com"), nil},
 		{"brand: startups.com", urlBrandInUnrelatedDomain{}, link("http://startups.com/", "startups.com"), nil},
 		{"brand: country site", urlBrandInUnrelatedDomain{}, link("http://amazon.co.uk/", "amazon.co.uk"), nil},
+		{"brand: brand's own TLD", urlBrandInUnrelatedDomain{}, link("https://share.google/abc", "share.google"), nil},
+		{"brand: unknown TLD named after a brand", urlBrandInUnrelatedDomain{}, link("http://login.paypal/", "login.paypal"),
+			one(medium, "login.paypal (brand: paypal, registered domain: login.paypal)")},
 
 		{"shortener", urlShortener{}, link("https://www.bit.ly/abc", "www.bit.ly"), one(low, "https://www.bit.ly/abc")},
 		{"shortener: other host", urlShortener{}, link("https://example.com/abc", "example.com"), nil},
