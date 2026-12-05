@@ -221,6 +221,9 @@ func extractTextLinks(s string) []Link {
 // it first appeared in the email (that spelling is the evidence). Duplicates
 // are matched on the normalized form, so HTTPS://PayPal.com:443/x and
 // https://paypal.com/x count once. Day 5 sets Report.urls from this.
+//
+// Each URL is clipped to MaxURLBytes. Dedupe runs on the full URL, so two
+// long URLs that differ only after the cut are both kept and look the same.
 func (m *Message) URLs() []string {
 	seen := make(map[string]bool, len(m.Links))
 	var out []string
@@ -230,7 +233,7 @@ func (m *Message) URLs() []string {
 			continue
 		}
 		seen[key] = true
-		out = append(out, l.Href)
+		out = append(out, Clip(l.Href, MaxURLBytes))
 	}
 	return out
 }
