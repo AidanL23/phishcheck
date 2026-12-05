@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"slices"
+	"strings"
 )
 
 // Resolver answers lookups from maps keyed by the exact name queried. The zero
@@ -43,6 +44,8 @@ func lookup[T any](ctx context.Context, errs map[string]error, records map[strin
 			IsTimeout: errors.Is(err, context.DeadlineExceeded),
 		}
 	}
+	// Rules query "example.com."; fixtures are written without the dot.
+	name = strings.TrimSuffix(name, ".")
 	if err := errs[name]; err != nil {
 		return nil, err
 	}
