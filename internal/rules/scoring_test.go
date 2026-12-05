@@ -1,0 +1,45 @@
+package rules_test
+
+import (
+	"slices"
+	"testing"
+
+	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
+	"github.com/AidanL23/phishcheck/internal/rules"
+)
+
+func TestScore(t *testing.T) {
+	f := func(id string, sev pb.Severity) rules.Finding { return rules.Finding{RuleID: id, Severity: sev} }
+	const info, low, medium, high = pb.Severity_SEVERITY_INFO, pb.Severity_SEVERITY_LOW,
+		pb.Severity_SEVERITY_MEDIUM, pb.Severity_SEVERITY_HIGH
+	const clean, suspicious, phishing = pb.Verdict_VERDICT_CLEAN,
+		pb.Verdict_VERDICT_SUSPICIOUS, pb.Verdict_VERDICT_LIKELY_PHISHING
+
+	tests := []struct {
+		name    string
+		in      []rules.Finding
+		points  []int32
+		total   int32
+		verdict pb.Verdict
+	}{
+		{"nothing", nil, []int32{}, 0, clean},
+		{"info never scores", []rules.Finding{f("FINDINGS_TRUNCATED", info), f("DNS_LOOKUP_FAILED", info)},
+			[]int32{0, 0}, 0, clean},
+		{"cap", []rules.Finding{f("URL_SHORTENER", low), f("URL_SHORTENER", low), f("URL_SHORTENER", low)},
+			[]int32{5, 5, 0}, 10, clean},
+		{"mixed severities", []rules.Finding{f("ATTACHMENT_RISKY_TYPE", medium),
+			f("ATTACHMENT_RISKY_TYPE", high), f("ATTACHMENT_RISKY_TYPE", high)},
+			[]int32{0, 20, 20}, 40, suspicious},
+		{"20 is suspicious", []rules.Finding{f("URL_IP_HOST", high)}, []int32{20}, 20, suspicious},
+		{"50 is phishing", []rules.Finding{f("LINK_TEXT_MISMATCH", high), f("AUTH_DMARC_FAIL", high)},
+			[]int32{25, 25}, 50, phishing},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := rules.Score(tt.in)
+			if !slices.Equal(got.Points, tt.points) || got.Total != tt.total || got.Verdict != tt.verdict {
+				t.Errorf("got %+v; want points %v, total %d, verdict %v", got, tt.points, tt.total, tt.verdict)
+			}
+		})
+	}
+}

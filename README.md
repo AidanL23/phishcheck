@@ -92,8 +92,7 @@ CI runs on every pull request, with the race detector on in both the unit and en
 
 - **Findings aren't in reports yet.** Until Day 5, the worker writes the stub report and never calls the parser or the rules. The report's URL list is also empty until then.
 - **Some links get past the rules.** An IPv6 address in a plain-text URL is cut short. 1000 different links placed first push later ones past the cap. `<area>`, `<base>` and meta refresh links aren't extracted. Fullwidth digits can hide an IP address, `http:host` without slashes gets no host, and a domain split across two nested links isn't compared.
-- **Some rules over-report.** Mail gateways that rewrite links trigger `LINK_TEXT_MISMATCH`, and `share.google` is flagged as unrelated to Google.
-- **Rule output isn't bounded yet.** URL evidence is not clipped, which has to be fixed before findings go into reports. The lookalike check also compares hosts of any length. Details on the link and rule gaps are in the [Day 4 review](docs/review/2026-12-04-day4.md).
+- **Some rules over-report.** Mail gateways that rewrite links trigger `LINK_TEXT_MISMATCH`. Details on the link and rule gaps are in the [Day 4 review](docs/review/2026-12-04-day4.md).
 - **Trusting Authentication-Results depends on your mail server.** It's only safe if the server named in `PHISHCHECK_TRUSTED_AUTHSERV` strips incoming Authentication-Results headers that carry its own authserv-id (RFC 8601 §5). If it doesn't, an attacker can add a header with that ID claiming `pass`.
 - **Lookalike letters get past the display-name brand check.** Fullwidth letters and zero-width characters are normalized, but `PаyPal` spelled with a Cyrillic `а` isn't caught. (In link hosts, the punycode and lookalike rules do catch it.)
 - **Plaintext and unauthenticated.** The API listens without TLS or auth, and gRPC reflection is on. It's meant for a local machine only.
