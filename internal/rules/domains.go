@@ -146,7 +146,15 @@ func (r urlLookalikeDomain) Check(_ context.Context, m *email.Message) []Finding
 		if err != nil || ownedByAnyBrand(rd) {
 			continue // the real paypal.com, or dhl.de next to dhl.com
 		}
+		rdLen := utf8.RuneCountInString(rd)
 		for _, target := range lookalikeTargets {
+			// One edit changes the length by at most one rune, so a pair
+			// further apart can't be at distance 1. Checking first keeps a
+			// 10,000-byte host from paying for a full levenshtein table per
+			// target (Day 4 review finding 8).
+			if d := rdLen - utf8.RuneCountInString(target); d < -1 || d > 1 {
+				continue
+			}
 			if levenshtein(rd, target) != 1 {
 				continue
 			}

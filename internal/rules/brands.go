@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 
+	"golang.org/x/net/publicsuffix"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -42,10 +43,23 @@ var brands = []Brand{
 	{Name: "dropbox", Phrases: []string{"dropbox"}, Domains: []string{"dropbox.com", "dropboxmail.com"}},
 }
 
-// ownsDomain reports whether registered is one of b's real domains. An empty
-// registered domain (unparseable or an IP literal) is never the brand's.
+// ownsDomain reports whether registered is one of b's real domains, or sits
+// under b's own top-level domain (share.google, about.netflix). Only the
+// brand can register names under a brand TLD, so anything under .google is
+// Google's.
+//
+// icann must be true: the Public Suffix List treats any unknown TLD as a
+// suffix too, so without that check login.paypal (there is no .paypal TLD)
+// would count as PayPal's.
 func (b Brand) ownsDomain(registered string) bool {
-	return registered != "" && slices.Contains(b.Domains, registered)
+	if registered == "" {
+		return false
+	}
+	if slices.Contains(b.Domains, registered) {
+		return true
+	}
+	suffix, icann := publicsuffix.PublicSuffix(registered)
+	return icann && suffix == b.Name
 }
 
 // brandsInName returns every brand whose phrase appears as whole words in a
