@@ -5,17 +5,14 @@ package worker
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"time"
 
-	"google.golang.org/protobuf/types/known/timestamppb"
-
 	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
+	"github.com/AidanL23/phishcheck/internal/analyze"
 	"github.com/AidanL23/phishcheck/internal/queue"
 	"github.com/AidanL23/phishcheck/internal/store"
 )
@@ -51,15 +48,16 @@ type Worker struct {
 	q      *queue.Consumer
 	id     string // worker ID, also the consumer name in the group
 	logger *slog.Logger
-	dbg    Debug // demo switches; zero value = off
+	dbg    Debug        // demo switches; zero value = off
+	deps   analyze.Deps // what analysis needs: resolver, DNS timeout, trusted authserv
 
 	// jobTimeout is JobTimeout. A field only so tests in this package can
 	// shorten it; nothing else changes it.
 	jobTimeout time.Duration
 }
 
-func New(st *store.Store, q *queue.Consumer, id string, logger *slog.Logger, dbg Debug) *Worker {
-	return &Worker{st: st, q: q, id: id, logger: logger, dbg: dbg, jobTimeout: JobTimeout}
+func New(st *store.Store, q *queue.Consumer, id string, logger *slog.Logger, deps analyze.Deps, dbg Debug) *Worker {
+	return &Worker{st: st, q: q, id: id, logger: logger, deps: deps, dbg: dbg, jobTimeout: JobTimeout}
 }
 
 // Debug holds demo-only switches. The zero value turns them all off, and
@@ -182,7 +180,7 @@ func (w *Worker) safeProcess(ctx context.Context, jobID string) (err error) {
 	return w.process(ctx, jobID)
 }
 
-// process does the job itself: read job + email -> stub report -> DONE.
+// process does the job itself: read job + email -> analyze -> DONE.
 // RUNNING is already set by StartAttempt. Writes are tagged errWrite; reads
 // are not, so an expired email is a normal FAILED, not an endless retry.
 func (w *Worker) process(ctx context.Context, jobID string) error {
@@ -208,18 +206,17 @@ func (w *Worker) process(ctx context.Context, jobID string) error {
 	if err != nil {
 		return fmt.Errorf("get email: %w", err)
 	}
-	sum := sha256.Sum256(raw) // hash of the bytes actually analyzed
 
-	// Stub report. Real findings start on Day 3.
-	report := &pb.Report{
-		JobId:      jobID,
-		Verdict:    pb.Verdict_VERDICT_CLEAN,
-		Score:      0,
-		Filename:   job.Filename,
-		Sha256:     hex.EncodeToString(sum[:]),
-		WorkerId:   w.id, // which replica did the work (the Day 6 proof)
-		AnalyzedAt: timestamppb.Now(),
+	// An unreadable email is a normal error: FAILED and acked, since a retry
+	// would fail the same way.
+	report, err := analyze.Run(ctx, raw, w.deps)
+	if err != nil {
+		return err
 	}
+	// Facts about the job, which analyze can't know from the email.
+	report.JobId = jobID
+	report.Filename = job.Filename
+	report.WorkerId = w.id // which replica did the work (the Day 6 proof)
 
 	if err := w.st.PutReport(ctx, jobID, report); err != nil {
 		return fmt.Errorf("put report: %w: %w", errWrite, err)

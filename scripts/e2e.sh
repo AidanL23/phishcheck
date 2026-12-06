@@ -161,7 +161,8 @@ WANT_SHA=$(sha256 "$SAMPLE")
 check "job_id matches"            jqr --arg j "$JOB" '.job_id == $j'
 check "verdict VERDICT_CLEAN"     jqr '.verdict == "VERDICT_CLEAN"'
 check "score is 0, not missing"   jqr '.score == 0'
-check "findings is [], not null"  jqr '.findings == []'
+# INFO notes are expected (no trusted authserv-id here); nothing may score.
+check "no finding above INFO"     jqr '[.findings[] | select(.severity != "SEVERITY_INFO")] == []'
 check "filename is the base name" jqr '.filename == "clean.eml"'
 check "sha256 matches the file"   jqr --arg s "$WANT_SHA" '.sha256 == $s'
 check "analyzed_at is set"        jqr '.analyzed_at != null'
@@ -185,7 +186,12 @@ check "stream entry was acked (nothing pending)" no_pending
 
 section "size cap: $CAP bytes"
 
-head -c "$CAP" /dev/urandom >"$WORK/at-cap.eml"
+# A real header block padded to exactly CAP bytes: the worker now parses the
+# email, so random bytes would end FAILED.
+{
+  printf 'From: a@example.org\nSubject: at cap\n\n'
+  yes 'padding padding padding' || true
+} | head -c "$CAP" >"$WORK/at-cap.eml" || true
 cli submit "$WORK/at-cap.eml" --wait
 check "exactly at the cap is accepted (4 x 64 KB chunks)" [ "$RC" -eq 0 ]
 AT_CAP_JOB=$(printf '%s\n' "$OUT" | head -1)

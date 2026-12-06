@@ -1,4 +1,4 @@
-// Package analyze runs the rules over a parsed Message.
+// Package analyze turns a raw email into a report.
 package analyze
 
 import (
@@ -22,21 +22,26 @@ const (
 	MaxEvidenceBytes   = 2048
 )
 
-// TruncatedRuleID marks a note saying a rule hit MaxFindingsPerRule. Run
+// TruncatedRuleID marks a note saying a rule hit MaxFindingsPerRule. Findings
 // makes it, not a rule, so it isn't in rules.All(). It's INFO, so it never
 // scores; it only tells the analyst the list is incomplete.
 const TruncatedRuleID = "FINDINGS_TRUNCATED"
 
-// Run calls each rule in order and returns the deduped, capped findings.
-// It returns an error, not a partial list, if ctx ends between rules: a
+// Findings calls each rule in order and returns the deduped, capped findings.
+// It returns an error, not a partial list, if ctx ends during the rules: a
 // timed-out analysis must never look like a clean one.
-func Run(ctx context.Context, m *email.Message, rs []rules.Rule) ([]rules.Finding, error) {
+func Findings(ctx context.Context, m *email.Message, rs []rules.Rule) ([]rules.Finding, error) {
 	var all []rules.Finding
 	for _, r := range rs {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("analyze: before rule %s: %w", r.ID(), err)
 		}
 		all = append(all, r.Check(ctx, m)...)
+	}
+	// Checked again: if time ran out during the last rule (DNS), its lookups
+	// failed and the list is incomplete.
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("analyze: after rules: %w", err)
 	}
 	// Dedupe first, so repeats of one finding don't use up the cap.
 	return limit(dedupe(all)), nil

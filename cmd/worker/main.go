@@ -1,7 +1,6 @@
 // Command worker reads job IDs from the phishcheck:jobs stream and hands each
 // one to internal/worker, which analyzes the stored email, writes the Report,
-// and decides whether to ack. The analysis is still a stub until Day 3: every
-// email comes back VERDICT_CLEAN with score 0.
+// and decides whether to ack.
 package main
 
 import (
@@ -19,8 +18,10 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/AidanL23/phishcheck/internal/analyze"
 	"github.com/AidanL23/phishcheck/internal/config"
 	"github.com/AidanL23/phishcheck/internal/queue"
+	"github.com/AidanL23/phishcheck/internal/rules"
 	"github.com/AidanL23/phishcheck/internal/store"
 	"github.com/AidanL23/phishcheck/internal/worker"
 )
@@ -138,8 +139,12 @@ func run() error {
 		logger.Warn("reclaim min idle overridden", "reclaim_idle", cfg.ReclaimIdle.String())
 	}
 
-	// One Worker, shared by the main loop and the reclaim goroutine.
-	w := worker.New(st, q, workerID, logger, worker.Debug{
+	deps := analyze.Deps{
+		TrustedAuthserv: cfg.TrustedAuthserv,
+		Resolver:        rules.NewResolver(),
+		DNSTimeout:      cfg.DNSTimeout,
+	}
+	w := worker.New(st, q, workerID, logger, deps, worker.Debug{
 		Sleep:       cfg.DebugSleep,
 		Panic:       cfg.DebugPanic,
 		ReclaimIdle: cfg.ReclaimIdle,
