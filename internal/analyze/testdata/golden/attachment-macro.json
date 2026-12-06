@@ -1,0 +1,38 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_SUSPICIOUS",
+  "score": 20,
+  "findings": [
+    {
+      "rule_id": "ATTACHMENT_RISKY_TYPE",
+      "severity": "SEVERITY_HIGH",
+      "description": "Attachment is a file type that can run code or hide a payload",
+      "evidence": "\"benefits-form.docm\" (application/vnd.ms-word.document.macroenabled.12)",
+      "points": 20
+    }
+  ],
+  "urls": [],
+  "attachments": [
+    {
+      "filename": "benefits-form.docm",
+      "content_type": "application/vnd.ms-word.document.macroenabled.12",
+      "sha256": "ec0107caac2815eb1ff191d66a2878ed6a1f6b52f44d9cc8357ce738935128e0",
+      "size_bytes": "30"
+    }
+  ],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "mail.hr-forms.example.org",
+      "by": "mx.example.com",
+      "with": "ESMTPS",
+      "ip": "203.0.113.37",
+      "date": "Tue, 01 Dec 2026 10:00:00 -0500",
+      "raw": "from mail.hr-forms.example.org (mail.hr-forms.example.org [203.0.113.37]) by mx.example.com with ESMTPS id 3A1F0C07; Tue, 01 Dec 2026 10:00:00 -0500"
+    }
+  ],
+  "filename": "",
+  "sha256": "c418668a3e250493d26b77eac9259b3b0ba7d6e9ffc0e81ee9752da16f1e6efb",
+  "worker_id": "",
+  "analyzed_at": null
+}

@@ -1,0 +1,31 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_CLEAN",
+  "score": 10,
+  "findings": [
+    {
+      "rule_id": "REPLY_TO_MISMATCH",
+      "severity": "SEVERITY_MEDIUM",
+      "description": "Reply-To goes to a different domain than From, so replies reach someone else",
+      "evidence": "From: dana.whitfield@northwind-supply.com; Reply-To: northwind.ap.dept@gmail.com",
+      "points": 10
+    }
+  ],
+  "urls": [],
+  "attachments": [],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "mail.northwind-supply.com",
+      "by": "mx.example.com",
+      "with": "ESMTPS",
+      "ip": "203.0.113.25",
+      "date": "Tue, 24 Nov 2026 14:02:11 -0500",
+      "raw": "from mail.northwind-supply.com (mail.northwind-supply.com [203.0.113.25]) by mx.example.com with ESMTPS id 4F2A91C0; Tue, 24 Nov 2026 14:02:11 -0500"
+    }
+  ],
+  "filename": "",
+  "sha256": "4cb367a73b4a38d6eb292ce1c2fb32133e2445b7736d48b44069eff1edcd838d",
+  "worker_id": "",
+  "analyzed_at": null
+}

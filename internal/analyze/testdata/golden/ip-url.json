@@ -1,0 +1,33 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_SUSPICIOUS",
+  "score": 20,
+  "findings": [
+    {
+      "rule_id": "URL_IP_HOST",
+      "severity": "SEVERITY_HIGH",
+      "description": "Link points at a raw IP address instead of a domain name",
+      "evidence": "http://203.0.113.50/login",
+      "points": 20
+    }
+  ],
+  "urls": [
+    "http://203.0.113.50/login"
+  ],
+  "attachments": [],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "mail.helpdesk.example.org",
+      "by": "mx.example.com",
+      "with": "ESMTPS",
+      "ip": "203.0.113.32",
+      "date": "Tue, 01 Dec 2026 09:10:00 -0500",
+      "raw": "from mail.helpdesk.example.org (mail.helpdesk.example.org [203.0.113.32]) by mx.example.com with ESMTPS id 3A1F0C02; Tue, 01 Dec 2026 09:10:00 -0500"
+    }
+  ],
+  "filename": "",
+  "sha256": "91973e749aa250a9ae8cd47da1cc0d9267431c6751063dac8a83e78018a9224d",
+  "worker_id": "",
+  "analyzed_at": null
+}
