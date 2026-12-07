@@ -23,9 +23,9 @@ func (r fakeRule) Check(context.Context, *email.Message) []rules.Finding { retur
 
 func runFake(t *testing.T, fs ...rules.Finding) []rules.Finding {
 	t.Helper()
-	got, err := analyze.Run(context.Background(), &email.Message{}, []rules.Rule{fakeRule{fs}})
+	got, err := analyze.Findings(context.Background(), &email.Message{}, []rules.Rule{fakeRule{fs}})
 	if err != nil {
-		t.Fatalf("Run: %v", err)
+		t.Fatalf("Findings: %v", err)
 	}
 	return got
 }

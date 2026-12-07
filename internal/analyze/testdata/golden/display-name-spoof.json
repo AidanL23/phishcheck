@@ -1,0 +1,38 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_SUSPICIOUS",
+  "score": 35,
+  "findings": [
+    {
+      "rule_id": "DISPLAY_NAME_EMBEDDED_ADDRESS",
+      "severity": "SEVERITY_HIGH",
+      "description": "Display name contains an email address from a different domain than the real sender",
+      "evidence": "\"service@paypal.com\" <noreply@account-alerts-center.net>",
+      "points": 25
+    },
+    {
+      "rule_id": "DISPLAY_NAME_BRAND_MISMATCH",
+      "severity": "SEVERITY_MEDIUM",
+      "description": "Display name names a well-known brand, but the address is not one of that brand's domains",
+      "evidence": "\"service@paypal.com\" <noreply@account-alerts-center.net> (brand: paypal)",
+      "points": 10
+    }
+  ],
+  "urls": [],
+  "attachments": [],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "mta7.account-alerts-center.net",
+      "by": "mx.example.com",
+      "with": "ESMTPS",
+      "ip": "198.51.100.77",
+      "date": "Wed, 25 Nov 2026 08:41:37 -0500",
+      "raw": "from mta7.account-alerts-center.net (mta7.account-alerts-center.net [198.51.100.77]) by mx.example.com with ESMTPS id 9C3E0B12; Wed, 25 Nov 2026 08:41:37 -0500"
+    }
+  ],
+  "filename": "",
+  "sha256": "f07ae53215ec011832fee072479b661d336ea2f5a287739381c8414ab6dd1792",
+  "worker_id": "",
+  "analyzed_at": null
+}

@@ -1,0 +1,45 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_SUSPICIOUS",
+  "score": 45,
+  "findings": [
+    {
+      "rule_id": "AUTH_DMARC_FAIL",
+      "severity": "SEVERITY_HIGH",
+      "description": "Trusted Authentication-Results reports DMARC fail: the From domain did not authorize this mail",
+      "evidence": "mx.example.com; spf=fail (domain of example.com does not designate 198.51.100.200 as permitted sender) smtp.mailfrom=example.com; dkim=fail (body hash did not verify) header.d=example.com; dmarc=fail (p=NONE sp=NONE dis=NONE) header.from=example.com",
+      "points": 25
+    },
+    {
+      "rule_id": "AUTH_DKIM_FAIL",
+      "severity": "SEVERITY_MEDIUM",
+      "description": "Trusted Authentication-Results reports DKIM fail: the signature did not verify, so the mail may have been altered or forged",
+      "evidence": "mx.example.com; spf=fail (domain of example.com does not designate 198.51.100.200 as permitted sender) smtp.mailfrom=example.com; dkim=fail (body hash did not verify) header.d=example.com; dmarc=fail (p=NONE sp=NONE dis=NONE) header.from=example.com",
+      "points": 10
+    },
+    {
+      "rule_id": "AUTH_SPF_FAIL",
+      "severity": "SEVERITY_MEDIUM",
+      "description": "Trusted Authentication-Results reports SPF fail or softfail: the sending server is not allowed to send for this domain",
+      "evidence": "mx.example.com; spf=fail (domain of example.com does not designate 198.51.100.200 as permitted sender) smtp.mailfrom=example.com; dkim=fail (body hash did not verify) header.d=example.com; dmarc=fail (p=NONE sp=NONE dis=NONE) header.from=example.com",
+      "points": 10
+    }
+  ],
+  "urls": [],
+  "attachments": [],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "desk-relay.example-support.net",
+      "by": "mx.example.com",
+      "with": "ESMTP",
+      "ip": "198.51.100.200",
+      "date": "Thu, 26 Nov 2026 10:15:52 -0500",
+      "raw": "from desk-relay.example-support.net ([198.51.100.200]) by mx.example.com with ESMTP id 71B8D4E9; Thu, 26 Nov 2026 10:15:52 -0500"
+    }
+  ],
+  "filename": "",
+  "sha256": "a4d24f80408a2c17bf2889145efc01c4877e86130ca53ce7db3130e7da77ffe0",
+  "worker_id": "",
+  "analyzed_at": null
+}

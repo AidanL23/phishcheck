@@ -220,7 +220,7 @@ func extractTextLinks(s string) []Link {
 // URLs returns each absolute URL in m once, in first-seen order, spelled as
 // it first appeared in the email (that spelling is the evidence). Duplicates
 // are matched on the normalized form, so HTTPS://PayPal.com:443/x and
-// https://paypal.com/x count once. Day 5 sets Report.urls from this.
+// https://paypal.com/x count once. The report's urls field is set from this.
 //
 // Each URL is clipped to MaxURLBytes. Dedupe runs on the full URL, so two
 // long URLs that differ only after the cut are both kept and look the same.

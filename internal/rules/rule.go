@@ -8,7 +8,7 @@ import (
 	"github.com/AidanL23/phishcheck/internal/email"
 )
 
-// Finding is one thing a rule noticed. Points are not here: scoring (Day 5)
+// Finding is one thing a rule noticed. Points are not here: scoring
 // reads a weight table keyed by RuleID, so tuning never touches rule code.
 type Finding struct {
 	RuleID      string      // stable ID such as "REPLY_TO_MISMATCH"; scoring and dedupe key on it

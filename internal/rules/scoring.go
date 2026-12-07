@@ -1,0 +1,102 @@
+package rules
+
+import (
+	"cmp"
+	"slices"
+
+	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
+)
+
+// Scoring lives here and nowhere else: rules report what they saw, these
+// tables decide what it is worth. Tuning is a table edit.
+
+// severityWeights is a finding's default weight. INFO is absent, so it is 0.
+var severityWeights = map[pb.Severity]int32{
+	pb.Severity_SEVERITY_HIGH:   20,
+	pb.Severity_SEVERITY_MEDIUM: 10,
+	pb.Severity_SEVERITY_LOW:    5,
+}
+
+// ruleWeights overrides the default where severity undersells the signal.
+var ruleWeights = map[string]int32{
+	"ATTACHMENT_DOUBLE_EXTENSION":   30,
+	"SENDER_DOMAIN_NXDOMAIN":        30,
+	"AUTH_DMARC_FAIL":               25,
+	"DISPLAY_NAME_EMBEDDED_ADDRESS": 25,
+	"LINK_TEXT_MISMATCH":            25,
+	"URL_LOOKALIKE_DOMAIN":          25,
+}
+
+// Score thresholds: below suspiciousAt is clean.
+const (
+	suspiciousAt     = 20
+	likelyPhishingAt = 50
+)
+
+// ruleCapFactor limits one rule to this many times its weight, so 40
+// shortened links can't add up to a phishing verdict on their own.
+const ruleCapFactor = 2
+
+// Result is the score of one email's findings.
+type Result struct {
+	Points  []int32 // Points[i] is what findings[i] added, after the cap
+	Total   int32   // the sum of Points
+	Verdict pb.Verdict
+}
+
+// weight is what a finding is worth before the cap. INFO is always 0, even for
+// a rule with an override: INFO means "worth knowing", never evidence.
+func weight(f Finding) int32 {
+	if f.Severity == pb.Severity_SEVERITY_INFO {
+		return 0
+	}
+	if w, ok := ruleWeights[f.RuleID]; ok {
+		return w
+	}
+	return severityWeights[f.Severity]
+}
+
+// Score applies the weights and the per-rule cap. It does not reorder or
+// modify findings.
+func Score(findings []Finding) Result {
+	res := Result{Points: make([]int32, len(findings))}
+
+	// Heaviest first. Some rules mix severities (risky attachment types), and
+	// the result must not depend on which one happened to be found first.
+	order := make([]int, len(findings))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return cmp.Compare(weight(findings[b]), weight(findings[a]))
+	})
+
+	limit := make(map[string]int32) // rule ID -> its cap
+	used := make(map[string]int32)  // rule ID -> points given so far
+	for _, i := range order {
+		f := findings[i]
+		w := weight(f)
+		// The first one seen is the heaviest, so it sets the rule's cap.
+		if _, ok := limit[f.RuleID]; !ok {
+			limit[f.RuleID] = ruleCapFactor * w
+		}
+		p := min(w, limit[f.RuleID]-used[f.RuleID])
+		used[f.RuleID] += p
+		res.Points[i] = p
+		res.Total += p
+	}
+	res.Verdict = verdictFor(res.Total)
+	return res
+}
+
+// verdictFor turns a total score into the report's verdict.
+func verdictFor(total int32) pb.Verdict {
+	switch {
+	case total >= likelyPhishingAt:
+		return pb.Verdict_VERDICT_LIKELY_PHISHING
+	case total >= suspiciousAt:
+		return pb.Verdict_VERDICT_SUSPICIOUS
+	default:
+		return pb.Verdict_VERDICT_CLEAN
+	}
+}

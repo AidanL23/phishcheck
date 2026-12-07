@@ -1,0 +1,38 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_CLEAN",
+  "score": 10,
+  "findings": [
+    {
+      "rule_id": "ATTACHMENT_RISKY_TYPE",
+      "severity": "SEVERITY_MEDIUM",
+      "description": "Attachment is a file type that can run code or hide a payload",
+      "evidence": "\"shared-document.html\" (text/html)",
+      "points": 10
+    }
+  ],
+  "urls": [],
+  "attachments": [
+    {
+      "filename": "shared-document.html",
+      "content_type": "text/html",
+      "sha256": "06cd19d0957daa5aa60c872546ef46222de9456bab7f50f0721b66ad67105161",
+      "size_bytes": "93"
+    }
+  ],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "mail.doc-share.example.org",
+      "by": "mx.example.com",
+      "with": "ESMTPS",
+      "ip": "203.0.113.36",
+      "date": "Tue, 01 Dec 2026 09:50:00 -0500",
+      "raw": "from mail.doc-share.example.org (mail.doc-share.example.org [203.0.113.36]) by mx.example.com with ESMTPS id 3A1F0C06; Tue, 01 Dec 2026 09:50:00 -0500"
+    }
+  ],
+  "filename": "",
+  "sha256": "aa54e33aabe8e91ada3a8cd93231beb20d43e5a422fe21598a509f12c96fb3a7",
+  "worker_id": "",
+  "analyzed_at": null
+}

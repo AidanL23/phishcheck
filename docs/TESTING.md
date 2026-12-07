@@ -45,9 +45,9 @@ This is the manual Day 1 run, written down. The script:
 
 CI runs it as the `e2e` job.
 
-It does not exercise the parser or the rules: the worker doesn't call `analyze.Run` until the §5.4 report assembly.
+The worker calls `analyze.Run` here with the real resolver, so the DNS rules query live DNS for the sample sender domains.
 
-The `test-integration` target (`go test -tags integration`) is unchanged and still has no tagged tests. It's left for Go-level Redis tests of `store` and `queue` if you want them later.
+The `test-integration` target (`go test -tags integration`) runs the Go-level Redis tests, including `internal/integration/pipeline_test.go`: the real API, a worker and a real Redis, with `lookalike.eml` submitted through the generated client and followed with `WatchReport` to a verdict. It uses Redis DB 14 and CI runs it with a Redis service container.
 
 ## 3. Day 2: store, queue and worker tests
 
@@ -62,7 +62,7 @@ go test -short ./...     # skips the two tests that wait out the 5 s BLOCK
 go test -race ./...      # what CI runs
 scripts/e2e.sh           # end to end: real Redis, API, worker, CLI
 
-# Integration: needs a real Redis. Uses DB 15 and flushes only that DB.
+# Integration: needs a real Redis. Uses DB 15 (store and queue) and DB 14 (pipeline) and flushes only those.
 REDIS_ADDR=localhost:6379 go test -tags integration ./...
 ```
 
@@ -247,7 +247,15 @@ go tool cover -func=/tmp/cover.out
 | `TestSampleEvidence` | exact rule IDs, severity and evidence for the seven §4.5 samples |
 | `TestLevenshtein` | edit distance, counted in runes |
 | `TestRuleEdgeCases` | header rules (DMARC, Reply-To, display name) on hand-built Messages |
+| `TestSenderDomainDNS`, `TestDNSFailureNeverRaisesVerdict`, `TestDNSTimeoutIsEnforcedPerLookup`, `TestDNSContextExpired` | each DNS answer and the findings it gives; a timeout, SERVFAIL or expired context gives only INFO `DNS_LOOKUP_FAILED` and scores 0 (CLEAN); a blackholed resolver is cut off by the per-lookup timeout |
+| `TestDNSInvalidNamesAreNotLookedUp`, `TestDNSQueriesIDNsAsPunycode`, `TestDNSWhichDomainsAreQueried`, `TestMaxDNSLookupsIsTheWorstCase` | names the resolver would reject are never sent (INFO, not NXDOMAIN); IDNs are queried as `xn--`; only From and Reply-To domains, at most 3 distinct, with an INFO note when one is dropped; `MaxDNSLookups` matches the real worst case |
+| `TestScore`, `TestDay3SampleScore` | the scoring table: INFO scores 0, the per-rule cap, mixed severities in one rule, 20 is SUSPICIOUS and 50 is LIKELY_PHISHING |
+| `TestUnwrap`, `TestUnwrapOneLevel` | Safe Links and ClickTime unwrapping, lookalike gateway hosts, missing or repeated parameters, non-http targets, and one level only |
+| `TestResolver` (`internal/dnstest`) | the fake resolver's answers and errors |
+| `TestGoldenReports` | the full report for every `samples/synthetic/*.eml` against `internal/analyze/testdata/golden/`; `-update` rewrites them |
 | `TestRulesOnSamples` | the exact list of rule IDs for each sample and inline case, so an extra finding fails too; every sample needs a row. Checks that evidence is non-empty and severity is set, not their values |
+
+`cmd/worker` also tests `checkDNSTimeout`: the worker refuses a `PHISHCHECK_DNS_TIMEOUT` so long that `MaxDNSLookups` lookups would pass the 50 s job timeout.
 
 ### The no-network guard (§4.4)
 
@@ -270,5 +278,6 @@ their current behavior. Not tested yet:
   text, text or iframe links competing for room under the link cap.
 - **Not asserted in the nesting fallback:** `<style>` skipping, and an anchor
   closed by the next `<a>`.
-- **`Report.urls`** is not filled yet. `Message.URLs()` is tested; the report
-  assembly is §5.4.
+- **DNS in `make e2e`:** the e2e worker uses the real resolver, so its "no finding above INFO" check depends on live DNS for `example.org`.
+- **Not tested:** a resolver that answers NXDOMAIN for every name still scores
+  NXDOMAIN, and the integration test covers one happy-path sample only.

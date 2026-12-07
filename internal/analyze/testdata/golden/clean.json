@@ -1,0 +1,23 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_CLEAN",
+  "score": 0,
+  "findings": [],
+  "urls": [],
+  "attachments": [],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "mail.example.org",
+      "by": "mx.example.com",
+      "with": "ESMTPS",
+      "ip": "192.0.2.10",
+      "date": "Tue, 17 Nov 2026 14:02:11 +0000",
+      "raw": "from mail.example.org (mail.example.org [192.0.2.10]) by mx.example.com with ESMTPS; Tue, 17 Nov 2026 14:02:11 +0000"
+    }
+  ],
+  "filename": "",
+  "sha256": "e414c9e230b96a125a8c74d793b257d4dc2b6a4c69bd78f8bc6db2cc78cdafba",
+  "worker_id": "",
+  "analyzed_at": null
+}

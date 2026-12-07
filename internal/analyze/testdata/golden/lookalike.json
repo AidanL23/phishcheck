@@ -1,0 +1,33 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_SUSPICIOUS",
+  "score": 25,
+  "findings": [
+    {
+      "rule_id": "URL_LOOKALIKE_DOMAIN",
+      "severity": "SEVERITY_HIGH",
+      "description": "Link domain is one character away from a well-known brand's domain",
+      "evidence": "paypa1.com ~ paypal.com",
+      "points": 25
+    }
+  ],
+  "urls": [
+    "https://paypa1.com/disputes"
+  ],
+  "attachments": [],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "mail.payment-alerts.example.org",
+      "by": "mx.example.com",
+      "with": "ESMTPS",
+      "ip": "203.0.113.34",
+      "date": "Tue, 01 Dec 2026 09:30:00 -0500",
+      "raw": "from mail.payment-alerts.example.org (mail.payment-alerts.example.org [203.0.113.34]) by mx.example.com with ESMTPS id 3A1F0C04; Tue, 01 Dec 2026 09:30:00 -0500"
+    }
+  ],
+  "filename": "",
+  "sha256": "b92e389aac5839c9caffb85a50e9b89aebafaab171bbc72e569a68f6629ac821",
+  "worker_id": "",
+  "analyzed_at": null
+}

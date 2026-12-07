@@ -1,0 +1,33 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_SUSPICIOUS",
+  "score": 25,
+  "findings": [
+    {
+      "rule_id": "LINK_TEXT_MISMATCH",
+      "severity": "SEVERITY_HIGH",
+      "description": "Link text shows one site, but the link goes to a different one",
+      "evidence": "text=\"https://www.paypal.com/\" href=http://account-check.example.net/x",
+      "points": 25
+    }
+  ],
+  "urls": [
+    "http://account-check.example.net/x"
+  ],
+  "attachments": [],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "mail.billing-notices.example.org",
+      "by": "mx.example.com",
+      "with": "ESMTPS",
+      "ip": "203.0.113.31",
+      "date": "Tue, 01 Dec 2026 09:00:00 -0500",
+      "raw": "from mail.billing-notices.example.org (mail.billing-notices.example.org [203.0.113.31]) by mx.example.com with ESMTPS id 3A1F0C01; Tue, 01 Dec 2026 09:00:00 -0500"
+    }
+  ],
+  "filename": "",
+  "sha256": "7aed97d5be6e44c373b06e867514e6c5b45c53c10ec2cd21cc65e4fca32245d5",
+  "worker_id": "",
+  "analyzed_at": null
+}

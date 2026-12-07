@@ -13,6 +13,8 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
+	"github.com/AidanL23/phishcheck/internal/analyze"
+	"github.com/AidanL23/phishcheck/internal/dnstest"
 	"github.com/AidanL23/phishcheck/internal/queue"
 	"github.com/AidanL23/phishcheck/internal/store"
 )
@@ -52,7 +54,9 @@ func newHarness(t *testing.T, dbg Debug) *harness {
 		t.Fatalf("EnsureGroup: %v", err)
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	return &harness{t: t, m: m, rdb: rdb, st: st, w: New(st, q, "worker-test", logger, dbg), now: now}
+	// A fake resolver, so these tests never touch real DNS.
+	deps := analyze.Deps{Resolver: &dnstest.Resolver{}, DNSTimeout: time.Second}
+	return &harness{t: t, m: m, rdb: rdb, st: st, w: New(st, q, "worker-test", logger, deps, dbg), now: now}
 }
 
 // submit does what the API does (email, QUEUED, XADD), then reads the entry

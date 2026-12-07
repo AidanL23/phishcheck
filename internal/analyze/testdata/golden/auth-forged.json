@@ -1,0 +1,45 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_CLEAN",
+  "score": 0,
+  "findings": [
+    {
+      "rule_id": "AUTH_RESULTS_UNTRUSTED",
+      "severity": "SEVERITY_INFO",
+      "description": "Authentication-Results header not from the trusted server; its SPF/DKIM/DMARC claims were ignored",
+      "evidence": "mx.google.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com",
+      "points": 0
+    },
+    {
+      "rule_id": "AUTH_RESULTS_UNTRUSTED",
+      "severity": "SEVERITY_INFO",
+      "description": "Authentication-Results header not from the trusted server; its SPF/DKIM/DMARC claims were ignored",
+      "evidence": "; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com",
+      "points": 0
+    },
+    {
+      "rule_id": "PARSE_ERROR",
+      "severity": "SEVERITY_INFO",
+      "description": "Part of the email could not be parsed cleanly; rules that depend on it may have missed something",
+      "evidence": "Authentication-Results: missing authserv-id: \"; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com\"",
+      "points": 0
+    }
+  ],
+  "urls": [],
+  "attachments": [],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "smtp.bulk-relay.net",
+      "by": "mx.example.com",
+      "with": "ESMTP",
+      "ip": "198.51.100.14",
+      "date": "Fri, 27 Nov 2026 16:30:09 -0500",
+      "raw": "from smtp.bulk-relay.net ([198.51.100.14]) by mx.example.com with ESMTP id 2D6F8A03; Fri, 27 Nov 2026 16:30:09 -0500"
+    }
+  ],
+  "filename": "",
+  "sha256": "44a23329d5454cdc9ffd00b4e810564e6af0b862d8cfcc0553268eeffd1afb91",
+  "worker_id": "",
+  "analyzed_at": null
+}

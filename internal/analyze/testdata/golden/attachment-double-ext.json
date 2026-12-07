@@ -1,0 +1,45 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_LIKELY_PHISHING",
+  "score": 50,
+  "findings": [
+    {
+      "rule_id": "ATTACHMENT_DOUBLE_EXTENSION",
+      "severity": "SEVERITY_HIGH",
+      "description": "Attachment name shows a document type, but its real extension runs code",
+      "evidence": "\"invoice.pdf.exe\" (application/octet-stream)",
+      "points": 30
+    },
+    {
+      "rule_id": "ATTACHMENT_RISKY_TYPE",
+      "severity": "SEVERITY_HIGH",
+      "description": "Attachment is a file type that can run code or hide a payload",
+      "evidence": "\"invoice.pdf.exe\" (application/octet-stream)",
+      "points": 20
+    }
+  ],
+  "urls": [],
+  "attachments": [
+    {
+      "filename": "invoice.pdf.exe",
+      "content_type": "application/octet-stream",
+      "sha256": "e26cf1e145466d06c701aaa901fdc0995c1d452a12bffb401d6e463067edeb62",
+      "size_bytes": "57"
+    }
+  ],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "mail.vendor-invoices.example.org",
+      "by": "mx.example.com",
+      "with": "ESMTPS",
+      "ip": "203.0.113.35",
+      "date": "Tue, 01 Dec 2026 09:40:00 -0500",
+      "raw": "from mail.vendor-invoices.example.org (mail.vendor-invoices.example.org [203.0.113.35]) by mx.example.com with ESMTPS id 3A1F0C05; Tue, 01 Dec 2026 09:40:00 -0500"
+    }
+  ],
+  "filename": "",
+  "sha256": "4988622d43d8d611b3c8c34a356c7d7bd82952a23c5c85ed4112f150e884e334",
+  "worker_id": "",
+  "analyzed_at": null
+}

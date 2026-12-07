@@ -227,9 +227,9 @@ func analyzeRaw(t *testing.T, raw []byte, trustedAuthserv string) []rules.Findin
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	fs, err := analyze.Run(context.Background(), m, rules.All())
+	fs, err := analyze.Findings(context.Background(), m, rules.All())
 	if err != nil {
-		t.Fatalf("Run: %v", err)
+		t.Fatalf("Findings: %v", err)
 	}
 	return fs
 }

@@ -1,0 +1,40 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_SUSPICIOUS",
+  "score": 35,
+  "findings": [
+    {
+      "rule_id": "URL_LOOKALIKE_DOMAIN",
+      "severity": "SEVERITY_HIGH",
+      "description": "Link domain is one character away from a well-known brand's domain",
+      "evidence": "xn--pypal-4ve.com (decodes to pаypal.com, spelled \"p\\u0430ypal.com\") ~ paypal.com",
+      "points": 25
+    },
+    {
+      "rule_id": "URL_PUNYCODE",
+      "severity": "SEVERITY_MEDIUM",
+      "description": "Link host uses international characters, which can imitate a familiar domain",
+      "evidence": "xn--pypal-4ve.com (decodes to pаypal.com, spelled \"p\\u0430ypal.com\")",
+      "points": 10
+    }
+  ],
+  "urls": [
+    "https://xn--pypal-4ve.com/security"
+  ],
+  "attachments": [],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "mail.secure-notices.example.org",
+      "by": "mx.example.com",
+      "with": "ESMTPS",
+      "ip": "203.0.113.33",
+      "date": "Tue, 01 Dec 2026 09:20:00 -0500",
+      "raw": "from mail.secure-notices.example.org (mail.secure-notices.example.org [203.0.113.33]) by mx.example.com with ESMTPS id 3A1F0C03; Tue, 01 Dec 2026 09:20:00 -0500"
+    }
+  ],
+  "filename": "",
+  "sha256": "141b0305db786f03cf11ac6db0a7faad39c05e7845ad7bb538a6cffe11c5998e",
+  "worker_id": "",
+  "analyzed_at": null
+}

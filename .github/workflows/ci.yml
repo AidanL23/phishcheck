@@ -11,6 +11,15 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # A real Redis for the integration tests. The health options make the job
+    # wait until Redis answers, so the first test never races its startup.
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -39,6 +48,14 @@ jobs:
             exit 1
           fi
       - run: go test -race ./...
+      # The tag also compiles the integration files, which plain vet skips.
+      - run: go vet -tags integration ./...
+      # Real Redis from the service above: gRPC client -> API -> queue -> worker.
+      # DB 14 and 15 are flushed by these tests; DB 0 is never touched.
+      - name: Integration tests
+        env:
+          REDIS_ADDR: localhost:6379
+        run: go test -race -count=1 -tags integration ./...
 
   # The Day 1 slice end to end: real Redis (a container the script starts),
   # real API and worker, driven through the CLI. ubuntu-latest has docker,

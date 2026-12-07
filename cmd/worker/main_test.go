@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/AidanL23/phishcheck/internal/queue"
+	"github.com/AidanL23/phishcheck/internal/rules"
+	"github.com/AidanL23/phishcheck/internal/worker"
 )
 
 func TestNewWorkerID(t *testing.T) {
@@ -102,5 +104,29 @@ func TestNextStep(t *testing.T) {
 				t.Errorf("nextStep(%v, %v) = %d, want %d", tt.err, tt.stopping, got, tt.want)
 			}
 		})
+	}
+}
+
+// The longest lookups that still fit: MaxDNSLookups of them must stay below
+// the job timeout, or a dead resolver turns every job into FAILED.
+func TestCheckDNSTimeout(t *testing.T) {
+	tests := []struct {
+		timeout time.Duration
+		ok      bool
+	}{
+		{3 * time.Second, true}, // the default
+		{time.Second, true},
+		{5 * time.Second, true},
+		{worker.JobTimeout/time.Duration(rules.MaxDNSLookups) - time.Millisecond, true},
+		{worker.JobTimeout / time.Duration(rules.MaxDNSLookups) * 2, false},
+		{6 * time.Second, false},
+		{10 * time.Second, false},
+		{worker.JobTimeout, false},
+	}
+	for _, tt := range tests {
+		err := checkDNSTimeout(tt.timeout)
+		if (err == nil) != tt.ok {
+			t.Errorf("checkDNSTimeout(%s) = %v, want ok=%v", tt.timeout, err, tt.ok)
+		}
 	}
 }
