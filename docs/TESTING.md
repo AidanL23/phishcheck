@@ -23,8 +23,9 @@ No test here needs a real Redis. The `store`, `queue` and `worker` suites in sec
 | `internal/queue` | `Enqueue("")` refused before Redis |
 | `internal/config` | defaults, overrides, bad values, **every** bad variable reported at once, `LogValue` never prints the password |
 | `internal/email`, `internal/rules`, `internal/analyze` | see section 4 |
+| `cmd/api` | `probeAddr`: a wildcard listen address (`:50051`, `0.0.0.0`, `[::]`) becomes loopback, an explicit host is kept, an address without a port is an error |
 
-Not unit-tested on purpose: `cmd/api` `main`, which the e2e script covers.
+Not unit-tested on purpose: `cmd/api` `main` and `runHealthcheck`, which need a listening server; the e2e script covers both.
 
 ## 2. End-to-end: `scripts/e2e.sh`
 
@@ -32,7 +33,7 @@ This is the manual Day 1 run, written down. The script:
 
 1. Builds `api`, `worker` and `phishcheck`, with `-race` when cgo and a C compiler are available (both CI and this WSL box have them).
 2. Starts a **throwaway** `redis:7-alpine` container on `127.0.0.1:6390`, an API on `127.0.0.1:50061` with a 256 KiB cap, and one worker. It never touches the dev Redis on 6379 or an API on 50051. To change the ports, set `E2E_REDIS_PORT` and `E2E_API_PORT`.
-3. Runs 57 checks, grouped:
+3. Runs 59 checks, grouped:
    - **happy path**: `submit --wait` on `samples/synthetic/clean.eml`, then `report --json`. Checks the verdict, score, filename, that sha256 equals `sha256sum`, and the worker ID.
    - **Redis state**: the job hash is DONE with the right worker and the filename kept from QUEUED; email, job and report keys all have a TTL; nothing is left in the pending list (XACK happened).
    - **size cap**: exactly 256 KiB (4 chunks) is accepted and hashes the same; one byte over is rejected with the server's message and creates no job; an empty file is refused; a file named with ESC and CR prints only a cleaned path in `submit` and `submit-dir` errors.
@@ -40,10 +41,11 @@ This is the manual Day 1 run, written down. The script:
    - **worker failure paths**: a stream entry whose email doesn't exist ends FAILED, and `report` shows the reason. An entry with no `job_id` is acked, not left pending, and is logged as a WARN skip rather than a read error. The worker keeps going afterwards.
    - **submit-dir --wait**: 5 good files and 1 empty one. Checks the table rows, the exit code and the failure count, and that nothing is pending. Under `-race`, this is the concurrent watcher path.
    - **logs**: every API and worker line is valid JSON, no password is logged, no `DATA RACE`.
+   - **health probe**: `api -healthcheck` exits 0 while the API is serving and non-zero once it has stopped.
    - **shutdown**: SIGTERM makes both services exit 0 with their clean-stop log lines; afterwards the CLI reports "API unreachable".
 4. Stops everything and removes the container. On failure it prints the last log lines and keeps the work directory.
 
-CI runs it as the `e2e` job.
+CI runs it as the `e2e` job. CI also builds the `api` and `worker` Docker images and fails if either image's user is not `65532:65532` (non-root).
 
 The worker calls `analyze.Run` here with the real resolver, so the DNS rules query live DNS for the sample sender domains.
 
