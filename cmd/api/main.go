@@ -53,7 +53,6 @@ func main() {
 	}
 
 	slog.Info("starting api", "config", cfg) // Config.LogValue redacts the password
-	slog.Info("starting api", "config", cfg) // Config.LogValue redacts the password
 
 	rdb := redis.NewClient(&redis.Options{
 		Addr:     cfg.RedisAddr,
