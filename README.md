@@ -4,7 +4,7 @@ Submit a suspicious .eml file through a CLI. A worker analyzes it and returns a 
 
 ## Status
 
-**Day 4 of 7: the email parser and the header, link and attachment rules are built, but the worker doesn't use them yet.** Every submitted email still comes back `CLEAN` with score 0. The parser and rules run only in tests until Day 5, when the worker switches to the real analysis and scoring.
+**Day 5 of 7: the worker parses every email, runs the header, link, attachment and sender-domain DNS rules, and returns a score and a verdict.** The report lists each finding with its evidence and points, the unique URLs, the attachments' metadata and the Received chain. The detection rules are a first pass: on a corpus of real phishing emails more than half still score `CLEAN` (see Known limitations).
 
 What works today:
 
@@ -22,7 +22,7 @@ What works today:
   - every link, from `<a>`, `<form>`, `<img>` and `<iframe>` and from bare URLs in the text, with the host read the way a browser would read it (at most 1000 links)
 
   A malformed header is recorded as a parse error rather than failing the email, and every string in the `Message` is valid UTF-8. On a corpus of 12,865 real phishing emails, none failed to parse.
-- **Rules** (`internal/rules`): `analyze.Run` runs every rule and drops findings that share the same rule ID and evidence.
+- **Rules** (`internal/rules`): `analyze.Run` runs every rule, drops findings that share the same rule ID and evidence, keeps at most 20 findings per rule (with an Info note when it drops some), scores what is left, and fills in the report.
 
   | Rule | Severity | Fires when |
   |---|---|---|
@@ -40,13 +40,22 @@ What works today:
 
   | Rule | Severity | Fires when |
   |---|---|---|
-  | `LINK_TEXT_MISMATCH` | High | A link's text names one site and the link goes to another |
+  | `LINK_TEXT_MISMATCH` | High | A link's text names one site and the link goes to another. Outlook Safe Links and Symantec ClickTime links are read through to their destination first, so text naming either site is fine |
   | `URL_IP_HOST` | High | The host is an IP address, including decimal, hex, octal and short forms |
   | `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's domain, as in `paypa1.com` |
   | `URL_CREDENTIALS_IN_URL` | Medium | There is a username before `@`, as in `http://paypal.com@evil.net/` |
   | `URL_PUNYCODE` | Medium | The host uses international characters |
   | `URL_BRAND_IN_UNRELATED_DOMAIN` | Medium | A brand name is in the host, but the domain isn't the brand's |
   | `URL_SHORTENER` | Low | The link goes through one of 10 URL shorteners |
+
+  DNS rules look up only the From and Reply-To domains (at most 3 distinct domains, 3 lookups each), never a hostname found in a link, so a per-recipient link name can't tell an attacker who opened the mail. The lookups go through a `Resolver` interface; tests use a fake.
+
+  | Rule | Severity | Fires when |
+  |---|---|---|
+  | `SENDER_DOMAIN_NXDOMAIN` | High | MX, address and TXT lookups for the domain all come back "not found" |
+  | `SENDER_DOMAIN_NO_MX` | Medium or High | There is no MX record (High if there is no address record either, so the domain can't receive mail) |
+  | `SENDER_DOMAIN_NO_SPF` | Medium | There is no `v=spf1` TXT record |
+  | `DNS_LOOKUP_FAILED` | Info | A lookup timed out or failed, the name can't be a DNS name, or some Reply-To domains were left unchecked. It never scores, because a flaky resolver is not evidence. |
 
   Attachment rules look at the filename and the first bytes. Attachments are never opened or extracted.
 
@@ -58,7 +67,9 @@ What works today:
 
   An Authentication-Results header is trusted only when its authserv-id matches `PHISHCHECK_TRUSTED_AUTHSERV`. Where it sits in the email doesn't matter. If the setting is empty, no header is trusted, and a header with no authserv-id is never trusted.
 
-Next: Day 5 connects the worker to the rules and adds the DNS check, scoring and the verdict.
+**Scoring.** A finding is worth 20 points if High, 10 if Medium, 5 if Low and 0 if Info. Six rules count for more: `ATTACHMENT_DOUBLE_EXTENSION` and `SENDER_DOMAIN_NXDOMAIN` 30, and `AUTH_DMARC_FAIL`, `DISPLAY_NAME_EMBEDDED_ADDRESS`, `LINK_TEXT_MISMATCH` and `URL_LOOKALIKE_DOMAIN` 25. One rule adds at most twice its weight however often it fires, so 40 shortened links don't make a phishing verdict by themselves. The score is the sum: under 20 is `CLEAN`, 20 to 49 `SUSPICIOUS`, 50 and up `LIKELY_PHISHING`. The weights are in `internal/rules/scoring.go`; every point in a report belongs to one finding.
+
+Next: Day 6 puts the API and worker in Docker images with Compose.
 
 ## Run it locally
 
@@ -73,25 +84,28 @@ go run ./cmd/phishcheck submit samples/synthetic/clean.eml --wait
 
 `make down` stops Redis and deletes its data.
 
-Settings come from environment variables: `REDIS_ADDR`, `PHISHCHECK_GRPC_ADDR`, `PHISHCHECK_MAX_EMAIL_BYTES`, `PHISHCHECK_TTL`, `PHISHCHECK_TRUSTED_AUTHSERV` and others; see `internal/config`. Set `PHISHCHECK_TRUSTED_AUTHSERV` to the authserv-id your receiving mail server writes, for example `mx.example.com`. `PHISHCHECK_DEBUG_SLEEP`, `PHISHCHECK_DEBUG_PANIC` and `PHISHCHECK_RECLAIM_IDLE` exist only for the crash and dead-letter demos; leave them unset. The CLI dials `PHISHCHECK_ADDR` (default `localhost:50051`).
+Settings come from environment variables: `REDIS_ADDR`, `PHISHCHECK_GRPC_ADDR`, `PHISHCHECK_MAX_EMAIL_BYTES`, `PHISHCHECK_TTL`, `PHISHCHECK_TRUSTED_AUTHSERV` and others; see `internal/config`. Set `PHISHCHECK_TRUSTED_AUTHSERV` to the authserv-id your receiving mail server writes, for example `mx.example.com`. `PHISHCHECK_DEBUG_SLEEP`, `PHISHCHECK_DEBUG_PANIC` and `PHISHCHECK_RECLAIM_IDLE` exist only for the crash and dead-letter demos; leave them unset. `PHISHCHECK_DNS_TIMEOUT` (default 3 s) is the limit for each DNS lookup; the worker refuses to start with 5.5 s or more, because a dead resolver could then use up the whole 50 s job timeout. The CLI dials `PHISHCHECK_ADDR` (default `localhost:50051`).
 
 ## Testing
 
 ```bash
 make test                    # unit tests, Redis faked in memory (~11 s)
 make e2e                     # whole slice against a throwaway Redis container (~12 s; needs Docker and jq)
+make test-integration        # real Redis on localhost:6379: the whole pipeline through the gRPC client, plus the queue claim test
 go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 60s ./internal/email   # fuzz the parser
 go test -tags real -run '^TestParseCorpus$' -v ./internal/email        # parse every email under samples/real/
 ```
 
-Sample tests use the synthetic emails in `samples/synthetic/`. The corpus test needs a local clone of [rf-peixoto/phishing_pot](https://github.com/rf-peixoto/phishing_pot) in `samples/real/`. Real emails are gitignored and never committed.
+Sample tests use the synthetic emails in `samples/synthetic/`, and golden tests compare the full report for each one with a saved copy in `internal/analyze/testdata/golden/` (`-update` rewrites them). The corpus test needs a local clone of [rf-peixoto/phishing_pot](https://github.com/rf-peixoto/phishing_pot) in `samples/real/`. Real emails are gitignored and never committed.
 
-CI runs on every pull request, with the race detector on in both the unit and end-to-end tests. It also checks that the generated protobuf code is current, and fails if anything under `internal/` or `cmd/worker/` imports `net/http`. [docs/TESTING.md](docs/TESTING.md) describes what each layer covers. [docs/review/CHECKLIST.md](docs/review/CHECKLIST.md) is the checklist for the review at the end of each day.
+CI runs on every pull request, with the race detector on in the unit, integration (against a Redis service container) and end-to-end tests. It also checks that the generated protobuf code is current, and fails if anything under `internal/` or `cmd/worker/` imports `net/http`. [docs/TESTING.md](docs/TESTING.md) describes what each layer covers. [docs/review/CHECKLIST.md](docs/review/CHECKLIST.md) is the checklist for the review at the end of each day.
 
 ## Known limitations
 
 - **Some links get past the rules.** An IPv6 address in a plain-text URL is cut short. 1000 different links placed first push later ones past the cap. `<area>`, `<base>` and meta refresh links aren't extracted. Fullwidth digits can hide an IP address, `http:host` without slashes gets no host, and a domain split across two nested links isn't compared.
 - **Some rules over-report.** Links rewritten by Proofpoint URL Defense still trigger `LINK_TEXT_MISMATCH`; Outlook Safe Links and Symantec ClickTime links are unwrapped first. Details on the link and rule gaps are in the [Day 4 review](docs/review/2026-12-04-day4.md).
+- **Many phishing emails score `CLEAN`.** On 12,863 emails from phishing_pot, 55% came out `CLEAN`, 33% `SUSPICIOUS` and 12% `LIKELY_PHISHING`. Trusting the server's Authentication-Results header changed only 38 of those verdicts. Known gaps include invisible characters and lookalike letters in display names, a brand in the display name that the sender domain doesn't match, senders with no TLD, `*.onmicrosoft.com` senders and a Return-Path that differs from From; see the open GitHub issues. The verdict thresholds are not a measured detection rate, and there is no legitimate-mail corpus yet, so false positives are not measured either.
+- **The DNS rules trust the resolver.** If the worker's resolver answers "not found" for every name, every email gets `SENDER_DOMAIN_NXDOMAIN`. A legitimate sender whose exact domain has no MX or address record scores 20 on its own, which is `SUSPICIOUS`. A domain whose name servers drop queries gets only an Info note, so it avoids these findings. The lookups hit real DNS, so `make e2e` needs network access.
 - **Trusting Authentication-Results depends on your mail server.** It's only safe if the server named in `PHISHCHECK_TRUSTED_AUTHSERV` strips incoming Authentication-Results headers that carry its own authserv-id (RFC 8601 §5). If it doesn't, an attacker can add a header with that ID claiming `pass`.
 - **Lookalike letters get past the display-name brand check.** Fullwidth letters and zero-width characters are normalized, but `PаyPal` spelled with a Cyrillic `а` isn't caught. (In link hosts, the punycode and lookalike rules do catch it.)
 - **Plaintext and unauthenticated.** The API listens without TLS or auth, and gRPC reflection is on. It's meant for a local machine only.
