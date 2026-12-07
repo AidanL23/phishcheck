@@ -4,14 +4,14 @@ services:
   redis:
     image: redis:7-alpine
     # appendonly keeps jobs and reports across restarts. The side effect: after a
-    # restart Redis spends a few seconds LOADING that file, and rejects every
-    # command until it finishes. The healthcheck below is what covers that gap.
+    # restart Redis loads that file first and rejects commands until it finishes.
     command: ["redis-server", "--appendonly", "yes"]
     ports: ["127.0.0.1:6379:6379"]   # loopback only; also used by `make test-integration`
     volumes: ["redis-data:/data"]
     healthcheck:
-      # redis-cli ping fails while Redis is LOADING, so "healthy" means "ready for commands".
-      test: ["CMD", "redis-cli", "ping"]
+      # redis-cli exits 0 even on an error reply such as LOADING,
+      # so check for PONG itself.
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 10
