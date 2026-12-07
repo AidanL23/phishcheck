@@ -11,9 +11,10 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
 
-// healthTimeout bounds the whole probe. Compose's own timeout is separate;
-// this makes the probe fail fast with a clear error rather than hang.
-const healthTimeout = 3 * time.Second
+// healthTimeout bounds the whole probe. It is kept below the 3 s healthcheck
+// timeout in deploy/docker-compose.yml, so the probe gives up and logs its own
+// error before Docker kills it.
+const healthTimeout = 2 * time.Second
 
 // probeAddr turns the server's listen address into one a client can dial.
 // A listen address like ":50051" or "[::]:50051" means "all interfaces", which

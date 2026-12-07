@@ -122,7 +122,11 @@ func main() {
 
 	// GracefulStop refuses new RPCs and waits for running ones to finish.
 	// A WatchReport on a job that never finishes would make it wait forever,
-	// so after shutdownTimeout we force it with Stop, which cancels every RPC's context.
+	// and so would a client's Health/Watch stream: hs.Shutdown sends it
+	// NOT_SERVING but does not end it. So after shutdownTimeout we force it
+	// with Stop, which cancels every RPC's context. With a health watcher
+	// connected, every shutdown takes this path. Compose's probe uses Check,
+	// which returns at once, so it never holds up the drain.
 	done := make(chan struct{})
 	go func() {
 		srv.GracefulStop()
