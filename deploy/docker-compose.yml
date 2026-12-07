@@ -22,7 +22,7 @@ services:
     environment:
       REDIS_ADDR: redis:6379          # the service name resolves on Compose's network
       PHISHCHECK_GRPC_ADDR: ":50051"
-    # Loopback only: the API is plaintext and unauthenticated (see the README's security notes).
+    # Loopback only: the API is plaintext and unauthenticated (see Known limitations in the README).
     ports: ["127.0.0.1:50051:50051"]
     depends_on:
       redis: { condition: service_healthy }   # start only once Redis answers PING

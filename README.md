@@ -4,7 +4,7 @@ Submit a suspicious .eml file through a CLI. A worker analyzes it and returns a 
 
 ## Status
 
-**Day 5 of 7: the worker parses every email, runs the header, link, attachment and sender-domain DNS rules, and returns a score and a verdict.** The report lists each finding with its evidence and points, the unique URLs, the attachments' metadata and the Received chain. The detection rules are a first pass: on a corpus of real phishing emails more than half still score `CLEAN` (see Known limitations).
+**Day 6 of 7: the worker parses every email, runs the header, link, attachment and sender-domain DNS rules, and returns a score and a verdict. The API, two workers and Redis run in Docker with Compose.** The report lists each finding with its evidence and points, the unique URLs, the attachments' metadata and the Received chain. The detection rules are a first pass: on a corpus of real phishing emails more than half still score `CLEAN` (see Known limitations).
 
 What works today:
 
@@ -12,6 +12,7 @@ What works today:
 - **API** (`cmd/api`): a gRPC server with `SubmitEmail`, `GetReport` and `WatchReport`. It enforces a size cap (25 MB by default), a filename cap and an upload timeout, and shuts down gracefully.
 - **Queue and store** (Redis): the job ID goes on a Redis Stream read by a consumer group. The email, job state and report each live under their own key, and every key has a TTL.
 - **Worker** (`cmd/worker`): reads a job, marks it RUNNING, analyzes the email and writes the report, then marks it DONE (or FAILED with the reason), and acks. Each job has a 50 s timeout, and a panic is recovered instead of killing the worker. On SIGTERM it finishes the job in hand before exiting. Logs are one JSON object per line.
+- **Docker** (`Dockerfile`, `deploy/docker-compose.yml`): the API and worker images are distroless, with no shell, and run as a non-root user. The API checks its own health with `/api -healthcheck`, and Compose starts the API and workers only once Redis is healthy.
 - **Crash recovery**: every 30 s each worker runs `XAUTOCLAIM` and takes over any job left pending for more than 60 s, so a job whose worker died is finished by another one. The job hash counts attempts; after 3, the job is marked FAILED and moved to the `phishcheck:jobs:dead` stream instead of retrying forever. [docs/queue-failure-model.md](docs/queue-failure-model.md) explains the failure model.
 - **Parser** (`internal/email`): turns the raw .eml into a `Message`, which is all the rules ever see. MIME is handled by [enmime](https://github.com/jhillyerd/enmime), capped at 500 parts. The parser extracts:
   - From and Reply-To, each with its registered domain from the Public Suffix List (`mail.paypal.com` and `paypal.com` match; `paypal.com.evil.net` doesn't)
@@ -69,7 +70,7 @@ What works today:
 
 **Scoring.** A finding is worth 20 points if High, 10 if Medium, 5 if Low and 0 if Info. Six rules count for more: `ATTACHMENT_DOUBLE_EXTENSION` and `SENDER_DOMAIN_NXDOMAIN` 30, and `AUTH_DMARC_FAIL`, `DISPLAY_NAME_EMBEDDED_ADDRESS`, `LINK_TEXT_MISMATCH` and `URL_LOOKALIKE_DOMAIN` 25. One rule adds at most twice its weight however often it fires, so 40 shortened links don't make a phishing verdict by themselves. The score is the sum: under 20 is `CLEAN`, 20 to 49 `SUSPICIOUS`, 50 and up `LIKELY_PHISHING`. The weights are in `internal/rules/scoring.go`; every point in a report belongs to one finding.
 
-Next: Day 6 puts the API and worker in Docker images with Compose.
+Next: Day 7 finishes the README and tags a release.
 
 ## Run it locally
 

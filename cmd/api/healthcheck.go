@@ -40,7 +40,7 @@ func runHealthcheck(listenAddr string, timeout time.Duration) error {
 	}
 
 	// Plaintext is correct here: the probe only ever talks to localhost, and the
-	// API itself is plaintext (see the README's security notes).
+	// API itself is plaintext (see Known limitations in the README).
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return fmt.Errorf("dial %s: %w", addr, err)
