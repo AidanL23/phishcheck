@@ -56,6 +56,19 @@ jobs:
         env:
           REDIS_ADDR: localhost:6379
         run: go test -race -count=1 -tags integration ./...
+      # Build both images so a broken Dockerfile can't merge, and fail if
+      # either image would run as root.
+      - name: Build images and check the user
+        run: |
+          for target in api worker; do
+            docker build --target "$target" -t "phishcheck-$target:ci" .
+            user=$(docker image inspect -f '{{.Config.User}}' "phishcheck-$target:ci")
+            echo "$target image user: $user"
+            if [ "$user" != "65532:65532" ]; then
+              echo "::error::$target image must run as 65532:65532"
+              exit 1
+            fi
+          done
 
   # The Day 1 slice end to end: real Redis (a container the script starts),
   # real API and worker, driven through the CLI. ubuntu-latest has docker,
