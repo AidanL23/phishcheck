@@ -1,0 +1,9 @@
+# Allowlist: exclude everything, then add back only what `go build` needs.
+# A denylist fails open: a new folder of real phishing samples, or the
+# git-excluded build guide in docs/, would reach the Docker daemon by default.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!gen
