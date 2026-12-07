@@ -38,15 +38,19 @@ services:
     build: { context: .., target: worker }
     environment:
       REDIS_ADDR: redis:6379
-      # Crash demo: PHISHCHECK_DEBUG_SLEEP=45s docker compose ... up stalls each job
-      # so a worker can be killed mid-job. The default 0s changes nothing.
-      PHISHCHECK_DEBUG_SLEEP: ${PHISHCHECK_DEBUG_SLEEP:-0s}
+      # Crash demo: set to 30s and run `up -d` again, so each job stalls long
+      # enough to kill its worker mid-job (docs/crash-demo.md). Set it back to
+      # "0s" afterwards. Fixed here, not read from the shell, so a value left
+      # exported from a local demo can't reach the containers.
+      PHISHCHECK_DEBUG_SLEEP: "0s"
     depends_on:
       redis: { condition: service_healthy }
     deploy:
       replicas: 2                     # two workers sharing one consumer group (Compose v2 honours this)
-    # docker stop waits this long before SIGKILL. A job can run up to 50 s
-    # (worker.JobTimeout), so 70 s lets an in-flight job finish on shutdown.
+    # docker stop waits this long before SIGKILL. Shutdown can take about 60 s:
+    # a read already blocking when SIGTERM arrives can still return a job up to
+    # 5 s later, which then runs up to 50 s (worker.JobTimeout) plus 5 s to record
+    # it (worker.FinishTimeout). 70 s lets that job finish.
     stop_grace_period: 70s
     restart: unless-stopped
 

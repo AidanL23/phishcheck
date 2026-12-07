@@ -5,8 +5,9 @@ reclaims the job and finishes it.
 
 ## Reproduce
 
-1. Start the stack with a 30 s stall in every job:
-   `PHISHCHECK_DEBUG_SLEEP=30s docker compose -f deploy/docker-compose.yml up --build -d --wait`
+1. Set `PHISHCHECK_DEBUG_SLEEP: "30s"` on the worker service in
+   `deploy/docker-compose.yml`, then start the stack with a 30 s stall in every job:
+   `docker compose -f deploy/docker-compose.yml up --build -d --wait`
 2. Submit a sample and follow it:
    `go run ./cmd/phishcheck submit samples/synthetic/lookalike.eml --wait`
 3. Within 30 s, in a second terminal, find the worker that logged
@@ -14,7 +15,8 @@ reclaims the job and finishes it.
    `docker compose -f deploy/docker-compose.yml logs worker`
 4. Its `worker_id` starts with the container ID. Kill that container:
    `docker kill <container ID>`
-5. Afterwards, run `docker compose -f deploy/docker-compose.yml up -d --wait`
+5. Afterwards, set the value back to `"0s"` and run
+   `docker compose -f deploy/docker-compose.yml up -d --wait`
    to turn the stall off and bring the killed worker back.
 
 ## CLI output
