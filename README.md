@@ -75,14 +75,23 @@ Next: Day 6 puts the API and worker in Docker images with Compose.
 
 Needs Go and Docker.
 
+The whole stack in Docker (Redis, the API and two workers):
+
 ```bash
-make up                      # Redis in Docker, on 127.0.0.1:6379
+make up                      # builds the images; API on 127.0.0.1:50051, Redis on 127.0.0.1:6379
+go run ./cmd/phishcheck submit samples/synthetic/clean.eml --wait
+```
+
+`make down` stops the stack and deletes Redis's data.
+
+For a faster loop while editing Go, run only Redis in Docker and the API and worker with `go run`. `make up` would hold port 50051 and its workers would take your jobs, so don't run both:
+
+```bash
+docker compose -f deploy/docker-compose.yml up -d redis
 go run ./cmd/api             # terminal 1
 go run ./cmd/worker          # terminal 2
 go run ./cmd/phishcheck submit samples/synthetic/clean.eml --wait
 ```
-
-`make down` stops Redis and deletes its data.
 
 Settings come from environment variables: `REDIS_ADDR`, `PHISHCHECK_GRPC_ADDR`, `PHISHCHECK_MAX_EMAIL_BYTES`, `PHISHCHECK_TTL`, `PHISHCHECK_TRUSTED_AUTHSERV` and others; see `internal/config`. Set `PHISHCHECK_TRUSTED_AUTHSERV` to the authserv-id your receiving mail server writes, for example `mx.example.com`. `PHISHCHECK_DEBUG_SLEEP`, `PHISHCHECK_DEBUG_PANIC` and `PHISHCHECK_RECLAIM_IDLE` exist only for the crash and dead-letter demos; leave them unset. `PHISHCHECK_DNS_TIMEOUT` (default 3 s) is the limit for each DNS lookup; the worker refuses to start with 5.5 s or more, because a dead resolver could then use up the whole 50 s job timeout. The CLI dials `PHISHCHECK_ADDR` (default `localhost:50051`).
 
