@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	// JobTimeout bounds one attempt: the Redis calls now, DNS from Day 5.
+	// JobTimeout bounds one attempt: the Redis calls and the DNS lookups.
 	// It is part of MaxHoldTime, which must stay below ReclaimMinIdle.
 	JobTimeout = 50 * time.Second
 	// FinishTimeout bounds the FAILED write and the XACK. They get their
