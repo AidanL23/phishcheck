@@ -128,6 +128,8 @@ export PHISHCHECK_TTL=1h
 API_PID=$!
 wait_for 15 log_has api '"msg":"api listening"' || { fail "api did not start"; exit 1; }
 pass "api listening on $PHISHCHECK_GRPC_ADDR"
+# The probe reads PHISHCHECK_GRPC_ADDR too, so it checks this API, not one on 50051.
+check "api -healthcheck exits 0 while serving" bash -c "'$BIN/api' -healthcheck >/dev/null 2>&1"
 
 "$BIN/worker" >"$WORK/worker.log" 2>&1 &
 WORKER_PID=$!
@@ -291,6 +293,7 @@ set +e; wait "$API_PID"; ARC=$?; set -e
 API_PID=""
 check "api exits 0 on SIGTERM (got $ARC)" [ "$ARC" -eq 0 ]
 check "api logged 'api stopped cleanly'" log_has api '"msg":"api stopped cleanly"'
+check "api -healthcheck exits non-zero once the api is gone" bash -c "! '$BIN/api' -healthcheck >/dev/null 2>&1"
 
 cli submit "$SAMPLE"
 check "CLI explains an unreachable API" rejected_with "API unreachable"

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log/slog"
 	"net"
 	"os"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
 
 	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
@@ -28,11 +31,27 @@ const shutdownTimeout = 5 * time.Second
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 
+	// Distroless images have no shell or curl, so the binary is its own Docker
+	// health probe: `/api -healthcheck` exits 0 if the local server is SERVING.
+	healthcheck := flag.Bool("healthcheck", false, "probe the local API's health endpoint, then exit 0 (healthy) or 1")
+	flag.Parse()
+
 	cfg, err := config.Load()
 	if err != nil {
 		slog.Error("invalid configuration", "err", err)
 		os.Exit(1)
 	}
+
+	// Exit before touching Redis or opening a listener: this process only probes,
+	// and it runs every few seconds, so it must be cheap and silent when healthy.
+	if *healthcheck {
+		if err := runHealthcheck(cfg.GRPCAddr, healthTimeout); err != nil {
+			slog.Error("unhealthy", "err", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
 	slog.Info("starting api", "config", cfg) // Config.LogValue redacts the password
 
 	rdb := redis.NewClient(&redis.Options{
@@ -68,6 +87,14 @@ func main() {
 	// local, unauthenticated dev server; gate it behind a flag before exposing this anywhere.
 	reflection.Register(srv)
 
+	// Standard grpc.health.v1 service. NewServer starts with the whole server
+	// ("" service) SERVING; we also name PhishCheckService so a client can ask
+	// about it specifically. "SERVING" means the process is up and accepting RPCs;
+	// it does not re-check Redis (only the startup ping above does).
+	hs := health.NewServer()
+	healthpb.RegisterHealthServer(srv, hs)
+	hs.SetServingStatus(pb.PhishCheckService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)
+
 	// ctx is cancelled on Ctrl-C (SIGINT) or `docker stop` (SIGTERM).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -88,11 +115,18 @@ func main() {
 	case <-ctx.Done():
 		stop() // restore default signal handling: a second Ctrl-C kills immediately
 		slog.Info("shutdown signal received, draining")
+		// Report NOT_SERVING before draining so health watchers stop sending work.
+		// Shutdown also stops later SetServingStatus calls from flipping it back.
+		hs.Shutdown()
 	}
 
 	// GracefulStop refuses new RPCs and waits for running ones to finish.
 	// A WatchReport on a job that never finishes would make it wait forever,
-	// so after shutdownTimeout we force it with Stop, which cancels every RPC's context.
+	// and so would a client's Health/Watch stream: hs.Shutdown sends it
+	// NOT_SERVING but does not end it. So after shutdownTimeout we force it
+	// with Stop, which cancels every RPC's context. With a health watcher
+	// connected, every shutdown takes this path. Compose's probe uses Check,
+	// which returns at once, so it never holds up the drain.
 	done := make(chan struct{})
 	go func() {
 		srv.GracefulStop()

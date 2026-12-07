@@ -3,9 +3,56 @@ name: phishcheck
 services:
   redis:
     image: redis:7-alpine
+    # appendonly keeps jobs and reports across restarts. The side effect: after a
+    # restart Redis loads that file first and rejects commands until it finishes.
     command: ["redis-server", "--appendonly", "yes"]
-    ports: ["127.0.0.1:6379:6379"]
+    ports: ["127.0.0.1:6379:6379"]   # loopback only; also used by `make test-integration`
     volumes: ["redis-data:/data"]
+    healthcheck:
+      # redis-cli exits 0 even on an error reply such as LOADING,
+      # so check for PONG itself.
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    # context: .. is relative to this file, so it points at the repo root where the Dockerfile is.
+    build: { context: .., target: api }
+    environment:
+      REDIS_ADDR: redis:6379          # the service name resolves on Compose's network
+      PHISHCHECK_GRPC_ADDR: ":50051"
+    # Loopback only: the API is plaintext and unauthenticated (see Known limitations in the README).
+    ports: ["127.0.0.1:50051:50051"]
+    depends_on:
+      redis: { condition: service_healthy }   # start only once Redis answers PING
+    healthcheck:
+      # The binary probes itself; the distroless image has no shell or curl to do it.
+      test: ["CMD", "/api", "-healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  worker:
+    build: { context: .., target: worker }
+    environment:
+      REDIS_ADDR: redis:6379
+      # Crash demo: set to 30s and run `up -d` again, so each job stalls long
+      # enough to kill its worker mid-job (docs/crash-demo.md). Set it back to
+      # "0s" afterwards. Fixed here, not read from the shell, so a value left
+      # exported from a local demo can't reach the containers.
+      PHISHCHECK_DEBUG_SLEEP: "0s"
+    depends_on:
+      redis: { condition: service_healthy }
+    deploy:
+      replicas: 2                     # two workers sharing one consumer group (Compose v2 honours this)
+    # docker stop waits this long before SIGKILL. Shutdown can take about 60 s:
+    # a read already blocking when SIGTERM arrives can still return a job up to
+    # 5 s later, which then runs up to 50 s (worker.JobTimeout) plus 5 s to record
+    # it (worker.FinishTimeout). 70 s lets that job finish.
+    stop_grace_period: 70s
+    restart: unless-stopped
 
 volumes:
   redis-data:

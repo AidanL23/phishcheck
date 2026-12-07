@@ -15,7 +15,7 @@ Layout: `cmd/api` (gRPC server), `cmd/worker` (queue consumer), `cmd/phishcheck`
 - `docs/phishcheck-build-checklist.md` is a local export of the checklist and lags; its boxes are never ticked, so never judge progress from it.
 - I tick the checklist myself. Don't edit the checklist artifact; when a task finishes, tell me which boxes it covers.
 - The local copies are kept out of the repo on purpose through `.git/info/exclude`. Never `git add` them, and don't put the artifact links in committed files.
-- Committed docs: `docs/TESTING.md` (what each test covers), `docs/queue-failure-model.md`, `docs/review/CHECKLIST.md` (the end-of-day review) and `docs/review/YYYY-MM-DD-dayN.md` (past reviews).
+- Committed docs: `docs/TESTING.md` (what each test covers), `docs/queue-failure-model.md`, `docs/crash-demo.md` (the Docker crash recovery demo), `docs/review/CHECKLIST.md` (the end-of-day review) and `docs/review/YYYY-MM-DD-dayN.md` (past reviews).
 
 When I ask you to work on a day or a task, read the matching guide section first and follow it. If the guide and the code disagree, say so before changing either.
 
