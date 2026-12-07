@@ -3,9 +3,52 @@ name: phishcheck
 services:
   redis:
     image: redis:7-alpine
+    # appendonly keeps jobs and reports across restarts. The side effect: after a
+    # restart Redis spends a few seconds LOADING that file, and rejects every
+    # command until it finishes. The healthcheck below is what covers that gap.
     command: ["redis-server", "--appendonly", "yes"]
-    ports: ["127.0.0.1:6379:6379"]
+    ports: ["127.0.0.1:6379:6379"]   # loopback only; also used by `make test-integration`
     volumes: ["redis-data:/data"]
+    healthcheck:
+      # redis-cli ping fails while Redis is LOADING, so "healthy" means "ready for commands".
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    # context: .. is relative to this file, so it points at the repo root where the Dockerfile is.
+    build: { context: .., target: api }
+    environment:
+      REDIS_ADDR: redis:6379          # the service name resolves on Compose's network
+      PHISHCHECK_GRPC_ADDR: ":50051"
+    # Loopback only: the API is plaintext and unauthenticated (see the README's security notes).
+    ports: ["127.0.0.1:50051:50051"]
+    depends_on:
+      redis: { condition: service_healthy }   # start only once Redis answers PING
+    healthcheck:
+      # The binary probes itself; the distroless image has no shell or curl to do it.
+      test: ["CMD", "/api", "-healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  worker:
+    build: { context: .., target: worker }
+    environment:
+      REDIS_ADDR: redis:6379
+      # Crash demo: PHISHCHECK_DEBUG_SLEEP=45s docker compose ... up stalls each job
+      # so a worker can be killed mid-job. The default 0s changes nothing.
+      PHISHCHECK_DEBUG_SLEEP: ${PHISHCHECK_DEBUG_SLEEP:-0s}
+    depends_on:
+      redis: { condition: service_healthy }
+    deploy:
+      replicas: 2                     # two workers sharing one consumer group (Compose v2 honours this)
+    # docker stop waits this long before SIGKILL. A job can run up to 50 s
+    # (worker.JobTimeout), so 70 s lets an in-flight job finish on shutdown.
+    stop_grace_period: 70s
+    restart: unless-stopped
 
 volumes:
   redis-data:
