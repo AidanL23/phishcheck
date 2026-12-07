@@ -42,6 +42,17 @@ func main() {
 	}
 }
 
+// checkDNSTimeout refuses a per-lookup timeout so long that the worst case,
+// every lookup timing out one after another, passes the job timeout.
+func checkDNSTimeout(timeout time.Duration) error {
+	if worst := time.Duration(rules.MaxDNSLookups) * timeout; worst >= worker.JobTimeout {
+		return fmt.Errorf("config: PHISHCHECK_DNS_TIMEOUT=%s is too long: %d lookups would take %s, "+
+			"which must stay below the job timeout (%s)",
+			timeout, rules.MaxDNSLookups, worst, worker.JobTimeout)
+	}
+	return nil
+}
+
 func run() error {
 	// Cancelled on Ctrl+C or SIGTERM (`docker stop`). Both loops stop taking
 	// new jobs, and run waits for any job in progress (reclaimWG below).
@@ -57,6 +68,12 @@ func run() error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
+	}
+
+	// A DNS timeout this long lets a dead resolver use up the whole job
+	// timeout, so the job ends FAILED instead of reporting DNS_LOOKUP_FAILED.
+	if err := checkDNSTimeout(cfg.DNSTimeout); err != nil {
+		return err
 	}
 
 	workerID, err := newWorkerID()
