@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -41,22 +42,35 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 		if l.Text == "" || l.Host == "" {
 			continue
 		}
-		real := siteOf(l.Host)
+		// The sites this text may honestly name: where the href's host is and,
+		// for a Safe Links or ClickTime link, where the gateway sends the click.
+		// Text naming either is fine, so this only removes findings and can
+		// never add one that fired before.
+		sites := []string{siteOf(l.Host)}
+		target, targetHost, wrapped := email.Unwrap(l.Href)
+		if wrapped {
+			sites = append(sites, siteOf(targetHost))
+		}
 		// visible() first, so "ｐａｙｐａｌ．ｃｏｍ" (fullwidth) and
 		// "pay\u200bpal.com" (zero-width space) read as the reader sees them.
 		for _, word := range domainInText.FindAllString(strings.ToLower(visible(l.Text)), maxTextDomains) {
 			claimed, ok := claimedSite(word)
 			// Same site is legitimate: "www.paypal.com" linking to click.paypal.com.
-			if !ok || claimed == real {
+			if !ok || slices.Contains(sites, claimed) {
 				continue
+			}
+			// %q, as in fromEvidence, so a hidden character in the text shows
+			// as \u200b instead of hiding the trick. Clipped: text can be long.
+			evidence := fmt.Sprintf("text=%s href=%s", quoteClip(l.Text), l.Href)
+			if wrapped {
+				// Show both: the gateway link as sent and where it really goes.
+				evidence += fmt.Sprintf(" (unwrapped: %s)", email.Clip(target, email.MaxURLBytes))
 			}
 			out = append(out, Finding{
 				RuleID:      r.ID(),
 				Severity:    pb.Severity_SEVERITY_HIGH,
 				Description: "Link text shows one site, but the link goes to a different one",
-				// %q, as in fromEvidence, so a hidden character in the text shows
-				// as \u200b instead of hiding the trick. Clipped: text can be long.
-				Evidence: fmt.Sprintf("text=%s href=%s", quoteClip(l.Text), l.Href),
+				Evidence:    evidence,
 			})
 			break // one finding per link; a second domain wouldn't change the verdict
 		}
