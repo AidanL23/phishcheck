@@ -1,0 +1,30 @@
+# Weekly update PRs. GitHub reads this file only from the default branch.
+version: 2
+updates:
+  # Go modules, including the protoc generators listed under "tool" in go.mod.
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "build"          # gives "build: ..." titles
+    groups:
+      go-minor-patch:          # one PR for small bumps; majors stay separate
+        update-types: ["minor", "patch"]
+
+  # Actions used in .github/workflows. The pinned buf version is not covered.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "ci"
+
+  # Limitation: this opens no PRs today. The golang tag comes from an ARG and
+  # distroless uses an unversioned tag, so update base images by hand.
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "build"

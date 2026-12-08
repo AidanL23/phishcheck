@@ -34,6 +34,14 @@ jobs:
           buf generate
           git status --porcelain gen/
           test -z "$(git status --porcelain gen/)"
+      # gofmt -l exits 0 even when files need formatting, so fail on any output.
+      - name: Go code is formatted
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::run gofmt -w on: $unformatted"
+            exit 1
+          fi
       - run: go build ./...
       - run: go vet ./...
       # The worker analyzes untrusted mail, so it must never fetch a URL or
