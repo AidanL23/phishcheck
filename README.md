@@ -1,10 +1,95 @@
 # PhishCheck
 
-Submit a suspicious .eml file through a CLI. A worker analyzes it and returns a report with findings, a score, and a verdict (clean, suspicious, likely phishing). It automates the first five minutes of a SOC phishing ticket.
+<!-- Shows the latest CI result on main; clicking it opens the run history -->
+[![ci](https://github.com/AidanL23/phishcheck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AidanL23/phishcheck/actions/workflows/ci.yml)
+
+PhishCheck automates the first five minutes of a SOC phishing ticket. Give it a suspicious `.eml` file and it returns the header, link, attachment and sender-domain findings with their evidence, a score where every point traces to a finding, and a verdict: clean, suspicious or likely phishing. It never fetches a link or opens an attachment. It is a triage aid, not a mail filter: on 12,863 real phishing emails, 55% still scored `CLEAN` (see [Known limitations](#known-limitations)).
+
+## Demo
+
+<!-- Real output from the Docker stack. Recapture it if rules or weights change. -->
+`samples/synthetic/lookalike.eml` links to `paypa1.com` (a digit 1 for the letter l):
+
+```console
+$ phishcheck submit samples/synthetic/lookalike.eml --wait
+submitted lookalike.eml: 834 bytes, sha256 b92e389aac58…
+bc547ccf-823c-4893-9626-004b2061d55f
+QUEUED   0.0s
+RUNNING  +2.5ms    (7ac6c95ac128-1543)
+DONE     +53.4ms
+verdict   LIKELY_PHISHING (score 55)
+file      lookalike.eml
+sha256    b92e389aac5839c9caffb85a50e9b89aebafaab171bbc72e569a68f6629ac821
+job       bc547ccf-823c-4893-9626-004b2061d55f
+worker    7ac6c95ac128-1543 at 2026-12-07 21:00:11
+
+findings (3)
+  HIGH  SENDER_DOMAIN_NXDOMAIN  +30  From domain "payment-alerts.example.org": no MX, address or TXT records
+  HIGH  URL_LOOKALIKE_DOMAIN    +25  paypa1.com ~ paypal.com
+  INFO  AUTH_RESULTS_UNTRUSTED  +0   mx.example.com; spf=pass smtp.mailfrom=payment-alerts.example.org; dkim=pass header.d=payment-alerts…
+```
+
+The same report as JSON, trimmed with `jq`:
+
+```json
+{
+  "verdict": "VERDICT_LIKELY_PHISHING",
+  "score": 55,
+  "findings": [
+    {
+      "rule_id": "SENDER_DOMAIN_NXDOMAIN",
+      "severity": "SEVERITY_HIGH",
+      "points": 30,
+      "evidence": "From domain \"payment-alerts.example.org\": no MX, address or TXT records"
+    },
+    {
+      "rule_id": "URL_LOOKALIKE_DOMAIN",
+      "severity": "SEVERITY_HIGH",
+      "points": 25,
+      "evidence": "paypa1.com ~ paypal.com"
+    },
+    {
+      "rule_id": "AUTH_RESULTS_UNTRUSTED",
+      "severity": "SEVERITY_INFO",
+      "points": 0,
+      "evidence": "mx.example.com; spf=pass smtp.mailfrom=payment-alerts.example.org; dkim=pass header.d=payment-alerts.example.org; dmarc=pass header.from=payment-alerts.example.org"
+    }
+  ],
+  "urls": [
+    "https://paypa1.com/disputes"
+  ]
+}
+```
+
+<!-- Heads off two questions: why the score is high, and how a missing domain "passed" auth -->
+The sample is synthetic and its sender domain doesn't exist, which is why `SENDER_DOMAIN_NXDOMAIN` fires. Without it, the lookalike link alone scores 25 (`SUSPICIOUS`). The `pass` results in its Authentication-Results header are made up too; no trusted server is configured, so they are shown but ignored.
+
+## Architecture
+
+```mermaid
+%% Arrows show where data goes
+flowchart LR
+  CLI["phishcheck CLI"]
+  API["API (gRPC)"]
+  R[("Redis")]
+  W["Workers x2"]
+  DNS["DNS resolver"]
+
+  CLI -->|"SubmitEmail (client stream)"| API
+  CLI -->|"WatchReport, GetReport"| API
+  %% XADD is last, so a worker never sees a job ID before its email exists
+  API -->|"store email and job, then XADD job ID"| R
+  R -->|"job state and report"| API
+  R -->|"XREADGROUP or XAUTOCLAIM"| W
+  W -->|"report, job state, XACK"| R
+  W -->|"dead-letter after 3 attempts"| R
+  %% Only sender domains are looked up; link hostnames are never resolved
+  W -->|"sender domains only"| DNS
+```
 
 ## Status
 
-**Day 6 of 7: the worker parses every email, runs the header, link, attachment and sender-domain DNS rules, and returns a score and a verdict. The API, two workers and Redis run in Docker with Compose.** The report lists each finding with its evidence and points, the unique URLs, the attachments' metadata and the Received chain. The detection rules are a first pass: on a corpus of real phishing emails more than half still score `CLEAN` (see Known limitations).
+**Day 7 of 7: the worker parses every email, runs the header, link, attachment and sender-domain DNS rules, and returns a score and a verdict. The API, two workers and Redis run in Docker with Compose.** The report lists each finding with its evidence and points, the unique URLs, the attachments' metadata and the Received chain. The detection rules are a first pass: on a corpus of real phishing emails more than half still score `CLEAN` (see Known limitations).
 
 What works today:
 
