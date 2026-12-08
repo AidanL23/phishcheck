@@ -87,99 +87,111 @@ flowchart LR
   W -->|"sender domains only"| DNS
 ```
 
-## Status
+## Run it
 
-**Day 7 of 7: the worker parses every email, runs the header, link, attachment and sender-domain DNS rules, and returns a score and a verdict. The API, two workers and Redis run in Docker with Compose.** The report lists each finding with its evidence and points, the unique URLs, the attachments' metadata and the Received chain. The detection rules are a first pass: on a corpus of real phishing emails more than half still score `CLEAN` (see Known limitations).
-
-What works today:
-
-- **CLI** (`cmd/phishcheck`): `submit` streams an .eml in 64 KB chunks and checks the server's SHA-256 against its own. `--wait` follows the job to the end and prints a timeline: when it was queued, each worker that started it (with the attempt number), and when it finished. `report` prints a report as text or `--json`. `submit-dir` uploads a whole folder and shows a table of results. Anything taken from an email is escaped before it reaches the terminal.
-- **API** (`cmd/api`): a gRPC server with `SubmitEmail`, `GetReport` and `WatchReport`. It enforces a size cap (25 MB by default), a filename cap and an upload timeout, and shuts down gracefully.
-- **Queue and store** (Redis): the job ID goes on a Redis Stream read by a consumer group. The email, job state and report each live under their own key, and every key has a TTL.
-- **Worker** (`cmd/worker`): reads a job, marks it RUNNING, analyzes the email and writes the report, then marks it DONE (or FAILED with the reason), and acks. Each job has a 50 s timeout, and a panic is recovered instead of killing the worker. On SIGTERM it finishes the job in hand before exiting. Logs are one JSON object per line.
-- **Docker** (`Dockerfile`, `deploy/docker-compose.yml`): the API and worker images are distroless, with no shell, and run as a non-root user. The API checks its own health with `/api -healthcheck`, and Compose starts the API and workers only once Redis is healthy.
-- **Crash recovery**: every 30 s each worker runs `XAUTOCLAIM` and takes over any job left pending for more than 60 s, so a job whose worker died is finished by another one. The job hash counts attempts; after 3, the job is marked FAILED and moved to the `phishcheck:jobs:dead` stream instead of retrying forever. [docs/queue-failure-model.md](docs/queue-failure-model.md) explains the failure model.
-- **Parser** (`internal/email`): turns the raw .eml into a `Message`, which is all the rules ever see. MIME is handled by [enmime](https://github.com/jhillyerd/enmime), capped at 500 parts. The parser extracts:
-  - From and Reply-To, each with its registered domain from the Public Suffix List (`mail.paypal.com` and `paypal.com` match; `paypal.com.evil.net` doesn't)
-  - the decoded Subject and the text and HTML bodies
-  - the Received chain, one hop per header with from, by, protocol, IP, date and the raw header (at most 100 hops)
-  - each Authentication-Results header's SPF, DKIM and DMARC results
-  - attachment metadata: filename, content type, size, SHA-256 and the first 8 bytes. The content itself is discarded.
-  - every link, from `<a>`, `<form>`, `<img>` and `<iframe>` and from bare URLs in the text, with the host read the way a browser would read it (at most 1000 links)
-
-  A malformed header is recorded as a parse error rather than failing the email, and every string in the `Message` is valid UTF-8. On a corpus of 12,865 real phishing emails, none failed to parse.
-- **Rules** (`internal/rules`): `analyze.Run` runs every rule, drops findings that share the same rule ID and evidence, keeps at most 20 findings per rule (with an Info note when it drops some), scores what is left, and fills in the report.
-
-  | Rule | Severity | Fires when |
-  |---|---|---|
-  | `REPLY_TO_MISMATCH` | Medium | A Reply-To's registered domain differs from From's |
-  | `DISPLAY_NAME_EMBEDDED_ADDRESS` | High | The display name holds an address from another domain, as in `"john@paypal.com" <x@evil.net>` |
-  | `DISPLAY_NAME_BRAND_MISMATCH` | Medium | The display name names one of 15 brands, and the address isn't one of that brand's domains |
-  | `AUTH_DMARC_FAIL` | High | A trusted Authentication-Results header says `dmarc=fail` |
-  | `AUTH_SPF_FAIL` | Medium | A trusted header says `spf=fail` or `softfail` |
-  | `AUTH_DKIM_FAIL` | Medium | A trusted header says `dkim=fail` |
-  | `AUTH_RESULTS_UNTRUSTED` | Info | A header isn't from the trusted server; its claims are shown but ignored |
-  | `AUTH_RESULTS_MISSING` | Info | The email has no Authentication-Results header |
-  | `PARSE_ERROR` | Info | Part of the email didn't parse cleanly. The first 20 are listed, then a count of the rest. |
-
-  Link rules look only at what is written in the email. Nothing is fetched or resolved.
-
-  | Rule | Severity | Fires when |
-  |---|---|---|
-  | `LINK_TEXT_MISMATCH` | High | A link's text names one site and the link goes to another. Outlook Safe Links and Symantec ClickTime links are read through to their destination first, so text naming either site is fine |
-  | `URL_IP_HOST` | High | The host is an IP address, including decimal, hex, octal and short forms |
-  | `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's domain, as in `paypa1.com` |
-  | `URL_CREDENTIALS_IN_URL` | Medium | There is a username before `@`, as in `http://paypal.com@evil.net/` |
-  | `URL_PUNYCODE` | Medium | The host uses international characters |
-  | `URL_BRAND_IN_UNRELATED_DOMAIN` | Medium | A brand name is in the host, but the domain isn't the brand's |
-  | `URL_SHORTENER` | Low | The link goes through one of 10 URL shorteners |
-
-  DNS rules look up only the From and Reply-To domains (at most 3 distinct domains, 3 lookups each), never a hostname found in a link, so a per-recipient link name can't tell an attacker who opened the mail. The lookups go through a `Resolver` interface; tests use a fake.
-
-  | Rule | Severity | Fires when |
-  |---|---|---|
-  | `SENDER_DOMAIN_NXDOMAIN` | High | MX, address and TXT lookups for the domain all come back "not found" |
-  | `SENDER_DOMAIN_NO_MX` | Medium or High | There is no MX record (High if there is no address record either, so the domain can't receive mail) |
-  | `SENDER_DOMAIN_NO_SPF` | Medium | There is no `v=spf1` TXT record |
-  | `DNS_LOOKUP_FAILED` | Info | A lookup timed out or failed, the name can't be a DNS name, or some Reply-To domains were left unchecked. It never scores, because a flaky resolver is not evidence. |
-
-  Attachment rules look at the filename and the first bytes. Attachments are never opened or extracted.
-
-  | Rule | Severity | Fires when |
-  |---|---|---|
-  | `ATTACHMENT_RISKY_TYPE` | High or Medium | The extension can run code or hide a payload (`.exe`, `.docm`, `.zip`; Medium for `.html`, `.htm`, `.one`) |
-  | `ATTACHMENT_DOUBLE_EXTENSION` | High | A document extension hides an executable one, as in `invoice.pdf.exe` |
-  | `ATTACHMENT_CONTENT_MISMATCH` | High or Medium | The first bytes contradict the extension (High if they are an executable) |
-
-  An Authentication-Results header is trusted only when its authserv-id matches `PHISHCHECK_TRUSTED_AUTHSERV`. Where it sits in the email doesn't matter. If the setting is empty, no header is trusted, and a header with no authserv-id is never trusted.
-
-**Scoring.** A finding is worth 20 points if High, 10 if Medium, 5 if Low and 0 if Info. Six rules count for more: `ATTACHMENT_DOUBLE_EXTENSION` and `SENDER_DOMAIN_NXDOMAIN` 30, and `AUTH_DMARC_FAIL`, `DISPLAY_NAME_EMBEDDED_ADDRESS`, `LINK_TEXT_MISMATCH` and `URL_LOOKALIKE_DOMAIN` 25. One rule adds at most twice its weight however often it fires, so 40 shortened links don't make a phishing verdict by themselves. The score is the sum: under 20 is `CLEAN`, 20 to 49 `SUSPICIOUS`, 50 and up `LIKELY_PHISHING`. The weights are in `internal/rules/scoring.go`; every point in a report belongs to one finding.
-
-Next: Day 7 finishes the README and tags a release.
-
-## Run it locally
-
-Needs Go and Docker.
-
-The whole stack in Docker (Redis, the API and two workers):
+<!-- Checked again from a clean clone before the release tag -->
+Needs Go and Docker with Compose v2. Ports 6379 and 50051 must be free.
 
 ```bash
-make up                      # builds the images; API on 127.0.0.1:50051, Redis on 127.0.0.1:6379
-go run ./cmd/phishcheck submit samples/synthetic/clean.eml --wait
+docker compose -f deploy/docker-compose.yml up --build -d --wait   # Redis, API, two workers
+docker compose -f deploy/docker-compose.yml ps                     # all should be healthy or running
+go run ./cmd/phishcheck submit-dir samples/synthetic --wait        # analyze every sample
+docker compose -f deploy/docker-compose.yml logs worker            # one JSON line per event
 ```
 
-`make down` stops the stack and deletes Redis's data.
+Most sample sender domains are made up, so expect `SENDER_DOMAIN_NXDOMAIN` on them. `make down` stops the stack and deletes Redis's data.
 
-For a faster loop while editing Go, run only Redis in Docker and the API and worker with `go run`. `make up` would hold port 50051 and its workers would take your jobs, so don't run both:
+<!-- Update these scores if weights or trust settings change -->
+Three attack samples come out `CLEAN` in this stack. `auth-fail.eml` scores 0 because no mail server is trusted; trusting `mx.example.com` makes it 45 (`SUSPICIOUS`). `auth-forged.eml` (payroll fraud) and `replyto-mismatch.eml` (invoice fraud, 10 points) rely on the wording of a plain-text message, which no rule analyzes.
+
+For a faster loop while editing Go, stop the full stack first, then run only Redis in Docker:
 
 ```bash
 docker compose -f deploy/docker-compose.yml up -d redis
-go run ./cmd/api             # terminal 1
-go run ./cmd/worker          # terminal 2
-go run ./cmd/phishcheck submit samples/synthetic/clean.eml --wait
+go run ./cmd/api       # terminal 1
+go run ./cmd/worker    # terminal 2
+go run ./cmd/phishcheck submit samples/synthetic/clean.eml --wait   # terminal 3
 ```
 
-Settings come from environment variables: `REDIS_ADDR`, `PHISHCHECK_GRPC_ADDR`, `PHISHCHECK_MAX_EMAIL_BYTES`, `PHISHCHECK_TTL`, `PHISHCHECK_TRUSTED_AUTHSERV` and others; see `internal/config`. Set `PHISHCHECK_TRUSTED_AUTHSERV` to the authserv-id your receiving mail server writes, for example `mx.example.com`. `PHISHCHECK_DEBUG_SLEEP`, `PHISHCHECK_DEBUG_PANIC` and `PHISHCHECK_RECLAIM_IDLE` exist only for the crash and dead-letter demos; leave them unset. `PHISHCHECK_DNS_TIMEOUT` (default 3 s) is the limit for each DNS lookup; the worker refuses to start with 5.5 s or more, because a dead resolver could then use up the whole 50 s job timeout. The CLI dials `PHISHCHECK_ADDR` (default `localhost:50051`).
+Settings are environment variables (see `internal/config`). The one to know is `PHISHCHECK_TRUSTED_AUTHSERV`, the authserv-id your receiving mail server writes. The Compose file does not pass it to the workers yet, so the `AUTH_*_FAIL` rules only work with the `go run` loop.
+
+## What it checks
+
+<!-- One row per finding ID. Update these when a rule is added or changed. -->
+**Headers**
+
+| Rule | Severity | Fires when |
+|---|---|---|
+| `REPLY_TO_MISMATCH` | Medium | Reply-To's registered domain differs from From's |
+| `DISPLAY_NAME_EMBEDDED_ADDRESS` | High | The display name holds an address from another domain |
+| `DISPLAY_NAME_BRAND_MISMATCH` | Medium | The display name names one of 15 brands and the address isn't on that brand's domain |
+| `AUTH_DMARC_FAIL` | High | A trusted Authentication-Results header says `dmarc=fail` |
+| `AUTH_SPF_FAIL` | Medium | A trusted header says `spf=fail` or `softfail` |
+| `AUTH_DKIM_FAIL` | Medium | A trusted header says `dkim=fail` |
+| `AUTH_RESULTS_UNTRUSTED` | Info | A header isn't from the trusted server; its claims are shown but ignored |
+| `AUTH_RESULTS_MISSING` | Info | There is no Authentication-Results header |
+
+**Links** (read from the email, never fetched or resolved)
+
+| Rule | Severity | Fires when |
+|---|---|---|
+| `LINK_TEXT_MISMATCH` | High | The link text names one site and the link goes to another (Safe Links and ClickTime are unwrapped first) |
+| `URL_IP_HOST` | High | The host is an IP address, including decimal, hex, octal and short forms |
+| `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's, as in `paypa1.com` |
+| `URL_CREDENTIALS_IN_URL` | Medium | There is a username before `@` |
+| `URL_PUNYCODE` | Medium | The host uses international characters |
+| `URL_BRAND_IN_UNRELATED_DOMAIN` | Medium | A brand name is in the host but the domain isn't the brand's |
+| `URL_SHORTENER` | Low | The link goes through one of 10 URL shorteners |
+
+**Sender domains** (DNS lookups on From and Reply-To only)
+
+| Rule | Severity | Fires when |
+|---|---|---|
+| `SENDER_DOMAIN_NXDOMAIN` | High | MX, address and TXT lookups all come back "not found" |
+| `SENDER_DOMAIN_NO_MX` | Medium or High | No MX record (High if there is no address record either) |
+| `SENDER_DOMAIN_NO_SPF` | Medium | No `v=spf1` TXT record |
+| `DNS_LOOKUP_FAILED` | Info | A domain could not be fully checked; never scored |
+
+**Attachments** (filename and first bytes; never opened)
+
+| Rule | Severity | Fires when |
+|---|---|---|
+| `ATTACHMENT_RISKY_TYPE` | Medium or High | The extension can run code or hide a payload |
+| `ATTACHMENT_DOUBLE_EXTENSION` | High | A document extension hides an executable one, as in `invoice.pdf.exe` |
+| `ATTACHMENT_CONTENT_MISMATCH` | Medium or High | The first bytes contradict the extension |
+
+**Parser**
+
+| Rule | Severity | Fires when |
+|---|---|---|
+| `PARSE_ERROR` | Info | Part of the email didn't parse cleanly, so rules may have missed it |
+
+## How it works
+
+**Claim-check queue.** The CLI streams the email to the API in 64 KB chunks (25 MB cap by default). The API stores it in Redis and puts only the job ID on a stream. Emails, job state and reports expire after 7 days by default.
+
+**Crash recovery.** Workers share one consumer group and acknowledge a job only after recording its outcome. Every 30 s each worker uses `XAUTOCLAIM` to take over jobs pending for more than 60 s. A job that has started 3 times without finishing goes to the `phishcheck:jobs:dead` stream. Delivery is at-least-once, so a reclaimed job is analyzed again from the start. See the [failure model](docs/queue-failure-model.md) and the [crash demo](docs/crash-demo.md).
+
+**Trusted Authentication-Results.** Anyone can add this header, so it counts only when its authserv-id matches `PHISHCHECK_TRUSTED_AUTHSERV`. Position in the email doesn't matter. With nothing configured, nothing is trusted.
+
+**No network access to anything in the mail body.** The worker never fetches a URL or opens an attachment, and CI fails if worker code imports `net/http`. Its only lookups are DNS queries for sender domains, because resolving a per-recipient link hostname could tell an attacker who opened the mail.
+
+**Scoring.** Every point belongs to one finding.
+
+| Severity | Points |
+|---|---|
+| High | 20 |
+| Medium | 10 |
+| Low | 5 |
+| Info | 0 |
+
+`ATTACHMENT_DOUBLE_EXTENSION` and `SENDER_DOMAIN_NXDOMAIN` are worth 30. `AUTH_DMARC_FAIL`, `DISPLAY_NAME_EMBEDDED_ADDRESS`, `LINK_TEXT_MISMATCH` and `URL_LOOKALIKE_DOMAIN` are worth 25. One rule adds at most twice its weight.
+
+| Score | Verdict |
+|---|---|
+| 0 to 19 | `CLEAN` |
+| 20 to 49 | `SUSPICIOUS` |
+| 50 and up | `LIKELY_PHISHING` |
 
 ## Testing
 
