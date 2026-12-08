@@ -104,14 +104,17 @@ Most sample sender domains are made up, so expect `SENDER_DOMAIN_NXDOMAIN` on th
 <!-- Update these scores if weights or trust settings change -->
 Three attack samples come out `CLEAN` in this stack. `auth-fail.eml` scores 0 because no mail server is trusted; trusting `mx.example.com` makes it 45 (`SUSPICIOUS`). `auth-forged.eml` (payroll fraud) and `replyto-mismatch.eml` (invoice fraud, 10 points) rely on the wording of a plain-text message, which no rule analyzes.
 
-For a faster loop while editing Go, stop the full stack first, then run only Redis in Docker:
+For a faster loop while editing Go, run only Redis in Docker and the rest with `go run`:
 
 ```bash
+docker compose -f deploy/docker-compose.yml stop api worker   # frees port 50051; keeps Redis and its data
 docker compose -f deploy/docker-compose.yml up -d redis
 go run ./cmd/api       # terminal 1
 go run ./cmd/worker    # terminal 2
 go run ./cmd/phishcheck submit samples/synthetic/clean.eml --wait   # terminal 3
 ```
+
+Stop the `go run` processes with Ctrl+C, then `docker compose -f deploy/docker-compose.yml up -d` brings back the full stack.
 
 Settings are environment variables (see `internal/config`). The one to know is `PHISHCHECK_TRUSTED_AUTHSERV`, the authserv-id your receiving mail server writes. The Compose file does not pass it to the workers yet, so the `AUTH_*_FAIL` rules only work with the `go run` loop.
 
