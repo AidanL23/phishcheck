@@ -193,25 +193,50 @@ Settings are environment variables (see `internal/config`). The one to know is `
 | 20 to 49 | `SUSPICIOUS` |
 | 50 and up | `LIKELY_PHISHING` |
 
+## Security notes
+
+<!-- Only claims the code or CI backs up. Gaps go under Known limitations. -->
+- **Email is treated as hostile.** The worker never fetches a URL or opens an attachment. CI fails on a direct `net/http` import in worker code, which guards against mistakes but is not a sandbox.
+- **Minimal images.** The API and worker run on distroless images with no shell, as non-root user 65532 (CI checks the user). They are about 8 and 9 MB of image content, 34 and 39 MB on disk.
+- **Local use only.** gRPC has no TLS or authentication and Redis has no password. Compose publishes both on `127.0.0.1` only.
+- **Stored mail is sensitive.** Redis holds the whole raw email, attachments included, and its report. Keys expire after 7 days by default; `make down` deletes the volume.
+- **Terminal output is escaped.** Text from an email is cleaned before the CLI prints it. `--json` output and service logs are not terminal-safe.
+- **Real samples stay out.** `samples/real/` is gitignored, and the Docker build context allows only Go source and module files.
+
 ## Testing
 
 ```bash
-make test                    # unit tests, Redis faked in memory (~11 s)
-make e2e                     # whole slice against a throwaway Redis container (~12 s; needs Docker and jq)
-make test-integration        # real Redis on localhost:6379: the whole pipeline through the gRPC client, plus the queue claim test
+make test               # unit tests, Redis faked in memory
+make e2e                # CLI, API, worker and a throwaway Redis (needs Docker, jq and DNS)
+make test-integration   # needs Redis on localhost:6379; flushes databases 14 and 15 only
 go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 60s ./internal/email   # fuzz the parser
-go test -tags real -run '^TestParseCorpus$' -v ./internal/email        # parse every email under samples/real/
+go test -tags real -run '^TestParseCorpus$' -v ./internal/email        # needs samples/real/
 ```
 
-Sample tests use the synthetic emails in `samples/synthetic/`, and golden tests compare the full report for each one with a saved copy in `internal/analyze/testdata/golden/` (`-update` rewrites them). The corpus test needs a local clone of [rf-peixoto/phishing_pot](https://github.com/rf-peixoto/phishing_pot) in `samples/real/`. Real emails are gitignored and never committed.
+- **Unit tests** cover parsing, each rule, scoring, the queue's ack and reclaim decisions, and CLI output.
+- **Golden tests** compare the full report for each synthetic sample with a saved copy, using fake DNS.
+- **Integration and end-to-end tests** run the pipeline against a real Redis.
+- **CI** runs on every pull request with the race detector, and checks that generated protobuf code is current.
 
-CI runs on every pull request, with the race detector on in the unit, integration (against a Redis service container) and end-to-end tests. It also checks that the generated protobuf code is current, and fails if anything under `internal/` or `cmd/worker/` imports `net/http`. [docs/TESTING.md](docs/TESTING.md) describes what each layer covers. [docs/review/CHECKLIST.md](docs/review/CHECKLIST.md) is the checklist for the review at the end of each day.
+**Real-corpus run** on 12,863 emails from [phishing_pot](https://github.com/rf-peixoto/phishing_pot), all of them phishing (2026-12-06, before the final link and DNS fixes):
+
+| Verdict | No trusted server | Trusted server |
+|---|---|---|
+| `CLEAN` | 55.1% | 55.1% |
+| `SUSPICIOUS` | 32.7% | 32.5% |
+| `LIKELY_PHISHING` | 12.2% | 12.4% |
+
+The corpus has no single receiving mail server, so the trusted run used `mx.microsoft.com` only to show the mechanism. Before setting `PHISHCHECK_TRUSTED_AUTHSERV` on real mail, confirm your server strips incoming headers that claim its ID.
+
+See [docs/TESTING.md](docs/TESTING.md) for what each layer covers.
 
 ## Known limitations
 
 - **Some links get past the rules.** An IPv6 address in a plain-text URL is cut short. 1000 different links placed first push later ones past the cap. `<area>`, `<base>` and meta refresh links aren't extracted. Fullwidth digits can hide an IP address, `http:host` without slashes gets no host, and a domain split across two nested links isn't compared.
 - **Some rules over-report.** Links rewritten by Proofpoint URL Defense still trigger `LINK_TEXT_MISMATCH`; Outlook Safe Links and Symantec ClickTime links are unwrapped first. Details on the link and rule gaps are in the [Day 4 review](docs/review/2026-12-04-day4.md).
-- **Many phishing emails score `CLEAN`.** On 12,863 emails from phishing_pot, 55% came out `CLEAN`, 33% `SUSPICIOUS` and 12% `LIKELY_PHISHING`. Trusting the server's Authentication-Results header changed only 38 of those verdicts. Known gaps include invisible characters and lookalike letters in display names, a brand in the display name that the sender domain doesn't match, senders with no TLD, `*.onmicrosoft.com` senders and a Return-Path that differs from From; see the open GitHub issues. The verdict thresholds are not a measured detection rate, and there is no legitimate-mail corpus yet, so false positives are not measured either.
+- **Many phishing emails score `CLEAN`.** 55% of the phishing-only corpus did (see Testing). Known gaps include brands outside the list of 15, senders with no TLD, `*.onmicrosoft.com` senders and a Return-Path that differs from From; see the open GitHub issues. There is no legitimate-mail corpus yet, so false positives are not measured.
+- **Message wording is not analyzed.** A text-only scam such as invoice or payroll fraud can score `CLEAN`.
+- **Health checks are shallow.** The API reports healthy even if Redis goes away after startup, and the workers have no health check.
 - **The DNS rules trust the resolver.** If the worker's resolver answers "not found" for every name, every email gets `SENDER_DOMAIN_NXDOMAIN`. A legitimate sender whose exact domain has no MX or address record scores 20 on its own, which is `SUSPICIOUS`. A domain whose name servers drop queries gets only an Info note, so it avoids these findings. The lookups hit real DNS, so `make e2e` needs network access.
 - **Trusting Authentication-Results depends on your mail server.** It's only safe if the server named in `PHISHCHECK_TRUSTED_AUTHSERV` strips incoming Authentication-Results headers that carry its own authserv-id (RFC 8601 §5). If it doesn't, an attacker can add a header with that ID claiming `pass`.
 - **Lookalike letters get past the display-name brand check.** Fullwidth letters and zero-width characters are normalized, but `PаyPal` spelled with a Cyrillic `а` isn't caught. (In link hosts, the punycode and lookalike rules do catch it.)
@@ -220,3 +245,17 @@ CI runs on every pull request, with the race detector on in the unit, integratio
 - **A pending job can be trimmed away.** The jobs stream is capped at about 10,000 entries. If the cap trims a job that is still pending, Redis drops it, and reclaim can only log it as lost. The job hash stays RUNNING or QUEUED, and `submit --wait` on it never gets a report: it runs until its `--timeout` and exits with an error.
 - **Recovery is slow by design.** A crashed worker's job waits up to about 90 s (60 s idle plus one 30 s reclaim tick) before another worker picks it up.
 - **WatchReport polls.** It re-reads the job hash every 500 ms rather than using pub/sub. That's fine at this scale.
+
+## Not built, on purpose
+
+<!-- Scope choices for v0.1.0, not bugs -->
+- **Postgres history:** reports expire from Redis; searching past verdicts comes first in any next version.
+- **TLS and auth on gRPC:** needed before the API leaves one machine.
+- **Enrichment APIs:** no reputation or sandbox lookups, so no email data goes to third parties.
+- **Web UI:** the CLI covers the workflow.
+- **Kubernetes:** Compose is enough for one machine.
+- **Secrets management:** the local stack has no secrets to manage.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
