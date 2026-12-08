@@ -67,25 +67,40 @@ The sample is synthetic and its sender domain doesn't exist, which is why `SENDE
 ## Architecture
 
 ```mermaid
-%% Arrows show where data goes
+%% Numbers follow one email through the system. Dashed lines are side paths.
 flowchart LR
   CLI["phishcheck CLI"]
-  API["API (gRPC)"]
-  R[("Redis")]
-  W["Workers x2"]
-  DNS["DNS resolver"]
 
-  CLI -->|"SubmitEmail (client stream)"| API
-  CLI -->|"WatchReport, GetReport"| API
+  subgraph stack["Docker Compose"]
+    API["API<br/>gRPC :50051"]
+
+    subgraph redis["Redis"]
+      KV[("email, job, report<br/>7-day TTL")]
+      JOBS[["phishcheck:jobs<br/>job IDs only"]]
+      DEAD[["phishcheck:jobs:dead"]]
+    end
+
+    W["Worker x2<br/>consumer group"]
+  end
+
+  DNS(["DNS"])
+
+  CLI -->|"① upload in 64 KB chunks"| API
   %% XADD is last, so a worker never sees a job ID before its email exists
-  API -->|"store email and job, then XADD job ID"| R
-  R -->|"job state and report"| API
-  R -->|"XREADGROUP or XAUTOCLAIM"| W
-  W -->|"report, job state, XACK"| R
-  W -->|"dead-letter after 3 attempts"| R
+  API -->|"② email, then job state"| KV
+  API -->|"③ XADD job ID"| JOBS
+  JOBS -->|"④ XREADGROUP or XAUTOCLAIM"| W
+  W -->|"⑤ report, then DONE"| KV
+  W -->|"⑥ XACK"| JOBS
+  KV -->|"⑦ watch status, get report"| API
+  API -->|"⑦"| CLI
+
+  W -.->|"after 3 starts"| DEAD
   %% Only sender domains are looked up; link hostnames are never resolved
-  W -->|"sender domains only"| DNS
+  W -.->|"From and Reply-To domains only"| DNS
 ```
+
+Only the job ID goes on the stream; the email stays under its own key (the claim-check pattern). A worker that crashes leaves its job unacknowledged, and another worker reclaims it.
 
 ## Run it
 
