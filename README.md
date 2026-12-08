@@ -67,25 +67,40 @@ The sample is synthetic and its sender domain doesn't exist, which is why `SENDE
 ## Architecture
 
 ```mermaid
-%% Arrows show where data goes
+%% Numbers follow one email through the system. Dashed lines are side paths.
 flowchart LR
   CLI["phishcheck CLI"]
-  API["API (gRPC)"]
-  R[("Redis")]
-  W["Workers x2"]
-  DNS["DNS resolver"]
 
-  CLI -->|"SubmitEmail (client stream)"| API
-  CLI -->|"WatchReport, GetReport"| API
+  subgraph stack["Docker Compose"]
+    API["API<br/>gRPC :50051"]
+
+    subgraph redis["Redis"]
+      KV[("email, job, report<br/>7-day TTL")]
+      JOBS[["phishcheck:jobs<br/>job IDs only"]]
+      DEAD[["phishcheck:jobs:dead"]]
+    end
+
+    W["Worker x2<br/>consumer group"]
+  end
+
+  DNS(["DNS"])
+
+  CLI -->|"① upload in 64 KB chunks"| API
   %% XADD is last, so a worker never sees a job ID before its email exists
-  API -->|"store email and job, then XADD job ID"| R
-  R -->|"job state and report"| API
-  R -->|"XREADGROUP or XAUTOCLAIM"| W
-  W -->|"report, job state, XACK"| R
-  W -->|"dead-letter after 3 attempts"| R
+  API -->|"② email, then job state"| KV
+  API -->|"③ XADD job ID"| JOBS
+  JOBS -->|"④ XREADGROUP or XAUTOCLAIM"| W
+  W -->|"⑤ report, then DONE"| KV
+  W -->|"⑥ XACK"| JOBS
+  KV -->|"⑦ watch status, get report"| API
+  API -->|"⑦"| CLI
+
+  W -.->|"after 3 starts"| DEAD
   %% Only sender domains are looked up; link hostnames are never resolved
-  W -->|"sender domains only"| DNS
+  W -.->|"From and Reply-To domains only"| DNS
 ```
+
+Only the job ID goes on the stream; the email stays under its own key (the claim-check pattern). A worker that crashes leaves its job unacknowledged, and another worker reclaims it.
 
 ## Run it
 
@@ -104,14 +119,17 @@ Most sample sender domains are made up, so expect `SENDER_DOMAIN_NXDOMAIN` on th
 <!-- Update these scores if weights or trust settings change -->
 Three attack samples come out `CLEAN` in this stack. `auth-fail.eml` scores 0 because no mail server is trusted; trusting `mx.example.com` makes it 45 (`SUSPICIOUS`). `auth-forged.eml` (payroll fraud) and `replyto-mismatch.eml` (invoice fraud, 10 points) rely on the wording of a plain-text message, which no rule analyzes.
 
-For a faster loop while editing Go, stop the full stack first, then run only Redis in Docker:
+For a faster loop while editing Go, run only Redis in Docker and the rest with `go run`:
 
 ```bash
+docker compose -f deploy/docker-compose.yml stop api worker   # frees port 50051; keeps Redis and its data
 docker compose -f deploy/docker-compose.yml up -d redis
 go run ./cmd/api       # terminal 1
 go run ./cmd/worker    # terminal 2
 go run ./cmd/phishcheck submit samples/synthetic/clean.eml --wait   # terminal 3
 ```
+
+Stop the `go run` processes with Ctrl+C, then `docker compose -f deploy/docker-compose.yml up -d` brings back the full stack.
 
 Settings are environment variables (see `internal/config`). The one to know is `PHISHCHECK_TRUSTED_AUTHSERV`, the authserv-id your receiving mail server writes. The Compose file does not pass it to the workers yet, so the `AUTH_*_FAIL` rules only work with the `go run` loop.
 
