@@ -59,6 +59,7 @@ type Link struct {
 // only looks at anchors.
 const (
 	SourceHTMLAnchor = "html-anchor" // <a href>
+	SourceHTMLArea   = "html-area"   // <area href>
 	SourceHTMLForm   = "html-form"   // <form action>
 	SourceHTMLImg    = "html-img"    // <img src>
 	SourceHTMLIframe = "html-iframe" // <iframe src>

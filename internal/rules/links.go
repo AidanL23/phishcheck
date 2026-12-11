@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"golang.org/x/net/publicsuffix"
+	"golang.org/x/text/unicode/norm"
 
 	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
 	"github.com/AidanL23/phishcheck/internal/email"
@@ -161,7 +162,10 @@ func ipHost(host string) (netip.Addr, bool) {
 // So 3105179652, 0xb9.0xdc.0x65.04 and 0271.0334.0145.04 all reach
 // 185.220.101.4 when clicked. Phishing kits use these to hide the IP.
 func webIPv4(host string) (netip.Addr, bool) {
-	parts := strings.Split(host, ".")
+	// Browsers fold the host before reading it, so fullwidth digits and the
+	// ideographic full stop spell an IP address too. NFKC leaves U+3002 alone.
+	host = strings.ReplaceAll(norm.NFKC.String(host), "\u3002", ".")
+	parts := strings.Split(strings.TrimSuffix(host, "."), ".")
 	if len(parts) > 4 {
 		return netip.Addr{}, false
 	}
