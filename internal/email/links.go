@@ -20,8 +20,11 @@ const maxLinks = 1000
 // bareURL finds http(s) URLs in plain text. (?i) because kits write HTTPS://
 // and clients still link it. The class stops at whitespace, \p{Z} (Unicode
 // spaces such as &nbsp;, which \s doesn't match in Go), quotes, angle brackets,
-// ) and ]. Go's regexp is RE2, so it runs in linear time on any input.
-var bareURL = regexp.MustCompile(`(?i)https?://[^\s\p{Z}<>"'\)\]]+`)
+// ) and ]. The one "]" let through closes a bracketed IPv6 host (zone ID included), with or
+// without a username before it. Go's regexp is RE2, so it runs in linear time on any input.
+var bareURL = regexp.MustCompile(`(?i)https?://` +
+	`(?:(?:[^\s\p{Z}<>"'\)\]\[/?#]*@)?\[[0-9a-z:.%_-]+\]|[^\s\p{Z}<>"'\)\]])` +
+	`[^\s\p{Z}<>"'\)\]]*`)
 
 // parseLinks fills m.Links from every body and sets each link's Host. It must
 // run before Parse's UTF-8 pass, because everything here comes from the email.
@@ -61,7 +64,7 @@ func parseLinks(m *Message) {
 
 // capLinks cuts links to maxLinks so padding can't choose what is dropped:
 // exact repeats go first, then anchors and forms (what the reader acts on) are
-// kept ahead of the rest, and images last.
+// kept ahead of the rest, and images and image-map areas last.
 func capLinks(links []Link) []Link {
 	seen := make(map[Link]bool, len(links))
 	links = slices.DeleteFunc(links, func(l Link) bool {
@@ -73,7 +76,7 @@ func capLinks(links []Link) []Link {
 		switch l.Source {
 		case SourceHTMLAnchor, SourceHTMLForm:
 			return 0
-		case SourceHTMLImg:
+		case SourceHTMLImg, SourceHTMLArea:
 			return 2
 		}
 		return 1
@@ -95,7 +98,8 @@ func ParseURL(href string) (*url.URL, error) {
 	// Before looking for the host: "\" ends it, so http://evil.net\@good.com
 	// goes to evil.net.
 	scheme := urlScheme.FindString(href)
-	if s := strings.ToLower(scheme); s == "http:" || s == "https:" {
+	web := strings.EqualFold(scheme, "http:") || strings.EqualFold(scheme, "https:")
+	if web {
 		end := strings.IndexAny(href, "?#")
 		if end < 0 {
 			end = len(href)
@@ -106,6 +110,11 @@ func ParseURL(href string) (*url.URL, error) {
 	var b strings.Builder
 	b.WriteString(scheme)
 	rest := href[len(scheme):]
+	// Browsers skip every slash after http: and open http:host, http:/host and
+	// http:///host as http://host. url.Parse gives none of them a host.
+	if web {
+		rest = "//" + strings.TrimLeft(rest, "/")
+	}
 	if after, ok := strings.CutPrefix(rest, "//"); ok {
 		authority := after
 		rest = ""
@@ -268,8 +277,8 @@ func normalize(href string) (key string, ok bool) {
 	return u.String(), true // url.Parse already lowercased the scheme
 }
 
-// extractHTMLLinks returns every <a href>, <form action>, <img src> and
-// <iframe src> in body, in document order, plus the body's text outside
+// extractHTMLLinks returns every <a href>, <area href>, <form action>,
+// <img src> and <iframe src> in body, in document order, plus the body's text outside
 // any <a> for the bare-URL scan. Empty attributes are skipped. Comments are
 // never parsed as elements, so a link inside <!-- --> is ignored.
 func extractHTMLLinks(body string) (links []Link, text string, err error) {
@@ -307,6 +316,8 @@ func elementLink(tag atom.Atom, attrs []html.Attribute) (Link, bool) {
 	switch tag {
 	case atom.A:
 		key, source = "href", SourceHTMLAnchor
+	case atom.Area: // a clickable region of an image map
+		key, source = "href", SourceHTMLArea
 	case atom.Form:
 		key, source = "action", SourceHTMLForm
 	case atom.Img:
