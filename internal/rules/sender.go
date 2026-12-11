@@ -107,6 +107,35 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 	return out
 }
 
+// senderNoTLD fires on a From or Reply-To such as no-reply@teuiokskhhxkpq:
+// a single label can't be a sender on the internet. The DNS rules skip these,
+// having no registered domain to look up. LOW: internal hosts send as
+// root@localhost.
+type senderNoTLD struct{}
+
+func (senderNoTLD) ID() string { return "SENDER_DOMAIN_NO_TLD" }
+
+func (r senderNoTLD) Check(_ context.Context, m *email.Message) []Finding {
+	var out []Finding
+	check := func(header string, a *email.Address) {
+		// "[" is an IP literal, which has no TLD by design.
+		if a == nil || a.Domain == "" || strings.Contains(a.Domain, ".") || strings.HasPrefix(a.Domain, "[") {
+			return
+		}
+		out = append(out, Finding{
+			RuleID:      r.ID(),
+			Severity:    pb.Severity_SEVERITY_LOW,
+			Description: "Sender address has a domain with no top-level domain, which cannot exist on the internet",
+			Evidence:    fmt.Sprintf("%s: %q", header, a.Address),
+		})
+	}
+	check("From", m.From)
+	for _, rt := range m.ReplyTo {
+		check("Reply-To", rt)
+	}
+	return out
+}
+
 // fromEvidence shows From as `"Name" <address>`. %q escapes control and
 // invisible characters, so a zero-width space shows up as \u200b instead of
 // hiding the trick from the analyst.
