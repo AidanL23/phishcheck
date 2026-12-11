@@ -20,10 +20,10 @@ const maxLinks = 1000
 // bareURL finds http(s) URLs in plain text. (?i) because kits write HTTPS://
 // and clients still link it. The class stops at whitespace, \p{Z} (Unicode
 // spaces such as &nbsp;, which \s doesn't match in Go), quotes, angle brackets,
-// ) and ]. The one "]" let through closes a bracketed IPv6 host, with or without
-// a username before it. Go's regexp is RE2, so it runs in linear time on any input.
+// ) and ]. The one "]" let through closes a bracketed IPv6 host (zone ID included), with or
+// without a username before it. Go's regexp is RE2, so it runs in linear time on any input.
 var bareURL = regexp.MustCompile(`(?i)https?://` +
-	`(?:(?:[^\s\p{Z}<>"'\)\]\[/?#]*@)?\[[0-9a-f:.]+\]|[^\s\p{Z}<>"'\)\]])` +
+	`(?:(?:[^\s\p{Z}<>"'\)\]\[/?#]*@)?\[[0-9a-z:.%_-]+\]|[^\s\p{Z}<>"'\)\]])` +
 	`[^\s\p{Z}<>"'\)\]]*`)
 
 // parseLinks fills m.Links from every body and sets each link's Host. It must
@@ -64,7 +64,7 @@ func parseLinks(m *Message) {
 
 // capLinks cuts links to maxLinks so padding can't choose what is dropped:
 // exact repeats go first, then anchors and forms (what the reader acts on) are
-// kept ahead of the rest, and images last.
+// kept ahead of the rest, and images and image-map areas last.
 func capLinks(links []Link) []Link {
 	seen := make(map[Link]bool, len(links))
 	links = slices.DeleteFunc(links, func(l Link) bool {
@@ -74,9 +74,9 @@ func capLinks(links []Link) []Link {
 	})
 	rank := func(l Link) int {
 		switch l.Source {
-		case SourceHTMLAnchor, SourceHTMLArea, SourceHTMLForm:
+		case SourceHTMLAnchor, SourceHTMLForm:
 			return 0
-		case SourceHTMLImg:
+		case SourceHTMLImg, SourceHTMLArea:
 			return 2
 		}
 		return 1
@@ -110,10 +110,10 @@ func ParseURL(href string) (*url.URL, error) {
 	var b strings.Builder
 	b.WriteString(scheme)
 	rest := href[len(scheme):]
-	// Browsers open http:host and http:/host as http://host. url.Parse reads
-	// neither as having a host.
-	if web && !strings.HasPrefix(rest, "//") {
-		rest = "//" + strings.TrimPrefix(rest, "/")
+	// Browsers skip every slash after http: and open http:host, http:/host and
+	// http:///host as http://host. url.Parse gives none of them a host.
+	if web {
+		rest = "//" + strings.TrimLeft(rest, "/")
 	}
 	if after, ok := strings.CutPrefix(rest, "//"); ok {
 		authority := after

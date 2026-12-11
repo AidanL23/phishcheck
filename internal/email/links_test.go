@@ -123,8 +123,13 @@ func TestLinkCapKeepsAnchors(t *testing.T) {
 	for i := range 1000 {
 		fmt.Fprintf(&images, `<img src="http://example.com/%d.png">`, i)
 	}
+	var areas strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&areas, `<area href="http://example.com/%d">`, i)
+	}
 	for name, padding := range map[string]string{
 		"distinct images": images.String(),
+		"distinct areas":  areas.String(),
 		"repeated anchor": strings.Repeat(`<a href="http://example.com/">x</a>`, 1000),
 	} {
 		t.Run(name, func(t *testing.T) {

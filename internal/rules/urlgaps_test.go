@@ -13,10 +13,14 @@ func TestIPHostGaps(t *testing.T) {
 	for _, tt := range []struct{ name, contentType, body string }{
 		{"IPv6 in text", textType, "log in at http://[2001:db8::1]/login today"},
 		{"IPv6 with userinfo in text", textType, "http://paypal.com@[2001:db8::1]/"},
+		{"IPv6 with zone ID", textType, "http://[fe80::1%25eth0]/login"},
 		{"IPv6 in parentheses", textType, "(see http://[2001:db8::1])"},
 		{"fullwidth digits", htmlType, `<a href="http://１９２.１６８.１.１/">go</a>`},
 		{"ideographic full stops", htmlType, `<a href="http://192。168。1。1/">go</a>`},
 		{"no slashes", htmlType, `<a href="http:185.220.101.4">go</a>`},
+		{"three slashes", htmlType, `<a href="http:///185.220.101.4/login">go</a>`},
+		{"four slashes", htmlType, `<a href="http:////185.220.101.4/">go</a>`},
+		{"backslashes", htmlType, `<a href="http:\\\185.220.101.4/">go</a>`},
 		{"one slash", htmlType, `<a href="https:/185.220.101.4/a">go</a>`},
 		{"image map area", htmlType, `<map name="m"><area href="http://185.220.101.4/"></map>`},
 	} {
