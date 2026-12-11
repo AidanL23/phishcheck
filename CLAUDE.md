@@ -8,16 +8,12 @@ Layout: `cmd/api` (gRPC server), `cmd/worker` (queue consumer), `cmd/phishcheck`
 
 ## Where the plan lives
 
-- The build guide is the source of truth: a 7-day build (Day 0 to Day 7) with exact designs, rule tables, scoring weights and reference files in Appendix B. Its "Read this first" table lists the design decisions every day depends on.
-- The build checklist tracks progress. Section numbers (§) match the guide.
-- Both live as claude.ai artifacts that I keep editing; the link is on line 3 of each local copy. Read the guide with the Claude Docs connector and the checklist's ticks from its `progress.json`, through the Artifact tool.
-- The live doc is the only copy of the build guide that gets edited. `docs/phishcheck-build-guide.md` is an export of it: after any change to the live doc, re-export it to `docs/` and `diff` to confirm. Never edit the export directly. If the export has something the live doc lacks, say so before syncing.
-- `docs/phishcheck-build-checklist.md` is a local export of the checklist and lags; its boxes are never ticked, so never judge progress from it.
-- I tick the checklist myself. Don't edit the checklist artifact; when a task finishes, tell me which boxes it covers.
-- The local copies are kept out of the repo on purpose through `.git/info/exclude`. Never `git add` them, and don't put the artifact links in committed files.
-- Committed docs: `docs/TESTING.md` (what each test covers), `docs/queue-failure-model.md`, `docs/crash-demo.md` (the Docker crash recovery demo), `docs/review/CHECKLIST.md` (the end-of-day review) and `docs/review/YYYY-MM-DD-dayN.md` (past reviews).
+- The "PhishCheck v2 Checklist" page (a claude.ai artifact) is the source of truth: the v1.1 issue fixes in phases, then choosing the version 2 features. Read its tasks and ticks (`progress.json`) through the Artifact tool. I tick it myself; don't edit the ticks. When a task finishes, tell me which boxes it covers. Don't put its link in committed files.
+- The 7-day build guide and its checklist are retired. They and the day reviews are history; don't update or sync them.
+- You write the Go. I do the Docker work, the legitimate-mail corpus, PR merges, closing issues and releases, unless I ask you to.
+- Committed docs: `docs/TESTING.md` (what each test covers), `docs/queue-failure-model.md`, `docs/crash-demo.md` (the Docker crash recovery demo), `docs/review/CHECKLIST.md` (the review list) and `docs/review/YYYY-MM-DD-*.md` (past reviews).
 
-When I ask you to work on a day or a task, read the matching guide section first and follow it. If the guide and the code disagree, say so before changing either.
+When I ask you to work on a phase or a task, read the matching issue first. If the issue and the code disagree, say so before changing either.
 
 ## Rules that must not be broken
 
@@ -46,14 +42,14 @@ Don't assume. Don't hide confusion. Surface tradeoffs. Before implementing:
 
 - State your assumptions explicitly. If uncertain, ask.
 - If multiple interpretations exist, present them; don't pick silently.
-- If a simpler approach exists, say so. Push back when warranted, including on the guide.
+- If a simpler approach exists, say so. Push back when warranted, including on the checklist.
 - If something is unclear, stop. Name what's confusing. Ask.
 
 ### 2. Simplicity first
 
 Minimum code that solves the problem. Nothing speculative.
 
-- No features beyond what was asked or what the current guide step names.
+- No features beyond what was asked or what the current checklist task names.
 - No abstractions for single-use code.
 - No "flexibility" or "configurability" that wasn't requested.
 - No error handling for impossible scenarios.
@@ -90,12 +86,12 @@ For multi-step tasks, state a brief plan:
 3. [Step] → verify: [check]
 ```
 
-Each guide section ends with a "Done when" line; that is the success criterion for the day.
+Each checklist phase has a "Done when" line; that is its success criterion.
 
 ## Working style
 
-- Build the day the guide names, in the order it gives. Do not jump ahead (for example, no reclaim loop on Day 1).
-- One branch per day (`feat/<topic>`), merged into `main` by a squash-merged PR with a description of what changed, why, and how it was tested.
+- Build the phase the checklist names, in the order it gives. Do not jump ahead.
+- One branch per phase (`feat/<topic>` or `fix/<topic>`), merged into `main` by a squash-merged PR with a description of what changed, why, and how it was tested.
 - Small conventional commits with a scope where it helps: `feat(queue):`, `fix(api):`, `build:`, `test:`, `docs:`, `ci:`, `chore:`. Imperative mood, subject under 72 characters, body says why.
 
 ## Verifying
@@ -111,4 +107,4 @@ make e2e           # real Redis in a throwaway container; needs docker and jq
 - `go test -race ./...` runs locally (it needs cgo and gcc, both present). CI runs the unit tests and the e2e binaries with `-race`.
 - `make e2e` uses Redis on 6390 and the API on 50061. The dev stack (`make up`) uses 6379 and 50051; don't touch it from tests.
 - New tests follow `docs/TESTING.md`: unit tests need no Redis or socket (pass a nil store to prove "rejected before Redis"; miniredis for store, queue and worker). Update `docs/TESTING.md` when coverage changes.
-- At the end of each day, review against `docs/review/CHECKLIST.md` and write the result to `docs/review/YYYY-MM-DD-dayN.md`.
+- At the end of each phase, review against `docs/review/CHECKLIST.md` and write the result to `docs/review/YYYY-MM-DD-<phase>.md`.

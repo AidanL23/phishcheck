@@ -1,12 +1,12 @@
 # Review checklist
 
-Seven items, in this order: 1 to 6 every day, and 7 on days that add or change parsing or rules. For each one, record **findings** (file:line, what goes wrong, a fix) and **checked, OK** (what you looked at and why it holds), so the next review can tell what was actually covered.
+Seven items, in this order: 1 to 6 every phase, and 7 on phases that add or change parsing or rules. For each one, record **findings** (file:line, what goes wrong, a fix) and **checked, OK** (what you looked at and why it holds), so the next review can tell what was actually covered.
 
 Before you start: `gofmt -l .` prints nothing, and `go vet ./... && make test && go test -race ./... && make e2e` passes. CI runs the tests with `-race` too, so a race found here would also fail there.
 
-If the day changed parsing, also run `FuzzParse` for 5 minutes and the corpus test (commands in [TESTING.md](../TESTING.md) section 4). If it added or changed a guard (a CI ban, a cap, a check at startup), break it on purpose once and record that it fired.
+If the phase changed parsing, also run `FuzzParse` for 5 minutes and the corpus test (commands in [TESTING.md](../TESTING.md) section 4). If it added or changed a guard (a CI ban, a cap, a check at startup), break it on purpose once and record that it fired.
 
-The review is for what tests don't catch. Also compare the day's guide section with the code and list every difference, including its "Done when" line.
+The review is for what tests don't catch. Also compare the issue and the checklist phase with the code and list every difference, including its "Done when" line.
 
 Severity: **High** loses or corrupts data, or is exploitable as shipped · **Medium** wrong behavior on a realistic path · **Low** edge case, or defense in depth · **Nit** wording.
 
@@ -82,6 +82,6 @@ For a day that adds or changes parsing or rules.
 - **False positives:** what ordinary mail would trigger each new rule? Newsletters, tracking links, country domains, short brand names. Where the corpus is available, count how often each rule fires and read a few hits. Never commit corpus content.
 - **Evasion:** how would a kit get past it? Case, trailing dots, Unicode, encodings, splitting text across tags, exceeding a cap.
 - Every rule has a case where it fires and a case where it must not, with the evidence and severity checked.
-- Every case the guide section names has a test.
+- Every case the issue names has a test.
 - Untested branches are looked at (coverage command in TESTING.md section 4), and any left untested are listed under Gaps.
 
