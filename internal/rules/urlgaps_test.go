@@ -60,3 +60,33 @@ func TestSenderDomainNoTLD(t *testing.T) {
 		}
 	}
 }
+
+// TestFoldedLinkHost: the domain rules compare the host a browser opens, not
+// the fullwidth or ideographic-dot spelling in the href.
+func TestFoldedLinkHost(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		rule Rule
+		body string
+		want int
+	}{
+		{"fullwidth lookalike", urlLookalikeDomain{}, `<a href="http://ｐａｙｐａ１.com/">go</a>`, 1},
+		{"ideographic-dot lookalike", urlLookalikeDomain{}, `<a href="http://paypa1。com/">go</a>`, 1},
+		{"mismatch: fullwidth href is the site the text names", linkTextMismatch{},
+			`<a href="http://ｐａｙｐａｌ.com/">paypal.com</a>`, 0},
+		{"mismatch: ideographic-dot href is the site the text names", linkTextMismatch{},
+			`<a href="http://paypal。com/">paypal.com</a>`, 0},
+		{"mismatch: fullwidth href is another site", linkTextMismatch{},
+			`<a href="http://ｅｖｉｌ。net/">paypal.com</a>`, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := email.Parse([]byte("From: a@example.org\nContent-Type: text/html; charset=utf-8\n\n"+tt.body), email.Options{})
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := check(tt.rule, m); len(got) != tt.want {
+				t.Errorf("got %+v, want %d findings", got, tt.want)
+			}
+		})
+	}
+}

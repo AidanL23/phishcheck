@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+	"golang.org/x/text/unicode/norm"
 )
 
 // maxLinks caps the links kept per email. Real mail has tens; tens of
@@ -90,7 +91,8 @@ func capLinks(links []Link) []Link {
 // every URL rule silent. As browsers do, it trims control characters and
 // spaces from the ends, deletes tabs and newlines, reads "\" as "/" in http
 // URLs, decodes escaped letters in the host, and escapes stray bytes before
-// "@" and after the host. A host that is still invalid stays an error.
+// "@" and after the host. A host that is still invalid stays an error, as is
+// one that only folds into an invalid one.
 func ParseURL(href string) (*url.URL, error) {
 	href = strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
 	href = tabsAndNewlines.Replace(href)
@@ -138,7 +140,27 @@ func ParseURL(href string) (*url.URL, error) {
 			b.WriteByte(c)
 		}
 	}
-	return url.Parse(b.String())
+	u, err := url.Parse(b.String())
+	if err != nil {
+		return nil, err
+	}
+	// url.Parse passes a fullwidth "／" or "＠" as part of the host. A browser
+	// folds it to "/" or "@" there and refuses the URL.
+	if h := u.Hostname(); !strings.ContainsAny(h, forbiddenInHost) && strings.ContainsAny(foldHost(h), forbiddenInHost) {
+		return nil, fmt.Errorf("parse %q: forbidden character in host", href)
+	}
+	return u, nil
+}
+
+// forbiddenInHost are characters that can't be part of a domain name.
+const forbiddenInHost = " #/:<>?@[\\]^|%"
+
+// foldHost maps host the way a browser does before using it: NFKC turns
+// fullwidth and other compatibility forms into plain characters, and the
+// ideographic full stop separates labels like "." does. NFKC also turns the
+// halfwidth full stop (U+FF61) into the ideographic one.
+func foldHost(host string) string {
+	return strings.ReplaceAll(norm.NFKC.String(host), "\u3002", ".")
 }
 
 // urlScheme matches a leading "scheme:" as RFC 3986 spells it.
@@ -196,11 +218,11 @@ func isHex(c byte) bool {
 	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
-// hostOf lowercases the hostname and drops a trailing dot: "PayPal.com." is
-// the same site as "paypal.com", and the dot would defeat domain comparisons.
-// Hostname() already strips the port and IPv6 brackets.
+// hostOf folds and lowercases the hostname and drops a trailing dot, so it is
+// the name a browser looks up: "PayPal.com." and "ｐａｙｐａｌ。com" are both
+// "paypal.com". Hostname() already strips the port and IPv6 brackets.
 func hostOf(u *url.URL) string {
-	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	return strings.TrimSuffix(strings.ToLower(foldHost(u.Hostname())), ".")
 }
 
 // extractTextLinks returns each bare URL in s once, with trailing sentence
