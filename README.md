@@ -152,9 +152,11 @@ Settings are environment variables (see `internal/config`). The one to know is `
 
 **Links** (read from the email, never fetched or resolved)
 
+A Safe Links or ClickTime link is judged by where it sends the click, not by the gateway's domain. Hosts are read as a browser reads them, so fullwidth letters and ideographic full stops don't disguise a domain.
+
 | Rule | Severity | Fires when |
 |---|---|---|
-| `LINK_TEXT_MISMATCH` | High | The link text names one site and the link goes to another (Safe Links and ClickTime are unwrapped first) |
+| `LINK_TEXT_MISMATCH` | High | The link text names one site and the link goes to another |
 | `URL_IP_HOST` | High | The host is an IP address, including decimal, hex, octal and short forms |
 | `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's, as in `paypa1.com` |
 | `URL_CREDENTIALS_IN_URL` | Medium | There is a username before `@` |

@@ -2,6 +2,7 @@ package rules
 
 import (
 	"context"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -39,6 +40,14 @@ func TestLinkRules(t *testing.T) {
 	}
 	link := func(href, host string) email.Link { return anchor(href, host, "") }
 	one := func(s pb.Severity, evidence string) []found { return []found{{s, evidence}} }
+
+	// wrapped is a Safe Links link around target; via is how evidence names it.
+	const gateway = "nam02.safelinks.protection.outlook.com"
+	const via = " (via " + gateway + ")"
+	wrapped := func(target string) email.Link {
+		return link("https://"+gateway+"/?url="+url.QueryEscape(target)+"&data=05", gateway)
+	}
+	longURL := "http://192.168.1.1/" + strings.Repeat("a", 3000)
 
 	longText := "paypal.com " + strings.Repeat("a", 300)
 
@@ -116,6 +125,38 @@ func TestLinkRules(t *testing.T) {
 
 		{"shortener", urlShortener{}, link("https://www.bit.ly/abc", "www.bit.ly"), one(low, "https://www.bit.ly/abc")},
 		{"shortener: other host", urlShortener{}, link("https://example.com/abc", "example.com"), nil},
+
+		// Safe Links and ClickTime: each rule judges where the click ends up,
+		// and the evidence names the gateway it went through.
+		{"wrapped: ip", urlIPHost{}, wrapped("http://192.168.1.1/a"), one(high, "http://192.168.1.1/a"+via)},
+		{"wrapped: obfuscated ip", urlIPHost{}, wrapped("http://3232235777/"),
+			one(high, "http://3232235777/ (browsers read host 3232235777 as 192.168.1.1)"+via)},
+		{"wrapped: long destination keeps the gateway in view", urlIPHost{}, wrapped(longURL),
+			one(high, longURL[:1024]+"...[1995 more bytes]"+via)},
+		{"wrapped: clicktime", urlIPHost{},
+			link("https://clicktime.symantec.com/15abc?u=http%3A%2F%2F192.168.1.1%2F", "clicktime.symantec.com"),
+			one(high, "http://192.168.1.1/ (via clicktime.symantec.com)")},
+		{"wrapped: credentials", urlCredentialsInURL{}, wrapped("http://paypal.com@evil.net/"),
+			one(medium, `http://paypal.com@evil.net/ (before @: "paypal.com", real host: evil.net)`+via)},
+		{"wrapped: username on the wrapper itself still counts", urlCredentialsInURL{},
+			link("https://paypal.com@"+gateway+"/?url=https%3A%2F%2Fexample.com%2F", gateway),
+			one(medium, `https://paypal.com@`+gateway+`/?url=https%3A%2F%2Fexample.com%2F (before @: "paypal.com", real host: `+gateway+`)`)},
+		{"wrapped: punycode", urlPunycode{}, wrapped("http://xn--pypal-4ve.com/"),
+			one(medium, "xn--pypal-4ve.com (decodes to pаypal.com, spelled \"p\\u0430ypal.com\")"+via)},
+		{"wrapped: lookalike", urlLookalikeDomain{}, wrapped("http://paypa1.com/login"),
+			one(high, "paypa1.com ~ paypal.com"+via)},
+		{"wrapped: fullwidth lookalike", urlLookalikeDomain{}, wrapped("http://ｐａｙｐａ１.com/"),
+			one(high, "paypa1.com ~ paypal.com"+via)},
+		{"wrapped: brand in unrelated domain", urlBrandInUnrelatedDomain{}, wrapped("http://paypal.com.verify-login.net/"),
+			one(medium, "paypal.com.verify-login.net (brand: paypal, registered domain: verify-login.net)"+via)},
+		{"wrapped: shortener", urlShortener{}, wrapped("https://bit.ly/abc"), one(low, "https://bit.ly/abc"+via)},
+		// A wrapper with no usable destination is judged as written.
+		{"wrapped: repeated url parameter is not trusted", urlIPHost{},
+			link("https://"+gateway+"/?url=http%3A%2F%2F192.168.1.1%2F&url=http%3A%2F%2F192.168.1.2%2F", gateway), nil},
+		{"wrapped: fake gateway host is judged itself", urlBrandInUnrelatedDomain{},
+			link("https://paypal.safelinks.protection.outlook.com.evil.net/?url=https%3A%2F%2Fexample.com%2F",
+				"paypal.safelinks.protection.outlook.com.evil.net"),
+			one(medium, "paypal.safelinks.protection.outlook.com.evil.net (brand: paypal, registered domain: evil.net)")},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
