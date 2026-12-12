@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"golang.org/x/net/publicsuffix"
-	"golang.org/x/text/unicode/norm"
 
 	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
 	"github.com/AidanL23/phishcheck/internal/email"
@@ -18,6 +17,44 @@ import (
 
 // Link rules: what the URLs in the body say about where a click really goes.
 // Every rule reads m.Links only. Nothing is fetched or resolved.
+
+// destination is where a click on a link ends up: the link as written, or the
+// URL a Safe Links or ClickTime gateway sends it on to. The host rules judge
+// this, since the gateway's own domain says nothing about the link.
+type destination struct {
+	href, host string
+	gateway    string // the wrapper's host; "" if the link isn't wrapped
+}
+
+func destinationOf(l email.Link) destination {
+	target, host, ok := email.Unwrap(l.Href)
+	if !ok {
+		return destination{href: l.Href, host: l.Host}
+	}
+	return destination{href: target, host: host, gateway: l.Host}
+}
+
+// maxTargetBytes is how much of an unwrapped URL evidence shows: half of the
+// report's evidence limit, so the gateway named after it is never cut off.
+const maxTargetBytes = 1024
+
+// shown is the URL as evidence spells it.
+func (d destination) shown() string {
+	if d.gateway == "" {
+		return d.href
+	}
+	return email.Clip(d.href, maxTargetBytes)
+}
+
+// via ends the evidence of a wrapped link by naming the gateway. The host and
+// not the whole wrapper URL, which differs for every recipient and would stop
+// repeats of one destination from being merged. The report's urls has it.
+func (d destination) via() string {
+	if d.gateway == "" {
+		return ""
+	}
+	return " (via " + d.gateway + ")"
+}
 
 // linkTextMismatch fires on <a href="http://evil.net/x">https://www.paypal.com/</a>:
 // the reader sees one site, and the click goes to another.
@@ -123,24 +160,35 @@ func (urlIPHost) ID() string { return "URL_IP_HOST" }
 func (r urlIPHost) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
 	for _, l := range m.Links {
-		ip, ok := ipHost(l.Host)
+		d := destinationOf(l)
+		ip, ok := ipHost(d.host)
 		if !ok {
 			continue
 		}
-		evidence := l.Href
+		evidence := d.shown()
 		// Spell out obfuscated forms: an analyst can't tell that
 		// http://3105179652/ is an IP, let alone which one.
-		if ip.String() != l.Host {
-			evidence = fmt.Sprintf("%s (browsers read host %s as %s)", l.Href, l.Host, ip)
+		if written := writtenHost(d.href); ip.String() != written {
+			evidence = fmt.Sprintf("%s (browsers read host %s as %s)", evidence, written, ip)
 		}
 		out = append(out, Finding{
 			RuleID:      r.ID(),
 			Severity:    pb.Severity_SEVERITY_HIGH,
 			Description: "Link points at a raw IP address instead of a domain name",
-			Evidence:    evidence,
+			Evidence:    evidence + d.via(),
 		})
 	}
 	return out
+}
+
+// writtenHost is href's host as the email spells it, lowercased and without a
+// trailing dot, but not folded as Link.Host is.
+func writtenHost(href string) string {
+	u, err := email.ParseURL(href)
+	if err != nil {
+		return "" // can't happen: the rule got an IP from this URL's host
+	}
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
 
 // ipHost reports whether host is an IP address, the way a browser reads it.
@@ -162,9 +210,6 @@ func ipHost(host string) (netip.Addr, bool) {
 // So 3105179652, 0xb9.0xdc.0x65.04 and 0271.0334.0145.04 all reach
 // 185.220.101.4 when clicked. Phishing kits use these to hide the IP.
 func webIPv4(host string) (netip.Addr, bool) {
-	// Browsers fold the host before reading it, so fullwidth digits and the
-	// ideographic full stop spell an IP address too. NFKC leaves U+3002 alone.
-	host = strings.ReplaceAll(norm.NFKC.String(host), "\u3002", ".")
 	parts := strings.Split(strings.TrimSuffix(host, "."), ".")
 	if len(parts) > 4 {
 		return netip.Addr{}, false
@@ -221,27 +266,37 @@ func (urlCredentialsInURL) ID() string { return "URL_CREDENTIALS_IN_URL" }
 func (r urlCredentialsInURL) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
 	for _, l := range m.Links {
-		if l.Host == "" {
-			continue // unparseable or no authority; PARSE_ERROR already covers it
+		d := destinationOf(l)
+		if d.gateway != "" {
+			// A username on the wrapper itself fools the reader too.
+			out = r.appendFinding(out, destination{href: l.Href, host: l.Host})
 		}
-		// Link keeps only Host, so parse again. It can't fail here: Parse set
-		// Host from this same ParseURL call.
-		u, err := email.ParseURL(l.Href)
-		// String() == "" skips http://@evil.net/: an empty username fools no one.
-		if err != nil || u.User == nil || u.User.String() == "" {
-			continue
-		}
-		out = append(out, Finding{
-			RuleID:      r.ID(),
-			Severity:    pb.Severity_SEVERITY_MEDIUM,
-			Description: "Link has a username before @, so the real destination is the host after it",
-			// Username() is decoded, so user%40paypal.com shows as user@paypal.com.
-			// %q escapes anything hidden in it. The password, if any, stays in the
-			// URL rather than being repeated.
-			Evidence: fmt.Sprintf("%s (before @: %q, real host: %s)", l.Href, u.User.Username(), l.Host),
-		})
+		out = r.appendFinding(out, d)
 	}
 	return out
+}
+
+// appendFinding adds a finding to out if d's URL has a username.
+func (r urlCredentialsInURL) appendFinding(out []Finding, d destination) []Finding {
+	if d.host == "" {
+		return out // unparseable or no authority; PARSE_ERROR already covers it
+	}
+	// Only Host is kept, so parse again. It can't fail here: the host came
+	// from this same ParseURL call.
+	u, err := email.ParseURL(d.href)
+	// String() == "" skips http://@evil.net/: an empty username fools no one.
+	if err != nil || u.User == nil || u.User.String() == "" {
+		return out
+	}
+	return append(out, Finding{
+		RuleID:      r.ID(),
+		Severity:    pb.Severity_SEVERITY_MEDIUM,
+		Description: "Link has a username before @, so the real destination is the host after it",
+		// Username() is decoded, so user%40paypal.com shows as user@paypal.com.
+		// %q escapes anything hidden in it. The password, if any, stays in the
+		// URL rather than being repeated.
+		Evidence: fmt.Sprintf("%s (before @: %q, real host: %s)", d.shown(), u.User.Username(), d.host) + d.via(),
+	})
 }
 
 // quoteClip quotes s for evidence and cuts it at 200 bytes, so one huge

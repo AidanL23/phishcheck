@@ -15,7 +15,8 @@ import (
 )
 
 // Domain rules: whether a link's host imitates a brand, or hides where it goes.
-// Like links.go, they read m.Links only and never resolve a name.
+// Like links.go, they read m.Links only and never resolve a name, and judge a
+// wrapped link by its destination.
 
 // urlPunycode fires on internationalized hostnames: xn--pypal-4ve.com shows
 // in a mail client as "pаypal.com" with a Cyrillic а (U+0430), which no reader can
@@ -27,7 +28,8 @@ func (urlPunycode) ID() string { return "URL_PUNYCODE" }
 func (r urlPunycode) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
 	for _, l := range m.Links {
-		h := idnHost(l.Host)
+		d := destinationOf(l)
+		h := idnHost(d.host)
 		if !h.idn {
 			continue
 		}
@@ -36,7 +38,7 @@ func (r urlPunycode) Check(_ context.Context, m *email.Message) []Finding {
 			Severity:    pb.Severity_SEVERITY_MEDIUM,
 			Description: "Link host uses international characters, which can imitate a familiar domain",
 			// Host, not href: dedupe then merges every link to the same host.
-			Evidence: h.evidence(),
+			Evidence: h.evidence() + d.via(),
 		})
 	}
 	return out
@@ -136,10 +138,11 @@ func domainName(rd string) string {
 func (r urlLookalikeDomain) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
 	for _, l := range m.Links {
-		if _, isIP := ipHost(l.Host); l.Host == "" || isIP {
+		d := destinationOf(l)
+		if _, isIP := ipHost(d.host); d.host == "" || isIP {
 			continue // an IP has no name to imitate; URL_IP_HOST covers it
 		}
-		h := idnHost(l.Host)
+		h := idnHost(d.host)
 		// Compare the Unicode form: xn--pypal-4ve.com is far from paypal.com
 		// as text, but "pаypal.com" is one rune away, which is the point.
 		rd, err := email.RegisteredDomain(h.unicode)
@@ -162,7 +165,7 @@ func (r urlLookalikeDomain) Check(_ context.Context, m *email.Message) []Finding
 				RuleID:      r.ID(),
 				Severity:    pb.Severity_SEVERITY_HIGH,
 				Description: "Link domain is one character away from a well-known brand's domain",
-				Evidence:    fmt.Sprintf("%s ~ %s", idnHost(rd).evidence(), target),
+				Evidence:    fmt.Sprintf("%s ~ %s", idnHost(rd).evidence(), target) + d.via(),
 			})
 			break // one finding per link; paypal.co is near paypal.com only once
 		}
@@ -190,16 +193,17 @@ func (urlBrandInUnrelatedDomain) ID() string { return "URL_BRAND_IN_UNRELATED_DO
 func (r urlBrandInUnrelatedDomain) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
 	for _, l := range m.Links {
-		if _, isIP := ipHost(l.Host); l.Host == "" || isIP {
+		d := destinationOf(l)
+		if _, isIP := ipHost(d.host); d.host == "" || isIP {
 			continue
 		}
-		rd, err := email.RegisteredDomain(l.Host)
+		rd, err := email.RegisteredDomain(d.host)
 		if err != nil {
 			continue // "localhost" or a bare suffix: nothing to compare
 		}
 		// Split on dots and hyphens and match whole words, so "paypal-secure"
 		// gives "paypal", but "startups.com" never gives "ups".
-		words := strings.FieldsFunc(l.Host, func(r rune) bool { return r == '.' || r == '-' })
+		words := strings.FieldsFunc(d.host, func(r rune) bool { return r == '.' || r == '-' })
 		name := domainName(rd)
 		for _, b := range brands {
 			if b.ownsDomain(rd) || !slices.Contains(words, b.Name) {
@@ -218,7 +222,7 @@ func (r urlBrandInUnrelatedDomain) Check(_ context.Context, m *email.Message) []
 				Description: "Link host contains a well-known brand name, but the domain is not one of that brand's",
 				// Brand in the evidence, as in DISPLAY_NAME_BRAND_MISMATCH, so two
 				// brands in one host stay two findings after dedupe.
-				Evidence: fmt.Sprintf("%s (brand: %s, registered domain: %s)", l.Host, b.Name, rd),
+				Evidence: fmt.Sprintf("%s (brand: %s, registered domain: %s)", d.host, b.Name, rd) + d.via(),
 			})
 		}
 	}
@@ -243,7 +247,8 @@ var shorteners = map[string]bool{
 func (r urlShortener) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
 	for _, l := range m.Links {
-		rd, err := email.RegisteredDomain(l.Host)
+		d := destinationOf(l)
+		rd, err := email.RegisteredDomain(d.host)
 		if err != nil || !shorteners[rd] {
 			continue
 		}
@@ -251,7 +256,8 @@ func (r urlShortener) Check(_ context.Context, m *email.Message) []Finding {
 			RuleID:      r.ID(),
 			Severity:    pb.Severity_SEVERITY_LOW,
 			Description: "Link goes through a URL shortener, which hides the real destination",
-			Evidence:    l.Href, // the full URL: the path is what an analyst would expand
+			// The full URL: the path is what an analyst would expand.
+			Evidence: d.shown() + d.via(),
 		})
 	}
 	return out

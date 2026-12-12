@@ -182,6 +182,17 @@ func TestHostFromBrowserSpelledURL(t *testing.T) {
 		`http:\\203.0.113.9\a`:       "203.0.113.9",
 		// "\" ends the host in a browser, so this goes to evil.net.
 		`HTTP://evil.net\@paypal.com/`: "evil.net",
+
+		// A browser folds the host before using it: fullwidth letters and the
+		// ideographic and halfwidth full stops spell an ordinary ASCII domain.
+		"http://ｐａｙｐａｌ．ｃｏｍ/":    "paypal.com",
+		"http://paypal。com。/":   "paypal.com",
+		"http://paypal｡com/":    "paypal.com",
+		"http://%EF%BD%90.com/": "p.com",
+		// Folding must not move where the host ends: browsers reject these.
+		"http://a／b.example.net/": "",
+		"http://a＠example.net/":   "",
+		"http://℀.example.net/":   "",
 	} {
 		m := parseHTML(t, `<a href="`+href+`">go</a>`)
 		if len(m.Links) != 1 || m.Links[0].Host != host {

@@ -242,10 +242,13 @@ go tool cover -func=/tmp/cover.out
 | `TestLinksSurviveDeepNesting` | HTML too deeply nested for `html.Parse` still yields its anchor (with text), form and bare URLs, skips `<script>`, and records a ParseError |
 | `TestLinkCapKeepsAnchors` | the last anchor survives the 1000-link cap after 1000 images, 1000 `<area>` links, or 1000 repeats of one anchor |
 | `TestLinkCapTextRepeats` | a bare URL after 1001 copies of another in a text body is still found |
-| `TestHostFromBrowserSpelledURL` | hrefs with tabs, newlines, control bytes, stray `%`, backslashes, escaped host letters or brackets before `@` get the Host a browser would; an invalid host gets none |
+| `TestHostFromBrowserSpelledURL` | hrefs with tabs, newlines, control bytes, stray `%`, backslashes, escaped host letters or brackets before `@` get the Host a browser would, as do fullwidth and ideographic-dot hosts; an invalid host, or one that folds into a forbidden character, gets none |
 | `TestNestedAnchorText` | a link inside another link keeps its own text; an `<a>` without `href` does not |
-| `TestLinkRules` | exact severity and evidence for each link rule on one hand-built Link, including bracketed IPv6, decimal, hex, octal and short IPv4, and the must-not-fire hosts |
+| `TestLinkRules` | exact severity and evidence for each link rule on one hand-built Link, including bracketed IPv6, decimal, hex, octal and short IPv4, and the must-not-fire hosts; a Safe Links or ClickTime wrapper around each host rule's target, a username on the wrapper itself, a long destination, and wrappers that must be judged as written |
 | `TestIPHostGaps` | real message bodies through `email.Parse` and `URL_IP_HOST`: a bracketed IPv6 host in a text part (also after userinfo, and before a closing parenthesis), fullwidth digits, ideographic full stops, `http:host`, `https:/host` and `http:///host` without exactly two slashes, a bracketed IPv6 host with a zone ID, and `<area href>` |
+| `TestFoldedLinkHost` | real message bodies through `email.Parse`: fullwidth and ideographic-dot hosts reach `URL_LOOKALIKE_DOMAIN` and `LINK_TEXT_MISMATCH` as the domain a browser opens |
+| `TestFoldedIPEvidence` | `URL_IP_HOST` evidence spells out a fullwidth or ideographic-dot IP as written, and adds no note for a trailing dot |
+| `TestInvisibleHostChars`, `TestIgnoredInHost` | soft hyphens, zero-width and other invisible characters (raw or percent-encoded) don't hide a host from the lookalike, shortener or IP rules; the list of them matches the IDNA library for every code point |
 | `TestSenderDomainNoTLD` | `SENDER_DOMAIN_NO_TLD` fires for a single-label domain in From or Reply-To, and not for a normal domain, an IPv4 or IPv6 literal, or an unparsed From |
 | `TestAttachmentRules`, `TestRiskyTypeSeverities` | exact severity and evidence for the three attachment rules, the `..\..\x.exe` path, and every extension in the §4.3 table |
 | `TestSampleEvidence` | exact rule IDs, severity and evidence for the seven §4.5 samples |

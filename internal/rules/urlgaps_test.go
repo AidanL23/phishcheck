@@ -60,3 +60,77 @@ func TestSenderDomainNoTLD(t *testing.T) {
 		}
 	}
 }
+
+// TestFoldedLinkHost: the domain rules compare the host a browser opens, not
+// the fullwidth or ideographic-dot spelling in the href.
+func TestFoldedLinkHost(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		rule Rule
+		body string
+		want int
+	}{
+		{"fullwidth lookalike", urlLookalikeDomain{}, `<a href="http://ｐａｙｐａ１.com/">go</a>`, 1},
+		{"ideographic-dot lookalike", urlLookalikeDomain{}, `<a href="http://paypa1。com/">go</a>`, 1},
+		{"mismatch: fullwidth href is the site the text names", linkTextMismatch{},
+			`<a href="http://ｐａｙｐａｌ.com/">paypal.com</a>`, 0},
+		{"mismatch: ideographic-dot href is the site the text names", linkTextMismatch{},
+			`<a href="http://paypal。com/">paypal.com</a>`, 0},
+		{"mismatch: fullwidth href is another site", linkTextMismatch{},
+			`<a href="http://ｅｖｉｌ。net/">paypal.com</a>`, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := email.Parse([]byte("From: a@example.org\nContent-Type: text/html; charset=utf-8\n\n"+tt.body), email.Options{})
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := check(tt.rule, m); len(got) != tt.want {
+				t.Errorf("got %+v, want %d findings", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestFoldedIPEvidence: the evidence spells out a disguised IP host from the
+// href as written, which Link.Host no longer is.
+func TestFoldedIPEvidence(t *testing.T) {
+	for href, want := range map[string]string{
+		"http://１９２.１６８.１.１/":  "http://１９２.１６８.１.１/ (browsers read host １９２.１６８.１.１ as 192.168.1.1)",
+		"http://192。168。1。1/":  "http://192。168。1。1/ (browsers read host 192。168。1。1 as 192.168.1.1)",
+		"http://192.168.1.1./": "http://192.168.1.1./",
+	} {
+		m, err := email.Parse([]byte("From: a@example.org\nContent-Type: text/html; charset=utf-8\n\n<a href=\""+href+"\">go</a>"), email.Options{})
+		if err != nil {
+			t.Fatalf("%s: Parse: %v", href, err)
+		}
+		if got := check(urlIPHost{}, m); len(got) != 1 || got[0].Evidence != want {
+			t.Errorf("%s: got %+v, want evidence %q", href, got, want)
+		}
+	}
+}
+
+// TestInvisibleHostChars: a browser drops soft hyphens, zero-width spaces and
+// the like from a host, so they must not hide it from the rules.
+func TestInvisibleHostChars(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		rule Rule
+		href string
+	}{
+		{"lookalike", urlLookalikeDomain{}, "http://p­aypa1.com/"},
+		{"shortener", urlShortener{}, "http://bit​.ly/abc"},
+		{"ip", urlIPHost{}, "http://192.168⁠.1.1/"},
+		{"percent-encoded", urlLookalikeDomain{}, "http://p%C2%ADaypa1.com/"},
+		{"variation selector", urlShortener{}, "http://bit️.ly/abc"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := email.Parse([]byte("From: a@example.org\nContent-Type: text/html; charset=utf-8\n\n<a href=\""+tt.href+"\">go</a>"), email.Options{})
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := check(tt.rule, m); len(got) != 1 {
+				t.Errorf("got %+v, want 1 finding: links = %+v", got, m.Links)
+			}
+		})
+	}
+}
