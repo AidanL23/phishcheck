@@ -168,8 +168,8 @@ func (r urlIPHost) Check(_ context.Context, m *email.Message) []Finding {
 		evidence := d.shown()
 		// Spell out obfuscated forms: an analyst can't tell that
 		// http://3105179652/ is an IP, let alone which one.
-		if ip.String() != d.host {
-			evidence = fmt.Sprintf("%s (browsers read host %s as %s)", evidence, d.host, ip)
+		if written := writtenHost(d.href); ip.String() != written {
+			evidence = fmt.Sprintf("%s (browsers read host %s as %s)", evidence, written, ip)
 		}
 		out = append(out, Finding{
 			RuleID:      r.ID(),
@@ -179,6 +179,16 @@ func (r urlIPHost) Check(_ context.Context, m *email.Message) []Finding {
 		})
 	}
 	return out
+}
+
+// writtenHost is href's host as the email spells it, lowercased and without a
+// trailing dot, but not folded as Link.Host is.
+func writtenHost(href string) string {
+	u, err := email.ParseURL(href)
+	if err != nil {
+		return "" // can't happen: the rule got an IP from this URL's host
+	}
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
 }
 
 // ipHost reports whether host is an IP address, the way a browser reads it.

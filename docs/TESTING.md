@@ -247,6 +247,7 @@ go tool cover -func=/tmp/cover.out
 | `TestLinkRules` | exact severity and evidence for each link rule on one hand-built Link, including bracketed IPv6, decimal, hex, octal and short IPv4, and the must-not-fire hosts; a Safe Links or ClickTime wrapper around each host rule's target, a username on the wrapper itself, a long destination, and wrappers that must be judged as written |
 | `TestIPHostGaps` | real message bodies through `email.Parse` and `URL_IP_HOST`: a bracketed IPv6 host in a text part (also after userinfo, and before a closing parenthesis), fullwidth digits, ideographic full stops, `http:host`, `https:/host` and `http:///host` without exactly two slashes, a bracketed IPv6 host with a zone ID, and `<area href>` |
 | `TestFoldedLinkHost` | real message bodies through `email.Parse`: fullwidth and ideographic-dot hosts reach `URL_LOOKALIKE_DOMAIN` and `LINK_TEXT_MISMATCH` as the domain a browser opens |
+| `TestFoldedIPEvidence` | `URL_IP_HOST` evidence spells out a fullwidth or ideographic-dot IP as written, and adds no note for a trailing dot |
 | `TestSenderDomainNoTLD` | `SENDER_DOMAIN_NO_TLD` fires for a single-label domain in From or Reply-To, and not for a normal domain, an IPv4 or IPv6 literal, or an unparsed From |
 | `TestAttachmentRules`, `TestRiskyTypeSeverities` | exact severity and evidence for the three attachment rules, the `..\..\x.exe` path, and every extension in the §4.3 table |
 | `TestSampleEvidence` | exact rule IDs, severity and evidence for the seven §4.5 samples |

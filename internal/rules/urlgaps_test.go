@@ -90,3 +90,21 @@ func TestFoldedLinkHost(t *testing.T) {
 		})
 	}
 }
+
+// TestFoldedIPEvidence: the evidence spells out a disguised IP host from the
+// href as written, which Link.Host no longer is.
+func TestFoldedIPEvidence(t *testing.T) {
+	for href, want := range map[string]string{
+		"http://１９２.１６８.１.１/":  "http://１９２.１６８.１.１/ (browsers read host １９２.１６８.１.１ as 192.168.1.1)",
+		"http://192。168。1。1/":  "http://192。168。1。1/ (browsers read host 192。168。1。1 as 192.168.1.1)",
+		"http://192.168.1.1./": "http://192.168.1.1./",
+	} {
+		m, err := email.Parse([]byte("From: a@example.org\nContent-Type: text/html; charset=utf-8\n\n<a href=\""+href+"\">go</a>"), email.Options{})
+		if err != nil {
+			t.Fatalf("%s: Parse: %v", href, err)
+		}
+		if got := check(urlIPHost{}, m); len(got) != 1 || got[0].Evidence != want {
+			t.Errorf("%s: got %+v, want evidence %q", href, got, want)
+		}
+	}
+}
