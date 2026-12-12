@@ -152,7 +152,7 @@ Settings are environment variables (see `internal/config`). The one to know is `
 
 **Links** (read from the email, never fetched or resolved)
 
-A Safe Links or ClickTime link is judged by where it sends the click, not by the gateway's domain. Hosts are read as a browser reads them, so fullwidth letters and ideographic full stops don't disguise a domain.
+A Safe Links or ClickTime link is judged by where it sends the click, not by the gateway's domain. Hosts are read as a browser reads them, so fullwidth letters, ideographic full stops and invisible characters don't disguise a domain.
 
 | Rule | Severity | Fires when |
 |---|---|---|

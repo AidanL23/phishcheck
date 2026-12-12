@@ -248,6 +248,7 @@ go tool cover -func=/tmp/cover.out
 | `TestIPHostGaps` | real message bodies through `email.Parse` and `URL_IP_HOST`: a bracketed IPv6 host in a text part (also after userinfo, and before a closing parenthesis), fullwidth digits, ideographic full stops, `http:host`, `https:/host` and `http:///host` without exactly two slashes, a bracketed IPv6 host with a zone ID, and `<area href>` |
 | `TestFoldedLinkHost` | real message bodies through `email.Parse`: fullwidth and ideographic-dot hosts reach `URL_LOOKALIKE_DOMAIN` and `LINK_TEXT_MISMATCH` as the domain a browser opens |
 | `TestFoldedIPEvidence` | `URL_IP_HOST` evidence spells out a fullwidth or ideographic-dot IP as written, and adds no note for a trailing dot |
+| `TestInvisibleHostChars`, `TestIgnoredInHost` | soft hyphens, zero-width and other invisible characters (raw or percent-encoded) don't hide a host from the lookalike, shortener or IP rules; the list of them matches the IDNA library for every code point |
 | `TestSenderDomainNoTLD` | `SENDER_DOMAIN_NO_TLD` fires for a single-label domain in From or Reply-To, and not for a normal domain, an IPv4 or IPv6 literal, or an unparsed From |
 | `TestAttachmentRules`, `TestRiskyTypeSeverities` | exact severity and evidence for the three attachment rules, the `..\..\x.exe` path, and every extension in the §4.3 table |
 | `TestSampleEvidence` | exact rule IDs, severity and evidence for the seven §4.5 samples |

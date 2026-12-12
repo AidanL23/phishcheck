@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -155,11 +156,33 @@ func ParseURL(href string) (*url.URL, error) {
 // forbiddenInHost are characters that can't be part of a domain name.
 const forbiddenInHost = " #/:<>?@[\\]^|%"
 
-// foldHost maps host the way a browser does before using it: NFKC turns
+// ignoredInHost are the characters a browser deletes from a host before using
+// it (UTS #46 "ignored"): soft hyphen, zero-width space, variation selectors
+// and other invisibles. TestIgnoredInHost checks the list against idna.
+var ignoredInHost = &unicode.RangeTable{
+	R16: []unicode.Range16{
+		{0x00AD, 0x00AD, 1}, {0x034F, 0x034F, 1}, {0x115F, 0x1160, 1}, {0x17B4, 0x17B5, 1},
+		{0x180B, 0x180F, 1}, {0x200B, 0x200B, 1}, {0x2060, 0x2064, 1}, {0x206A, 0x206F, 1},
+		{0x3164, 0x3164, 1}, {0xFE00, 0xFE0F, 1}, {0xFEFF, 0xFEFF, 1}, {0xFFA0, 0xFFA0, 1},
+	},
+	R32: []unicode.Range32{
+		{0x1BCA0, 0x1BCA3, 1}, {0x1D173, 0x1D17A, 1}, {0xE0100, 0xE01EF, 1},
+	},
+	LatinOffset: 1,
+}
+
+// foldHost maps host the way a browser does before using it: invisible
+// characters are deleted, NFKC turns
 // fullwidth and other compatibility forms into plain characters, and the
 // ideographic full stop separates labels like "." does. NFKC also turns the
 // halfwidth full stop (U+FF61) into the ideographic one.
 func foldHost(host string) string {
+	host = strings.Map(func(r rune) rune {
+		if unicode.Is(ignoredInHost, r) {
+			return -1
+		}
+		return r
+	}, host)
 	return strings.ReplaceAll(norm.NFKC.String(host), "\u3002", ".")
 }
 

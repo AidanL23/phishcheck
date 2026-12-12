@@ -108,3 +108,29 @@ func TestFoldedIPEvidence(t *testing.T) {
 		}
 	}
 }
+
+// TestInvisibleHostChars: a browser drops soft hyphens, zero-width spaces and
+// the like from a host, so they must not hide it from the rules.
+func TestInvisibleHostChars(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		rule Rule
+		href string
+	}{
+		{"lookalike", urlLookalikeDomain{}, "http://p­aypa1.com/"},
+		{"shortener", urlShortener{}, "http://bit​.ly/abc"},
+		{"ip", urlIPHost{}, "http://192.168⁠.1.1/"},
+		{"percent-encoded", urlLookalikeDomain{}, "http://p%C2%ADaypa1.com/"},
+		{"variation selector", urlShortener{}, "http://bit️.ly/abc"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := email.Parse([]byte("From: a@example.org\nContent-Type: text/html; charset=utf-8\n\n<a href=\""+tt.href+"\">go</a>"), email.Options{})
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if got := check(tt.rule, m); len(got) != 1 {
+				t.Errorf("got %+v, want 1 finding: links = %+v", got, m.Links)
+			}
+		})
+	}
+}
