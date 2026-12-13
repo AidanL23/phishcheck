@@ -2,10 +2,6 @@
 
 A phishing email analyzer. You hand it a suspicious `.eml` file through a CLI. It queues the email, a worker analyzes it, and you get back a structured report: every finding with evidence, an overall score, and a verdict of clean, suspicious, or likely phishing. It automates the first five minutes of a phishing ticket in a SOC.
 
-Stack: Go, gRPC + protobuf (buf), Redis Streams (consumer group, XAUTOCLAIM, dead-letter), Docker (distroless, from Day 6), GitHub Actions.
-
-Layout: `cmd/api` (gRPC server), `cmd/worker` (queue consumer), `cmd/phishcheck` (CLI), `internal/{config,store,queue,worker,api}`, `proto/` → `gen/`, `deploy/docker-compose.yml`, `scripts/e2e.sh`.
-
 ## Where the plan lives
 
 - The "PhishCheck v2 Checklist" page (a claude.ai artifact) is the source of truth: the v1.1 issue fixes in phases, then choosing the version 2 features. Read its tasks and ticks (`progress.json`) through the Artifact tool. I tick it myself; don't edit the ticks. When a task finishes, tell me which boxes it covers. Don't put its link in committed files.
@@ -107,4 +103,3 @@ make e2e           # real Redis in a throwaway container; needs docker and jq
 - `go test -race ./...` runs locally (it needs cgo and gcc, both present). CI runs the unit tests and the e2e binaries with `-race`.
 - `make e2e` uses Redis on 6390 and the API on 50061. The dev stack (`make up`) uses 6379 and 50051; don't touch it from tests.
 - New tests follow `docs/TESTING.md`: unit tests need no Redis or socket (pass a nil store to prove "rejected before Redis"; miniredis for store, queue and worker). Update `docs/TESTING.md` when coverage changes.
-- At the end of each phase, review against `docs/review/CHECKLIST.md` and write the result to `docs/review/YYYY-MM-DD-<phase>.md`.
