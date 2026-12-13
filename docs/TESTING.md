@@ -234,6 +234,7 @@ go tool cover -func=/tmp/cover.out
 | `TestParseEverySample` | every `.eml` in `samples/synthetic/` parses with a From and no panic, with and without a trusted authserv-id |
 | `TestParseAuthResults`, `TestParseTrustsByAuthservIDNotPosition` | Authentication-Results parsing; trust goes by authserv-id, not header order; an empty ID or config trusts nothing |
 | `TestParseDecodedNameInvalidUTF8`, `TestStringFieldsCoversEveryString` | every string in `Message` is cleaned to valid UTF-8, and no field is left off the list |
+| `TestParseDecodesQuotedName` | an encoded-word inside quotes is decoded in From and Reply-To, and a decoded comma doesn't split the address |
 | `TestParseSkipsPlainTextFromHTML`, `TestDedupe` | enmime's HTML-only warning is dropped; ParseErrors are deduped |
 | `FuzzParse` | no panic and valid UTF-8 on mutated input; seeded from the synthetic samples |
 | `TestParseCorpus` (`-tags real`) | under 5% of real mail fails to parse |
@@ -250,6 +251,9 @@ go tool cover -func=/tmp/cover.out
 | `TestFoldedIPEvidence` | `URL_IP_HOST` evidence spells out a fullwidth or ideographic-dot IP as written, and adds no note for a trailing dot |
 | `TestInvisibleHostChars`, `TestIgnoredInHost` | soft hyphens, zero-width and other invisible characters (raw or percent-encoded) don't hide a host from the lookalike, shortener or IP rules; the list of them matches the IDNA library for every code point |
 | `TestSenderDomainNoTLD` | `SENDER_DOMAIN_NO_TLD` fires for a single-label domain in From or Reply-To, and not for a normal domain, an IPv4 or IPv6 literal, or an unparsed From |
+| `TestDisplayNameObfuscated` | hidden characters inside a word and lookalike letters fire once; emoji, accents and names in Cyrillic, Greek, Armenian, Japanese, Persian or Hindi don't |
+| `TestBrandInDisguisedName` | the brand rule sees through lookalike letters and fillers; crypto.com fires off its own domain, and the word "crypto" doesn't |
+| `TestDisguisedNameIsSuspicious` | the From name of `sample-12766` through `email.Parse`: exactly two sender findings, scoring 20 (SUSPICIOUS), with the hidden characters spelled out |
 | `TestAttachmentRules`, `TestRiskyTypeSeverities` | exact severity and evidence for the three attachment rules, the `..\..\x.exe` path, and every extension in the §4.3 table |
 | `TestSampleEvidence` | exact rule IDs, severity and evidence for the seven §4.5 samples |
 | `TestLevenshtein` | edit distance, counted in runes |

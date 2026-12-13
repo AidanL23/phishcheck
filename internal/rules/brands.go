@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -41,6 +42,9 @@ var brands = []Brand{
 	{Name: "wellsfargo", Phrases: []string{"wells fargo"}, Domains: []string{"wellsfargo.com"}},
 	{Name: "linkedin", Phrases: []string{"linkedin"}, Domains: []string{"linkedin.com"}},
 	{Name: "dropbox", Phrases: []string{"dropbox"}, Domains: []string{"dropbox.com", "dropboxmail.com"}},
+	// Name keeps its dot so it never equals a host label: bare "crypto" is an
+	// ordinary word in hosts and display names.
+	{Name: "crypto.com", Phrases: []string{"crypto com"}, Domains: []string{"crypto.com"}},
 }
 
 // ownsDomain reports whether registered is one of b's real domains, or sits
@@ -84,24 +88,100 @@ func brandsInName(name string) []Brand {
 // marks stops "Pay\u200bPal" from hiding the brand.
 func visible(s string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.In(r, unicode.Cf, unicode.Mn) {
+		if invisible(r) || unicode.Is(unicode.Mn, r) {
 			return -1
 		}
 		return r
 	}, norm.NFKC.String(s))
 }
 
+// invisible reports whether r draws nothing: zero-width characters, soft
+// hyphens, variation selectors and fillers. Combining accents are not invisible.
+func invisible(r rune) bool {
+	return unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
+}
+
+// lookalikes maps letters of other alphabets to the Latin letter they are
+// drawn like. Case matters: Cyrillic В looks like B, but в doesn't look like b.
+// Only near-identical pairs, so µTorrent and the like are left alone.
+var lookalikes = map[rune]rune{
+	// Cyrillic
+	'\u0410': 'A', '\u0412': 'B', '\u0415': 'E', '\u041a': 'K', '\u041c': 'M', '\u041d': 'H',
+	'\u041e': 'O', '\u0420': 'P', '\u0421': 'C', '\u0422': 'T', '\u0423': 'Y', '\u0425': 'X',
+	'\u0405': 'S', '\u0406': 'I', '\u0408': 'J', '\u04c0': 'I', '\u051a': 'Q', '\u051c': 'W',
+	'\u0430': 'a', '\u0435': 'e', '\u043a': 'k', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c',
+	'\u0443': 'y', '\u0445': 'x', '\u0455': 's', '\u0456': 'i', '\u0458': 'j', '\u04bb': 'h',
+	'\u04cf': 'l', '\u0501': 'd', '\u051b': 'q', '\u051d': 'w',
+	// Greek
+	'\u0391': 'A', '\u0392': 'B', '\u0395': 'E', '\u0396': 'Z', '\u0397': 'H', '\u0399': 'I',
+	'\u039a': 'K', '\u039c': 'M', '\u039d': 'N', '\u039f': 'O', '\u03a1': 'P', '\u03a4': 'T',
+	'\u03a5': 'Y', '\u03a7': 'X',
+	'\u03b1': 'a', '\u03b9': 'i', '\u03ba': 'k', '\u03bd': 'v', '\u03bf': 'o', '\u03c1': 'p',
+	'\u03c5': 'u',
+	// Armenian and Cherokee: only the ones seen in phishing_pot sender names
+	'\u0585': 'o', '\u0578': 'n', '\u057d': 'u', '\u13b7': 'M', '\u13a0': 'D',
+}
+
+// letterRun is one word for foldLookalikes: letters only, so "IT-отдел" is two.
+var letterRun = regexp.MustCompile(`\p{L}+`)
+
+// foldLookalikes rewrites "Pаypal" (Cyrillic а) as "Paypal". It changes a word
+// only if it has a Latin letter and every other letter is a lookalike: names
+// really written in Cyrillic or Greek, and mixes like "Webинар", stay as they are.
+func foldLookalikes(s string) string {
+	return letterRun.ReplaceAllStringFunc(s, func(word string) string {
+		hasLatin, allLatin := false, true
+		folded := strings.Map(func(r rune) rune {
+			if unicode.Is(unicode.Latin, r) {
+				hasLatin = true
+				return r
+			}
+			if l, ok := lookalikes[r]; ok {
+				return l
+			}
+			allLatin = false
+			return r
+		}, word)
+		if hasLatin && allLatin {
+			return folded
+		}
+		return word
+	})
+}
+
+// splitByInvisible reports whether an invisible character sits between two
+// letters of a word. Only Latin, Cyrillic and Greek letters count: emoji,
+// Arabic and Indic scripts need joiners and selectors to display correctly.
+func splitByInvisible(s string) bool {
+	afterLetter, hidden := false, false
+	for _, r := range s {
+		switch {
+		case invisible(r):
+			hidden = afterLetter
+		case unicode.In(r, unicode.Latin, unicode.Cyrillic, unicode.Greek):
+			if hidden {
+				return true
+			}
+			afterLetter = true
+		case unicode.Is(unicode.Mn, r):
+			// an accent belongs to the letter before it
+		default:
+			afterLetter, hidden = false, false
+		}
+	}
+	return false
+}
+
 // nameWords lowercases s into single-spaced words with a space at each end:
 // "PayPal-Support (2)" -> " paypal support 2 ". A switch between letters and
 // digits also splits, so "Microsoft365" and "Office365" match "microsoft" and
-// "office 365". Cyrillic lookalikes ("Pаypal" with a Cyrillic а) still slip
-// through; homoglyph tables are out of scope (guide §4.2).
+// "office 365", and lookalike letters are folded ("Pаypal" with a Cyrillic а).
 func nameWords(s string) string {
 	const sep, letter, digit = 0, 1, 2
 	var b strings.Builder
 	b.WriteByte(' ')
 	prev := sep // class of the last thing written
-	for _, r := range strings.ToLower(visible(s)) {
+	for _, r := range strings.ToLower(foldLookalikes(visible(s))) {
 		cls := sep
 		switch {
 		case unicode.IsLetter(r):

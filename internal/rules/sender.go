@@ -107,6 +107,31 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 	return out
 }
 
+// displayNameObfuscated fires on a name written to read one way and compare
+// another: "Pay\u200bPal" with a hidden character, or "Pаypal" with a Cyrillic
+// а. Nobody types either by accident, whatever the name says.
+type displayNameObfuscated struct{}
+
+func (displayNameObfuscated) ID() string { return "DISPLAY_NAME_OBFUSCATED" }
+
+func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Finding {
+	if m.From == nil || m.From.Address == "" {
+		return nil
+	}
+	seen := visible(m.From.Name)
+	plain := foldLookalikes(seen)
+	if plain == seen && !splitByInvisible(m.From.Name) {
+		return nil
+	}
+	return []Finding{{
+		RuleID:      r.ID(),
+		Severity:    pb.Severity_SEVERITY_MEDIUM,
+		Description: "Display name is disguised with invisible characters or lookalike letters from another alphabet",
+		// %+q spells out the lookalikes too, which %q prints as they look.
+		Evidence: fmt.Sprintf("reads as %q, spelled %+q <%s>", plain, m.From.Name, m.From.Address),
+	}}
+}
+
 // senderNoTLD fires on a From or Reply-To such as no-reply@teuiokskhhxkpq:
 // a single label can't be a sender on the internet. The DNS rules skip these,
 // having no registered domain to look up. LOW: internal hosts send as
