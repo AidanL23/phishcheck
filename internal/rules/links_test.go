@@ -113,6 +113,7 @@ func TestLinkRules(t *testing.T) {
 		{"lookalike", urlLookalikeDomain{}, link("http://paypa1.com/", "paypa1.com"), one(high, "paypa1.com ~ paypal.com")},
 		{"lookalike: brand's own domain", urlLookalikeDomain{}, link("http://paypal.com/", "paypal.com"), nil},
 		{"lookalike: short brand", urlLookalikeDomain{}, link("http://ubs.com/", "ubs.com"), nil},
+		{"lookalike: one letter from crypto.com", urlLookalikeDomain{}, link("http://cryptos.com/", "cryptos.com"), nil},
 
 		{"brand", urlBrandInUnrelatedDomain{}, link("http://paypal-secure.net/", "paypal-secure.net"),
 			one(medium, "paypal-secure.net (brand: paypal, registered domain: paypal-secure.net)")},

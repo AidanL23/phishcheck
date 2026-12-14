@@ -159,7 +159,7 @@ A Safe Links or ClickTime link is judged by where it sends the click, not by the
 |---|---|---|
 | `LINK_TEXT_MISMATCH` | High | The link text names one site and the link goes to another |
 | `URL_IP_HOST` | High | The host is an IP address, including decimal, hex, octal and short forms |
-| `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's, as in `paypa1.com` |
+| `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's, as in `paypa1.com`. Short names and crypto.com are skipped: they have too many honest neighbors |
 | `URL_CREDENTIALS_IN_URL` | Medium | There is a username before `@` |
 | `URL_PUNYCODE` | Medium | The host uses international characters |
 | `URL_BRAND_IN_UNRELATED_DOMAIN` | Medium | A brand name is in the host but the domain isn't the brand's |

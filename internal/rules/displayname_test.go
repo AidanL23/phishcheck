@@ -56,6 +56,9 @@ func TestDisplayNameObfuscated(t *testing.T) {
 		{"keycap emoji", "Top 1\ufe0f\u20e30\ufe0f\u20e3 Deals", 0},
 		{"Greek with lunate sigma", "\u03f9\u03bf\u03c6\u03af\u03b1", 0},
 		// Windows-1252 text labeled ISO-8859-1: the apostrophe becomes U+0092.
+		{"Cyrillic with a trademark sign", "\u041c\u0422\u0421\u2122", 0},
+		{"Cyrillic with a service mark", "\u041c\u0422\u0421\u2120", 0},
+		{"Cyrillic with a numero sign", "\u0421\u0410\u041c \u2116\u0422\u0421", 0},
 		{"mislabeled apostrophe", "Dick\u0092s Sporting Goods", 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -90,6 +93,16 @@ func TestBrandInDisguisedName(t *testing.T) {
 		{"Cyrillic capital I as both l and i", "\u0406\u0406nkedIn", "evil.net", "linkedin"},
 		{"control character", "Pay\x00Pal", "evil.net", "paypal"},
 		{"Cyrillic p with a tick", "\u048faypal", "evil.net", "paypal"},
+		{"bold capital iota as an l", "Paypa\U0001d6b0", "evil.net", "paypal"},
+		{"lunate sigma and a filler", "Mi\u03f2ro\u3164soft", "evil.net", "microsoft"},
+		{"trademark sign", "PayPal\u2122", "evil.net", "paypal"},
+		{"circled letters", "\u24c5\u24d0\u24e8\u24c5\u24d0\u24db", "evil.net", "paypal"},
+		{"own domain ends in crypto.com", "My-Crypto.com", "my-crypto.com", ""},
+		{"own domain is crypto.com.br", "Crypto.com.br News", "crypto.com.br", ""},
+		{"crypto.com from a domain that ends in it", "Crypto.com", "my-crypto.com", "crypto.com"},
+		{"own domain and crypto.com", "My-Crypto.com at Crypto.com", "my-crypto.com", "crypto.com"},
+		{"own domain imitates crypto.com", "crypto-com.net", "crypto-com.net", "crypto.com"},
+		{"name runs past the own domain", "crypto.com-support.net", "com-support.net", "crypto.com"},
 		{"Latin i is not an l", "Appie", "example.org", ""},
 		{"crypto.com", "Crypto.com Security", "evil.net", "crypto.com"},
 		{"crypto.com disguised", "Crypt\u043e.c\u043em", "evil.net", "crypto.com"},

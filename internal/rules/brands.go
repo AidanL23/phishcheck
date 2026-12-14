@@ -72,10 +72,11 @@ func (b Brand) ownsDomain(registered string) bool {
 func brandsInName(name string) []Brand {
 	// With each filler as a space and without it: "Wells\u3164Fargo" needs
 	// the first, "Pay\u3164Pal" the second.
-	words := nameWords(asRead(name)) + nameWords(visible(name))
+	seen := asRead(name)
+	words := nameWords(seen) + nameWords(visible(lunateSigma.Replace(name)))
 	// These capital I's pass for a lowercase l too ("Paypa\u0406"), so with one
 	// in the name, i and l count as the same letter.
-	iIsL := strings.ContainsAny(name, "\u0406\u04c0\u0399")
+	iIsL := strings.ContainsAny(seen, "\u0406\u04c0\u0399")
 	if iIsL {
 		words = strings.ReplaceAll(words, "i", "l")
 	}
@@ -107,18 +108,21 @@ func visible(s string) string {
 	}, norm.NFKC.String(s))
 }
 
-// nameSpelling replaces what NFKC would lose in a display name. Hangul fillers
-// draw a blank gap, so they become spaces. Greek lunate sigmas look like C, but
-// NFKC makes them ordinary sigmas, so they become the Cyrillic letters that
-// foldLookalikes knows.
-var nameSpelling = strings.NewReplacer(
+// lunateSigma keeps Greek lunate sigmas looking like C. NFKC would make them
+// ordinary sigmas, so they become the Cyrillic letters foldLookalikes knows.
+var lunateSigma = strings.NewReplacer("\u03f9", "\u0421", "\u03f2", "\u0441")
+
+// wordGaps puts a space where a reader sees a word end: at Hangul fillers,
+// which draw a blank gap, and at signs NFKC would spell with Latin letters
+// joined to the word, making the Cyrillic "МТС™" look mixed.
+var wordGaps = strings.NewReplacer(
 	"\u115f", " ", "\u1160", " ", "\u3164", " ", "\uffa0", " ",
-	"\u03f9", "\u0421", "\u03f2", "\u0441",
+	"™", " ", "℠", " ", "№", " ",
 )
 
 // asRead returns a display name as a reader sees it, lookalikes not yet folded.
 func asRead(name string) string {
-	return visible(nameSpelling.Replace(name))
+	return visible(wordGaps.Replace(lunateSigma.Replace(name)))
 }
 
 // invisible reports whether r is there without being seen: zero-width

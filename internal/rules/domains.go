@@ -114,10 +114,14 @@ func (urlLookalikeDomain) ID() string { return "URL_LOOKALIKE_DOMAIN" }
 const minLookalikeLabel = 5
 
 // lookalikeTargets is every brand domain long enough to compare against,
-// built once from brands.go.
+// built once from brands.go. crypto.com (a Name with a dot) is left out: the
+// word is so common that cryptos.com and krypto.com are honest neighbors.
 var lookalikeTargets = func() []string {
 	var out []string
 	for _, b := range brands {
+		if strings.Contains(b.Name, ".") {
+			continue
+		}
 		for _, d := range b.Domains {
 			if utf8.RuneCountInString(domainName(d)) >= minLookalikeLabel {
 				out = append(out, d)
@@ -202,13 +206,7 @@ func (r urlBrandInUnrelatedDomain) Check(_ context.Context, m *email.Message) []
 		}
 		name := domainName(rd)
 		for _, b := range brands {
-			host := d.host
-			// crypto.com brings its own ".com", so the host's real suffix
-			// doesn't count: my-crypto.com isn't naming it.
-			if strings.Contains(b.Name, ".") {
-				host = strings.TrimSuffix(strings.TrimSuffix(host, "."), strings.TrimPrefix(rd, name))
-			}
-			if b.ownsDomain(rd) || !hostNames(host, b.Name) {
+			if b.ownsDomain(rd) || !namesBrand(d.host, rd, b) {
 				continue
 			}
 			// amazon.co.uk and paypal.de: the brand name on another suffix is
@@ -229,6 +227,16 @@ func (r urlBrandInUnrelatedDomain) Check(_ context.Context, m *email.Message) []
 		}
 	}
 	return out
+}
+
+// namesBrand reports whether host, whose registered domain is rd, names b.
+// crypto.com brings its own ".com", so for it the host's public suffix doesn't
+// count: my-crypto.com isn't naming it.
+func namesBrand(host, rd string, b Brand) bool {
+	if strings.Contains(b.Name, ".") {
+		host = strings.TrimSuffix(strings.TrimSuffix(host, "."), strings.TrimPrefix(rd, domainName(rd)))
+	}
+	return hostNames(host, b.Name)
 }
 
 // hostNames reports whether host has brand as whole words, split on dots and
