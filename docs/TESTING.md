@@ -235,7 +235,7 @@ go tool cover -func=/tmp/cover.out
 | `TestParseAuthResults`, `TestParseTrustsByAuthservIDNotPosition` | Authentication-Results parsing; trust goes by authserv-id, not header order; an empty ID or config trusts nothing |
 | `TestParseDecodedNameInvalidUTF8`, `TestStringFieldsCoversEveryString` | every string in `Message` is cleaned to valid UTF-8, and no field is left off the list |
 | `TestParseDecodesQuotedName` | an encoded-word inside quotes is decoded in From and Reply-To, and a decoded comma doesn't split the address |
-| `TestParseDecodesNameOnce`, `TestParseKeepsQuotedLocalPart` | quoted, unquoted and mixed names are decoded exactly once, an unknown charset doesn't undo the words that decode, and the address is never decoded |
+| `TestParseNameReadings`, `TestParseKeepsQuotedLocalPart` | the two readings of quoted, unquoted, mixed, split and doubly encoded names; an unknown charset doesn't undo the words that decode, and the address is never decoded |
 | `TestParseSkipsPlainTextFromHTML`, `TestDedupe` | enmime's HTML-only warning is dropped; ParseErrors are deduped |
 | `FuzzParse` | no panic and valid UTF-8 on mutated input; seeded from the synthetic samples |
 | `TestParseCorpus` (`-tags real`) | under 5% of real mail fails to parse |
@@ -254,9 +254,11 @@ go tool cover -func=/tmp/cover.out
 | `TestSenderDomainNoTLD` | `SENDER_DOMAIN_NO_TLD` fires for a single-label domain in From or Reply-To, and not for a normal domain, an IPv4 or IPv6 literal, or an unparsed From |
 | `TestDisplayNameObfuscated` | hidden and control characters inside a word (also next to digits and styled letters) and lookalike letters fire once; emoji, accents, a mislabeled Windows-1252 apostrophe, ™ after a Cyrillic word and names in Cyrillic, Greek, Armenian, Japanese, Persian or Hindi don't |
 | `TestBrandInMalformedName`, `TestNameReadingsStayApart` | a brand in a malformed encoded name is found in either reading, ours or net/mail's, and never in the two joined |
+| `TestAddressInMalformedName`, `TestDisguiseInMalformedName` | the embedded-address and disguise rules check both readings too, and the sender's own address stays quiet |
+| `TestNameRulesOnHugeName` | the name rules stay fast on a 1 MB name, and still find a brand at its end |
 | `TestControlCharacterEndsDomain` | a control character ends a domain in link text and in a display name, as a space does |
 | `TestObfuscatedEvidenceStartsWithAddress` | a long disguise can't push the sender's address out of the clipped evidence |
-| `TestBrandInDisguisedName` | the brand rule sees through lookalike letters, a capital I used as an l, control characters, and fillers with or without a gap; crypto.com fires off its own domain, but not for `My-Crypto.com` sent from my-crypto.com, and the word "crypto" doesn't |
+| `TestBrandInDisguisedName` | the brand rule sees through lookalike letters, a capital I used as an l, control characters, and fillers with or without a gap; crypto.com fires off its own domain, but not for `My-Crypto.com` or `Crypto com Maria`, and the word "crypto" doesn't |
 | `TestDisguisedNameIsSuspicious` | the From name of `sample-12766` through `email.Parse`: exactly two sender findings, scoring 20 (SUSPICIOUS), with the hidden characters spelled out |
 | `TestAttachmentRules`, `TestRiskyTypeSeverities` | exact severity and evidence for the three attachment rules, the `..\..\x.exe` path, and every extension in the §4.3 table |
 | `TestSampleEvidence` | exact rule IDs, severity and evidence for the seven §4.5 samples |

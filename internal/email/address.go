@@ -46,9 +46,7 @@ func parseFrom(m *Message, raw string) *Address {
 	if err != nil {
 		return recoverAddress(m, "From", raw, err)
 	}
-	out := newAddress(m, "From", raw, a)
-	out.Name = decodedNames([]*mail.Address{a}, raw)[0]
-	return out
+	return newAddress(m, "From", raw, a)
 }
 
 // parseReplyTo parses one Reply-To value, which may list several mailboxes.
@@ -57,12 +55,9 @@ func parseReplyTo(m *Message, raw string) []*Address {
 	if err != nil {
 		return []*Address{recoverAddress(m, "Reply-To", raw, err)}
 	}
-	names := decodedNames(list, raw)
 	out := make([]*Address, 0, len(list))
-	for i, a := range list {
-		addr := newAddress(m, "Reply-To", raw, a)
-		addr.Name = names[i]
-		out = append(out, addr)
+	for _, a := range list {
+		out = append(out, newAddress(m, "Reply-To", raw, a))
 	}
 	return out
 }
@@ -83,29 +78,6 @@ func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
 	return &Address{Raw: strings.ToValidUTF8(raw, "\uFFFD")}
 }
 
-// decodedNames returns the name of each address in list, parsed from raw, as a
-// mail client shows it. net/mail leaves an encoded-word as is inside quotes
-// (RFC 2047 §5) or next to other letters, but clients decode it. Decoding
-// net/mail's name again would decode some words twice, so this parses raw with
-// every encoded-word masked and decodes each name once.
-func decodedNames(list []*mail.Address, raw string) []string {
-	const mask = "=\uE000" // private use, so no real name has it
-	names := make([]string, len(list))
-	masked, err := addrParser.ParseList(strings.ReplaceAll(raw, "=?", mask))
-	for i, a := range list {
-		names[i] = a.Name
-		if err != nil || len(masked) != len(list) {
-			continue
-		}
-		// On an unknown charset, keep what net/mail could decode.
-		if dec, err := addrParser.WordDecoder.DecodeHeader(strings.ReplaceAll(masked[i].Name, mask, "=?")); err == nil {
-			names[i] = dec
-		}
-		names[i] = strings.ToValidUTF8(names[i], "\uFFFD")
-	}
-	return names
-}
-
 // decodeName decodes encoded-words, keeping the raw text if that fails.
 func decodeName(s string) string {
 	if dec, err := addrParser.WordDecoder.DecodeHeader(s); err == nil {
@@ -118,8 +90,11 @@ func decodeName(s string) string {
 // address is kept as evidence.
 func newAddress(m *Message, field, raw string, a *mail.Address) *Address {
 	out := &Address{
+		// net/mail leaves an encoded-word as is inside quotes (RFC 2047 §5) or
+		// next to other letters, but many mail clients decode it. Decoding
+		// again can also change what was right already, so both are kept.
+		Name: decodeName(a.Name),
 		// proto3 strings must be valid UTF-8, or proto.Marshal fails on Day 5.
-		Name:    strings.ToValidUTF8(a.Name, "\uFFFD"),
 		StdName: strings.ToValidUTF8(a.Name, "\uFFFD"),
 		Address: a.Address,
 		Raw:     strings.ToValidUTF8(raw, "\uFFFD"),

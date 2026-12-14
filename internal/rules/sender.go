@@ -55,26 +55,37 @@ func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) [
 	if m.From == nil || m.From.Name == "" || m.From.RegisteredDomain == "" {
 		return nil
 	}
-	var out []Finding
-	// visible() first, so "john＠paypal.com" (fullwidth @) still matches.
-	for _, match := range embeddedDomain.FindAllStringSubmatch(strings.ToLower(visible(m.From.Name)), -1) {
-		claimed, err := email.RegisteredDomain(match[1])
-		if err != nil {
-			claimed = match[1] // not a registrable domain; compare it as written
+	for _, name := range nameReadings(m.From) {
+		// visible() first, so "john＠paypal.com" (fullwidth @) still matches.
+		for _, match := range embeddedDomain.FindAllStringSubmatch(strings.ToLower(visible(name)), -1) {
+			claimed, err := email.RegisteredDomain(match[1])
+			if err != nil {
+				claimed = match[1] // not a registrable domain; compare it as written
+			}
+			// Same domain is legitimate: Outlook sends "jane@x.com" <jane@x.com>.
+			if claimed == m.From.RegisteredDomain {
+				continue
+			}
+			// One finding per header.
+			return []Finding{{
+				RuleID:      r.ID(),
+				Severity:    pb.Severity_SEVERITY_HIGH,
+				Description: "Display name contains an email address from a different domain than the real sender",
+				Evidence:    fromEvidence(name, m.From.Address),
+			}}
 		}
-		// Same domain is legitimate: Outlook sends "jane@x.com" <jane@x.com>.
-		if claimed == m.From.RegisteredDomain {
-			continue
-		}
-		out = append(out, Finding{
-			RuleID:      r.ID(),
-			Severity:    pb.Severity_SEVERITY_HIGH,
-			Description: "Display name contains an email address from a different domain than the real sender",
-			Evidence:    fromEvidence(m.From),
-		})
-		break // one finding per header; the evidence would be identical anyway
 	}
-	return out
+	return nil
+}
+
+// nameReadings returns a's name as clients may show it: one reading, or two if
+// the encoding is malformed. The name rules check both, since each is what
+// somebody sees.
+func nameReadings(a *email.Address) []string {
+	if a.StdName == "" || a.StdName == a.Name {
+		return []string{a.Name}
+	}
+	return []string{a.Name, a.StdName}
 }
 
 // displayNameBrandMismatch fires on `"PayPal Support" <alerts@secure-login.net>`:
@@ -91,25 +102,22 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 		return nil
 	}
 	var out []Finding
-	// Both readings: clients differ on malformed encoding, and "PayPal" in
-	// either is a brand somebody sees.
-	for _, b := range brandsInName(m.From.Name, m.From.StdName) {
-		if b.ownsDomain(m.From.RegisteredDomain) {
-			continue
+	seen := map[string]bool{} // one finding per brand, even if both readings name it
+	for _, name := range nameReadings(m.From) {
+		for _, b := range brandsInName(name) {
+			if seen[b.Name] || b.ownsDomain(m.From.RegisteredDomain) {
+				continue
+			}
+			seen[b.Name] = true
+			out = append(out, Finding{
+				RuleID:      r.ID(),
+				Severity:    pb.Severity_SEVERITY_MEDIUM,
+				Description: "Display name names a well-known brand, but the address is not one of that brand's domains",
+				// Brand in the evidence: "PayPal via DocuSign" gives two findings,
+				// and dedupe would merge them if the evidence were the same.
+				Evidence: fmt.Sprintf("%s (brand: %s)", fromEvidence(name, m.From.Address), b.Name),
+			})
 		}
-		// crypto.com.br spelling out its own domain. As in the link rule, a
-		// country suffix isn't treated as an imitation.
-		if strings.Contains(b.Name, ".") && strings.HasPrefix(m.From.RegisteredDomain, b.Name+".") {
-			continue
-		}
-		out = append(out, Finding{
-			RuleID:      r.ID(),
-			Severity:    pb.Severity_SEVERITY_MEDIUM,
-			Description: "Display name names a well-known brand, but the address is not one of that brand's domains",
-			// Brand in the evidence: "PayPal via DocuSign" gives two findings,
-			// and dedupe would merge them if the evidence were the same.
-			Evidence: fmt.Sprintf("%s (brand: %s)", fromEvidence(m.From), b.Name),
-		})
 	}
 	return out
 }
@@ -126,19 +134,22 @@ func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Find
 	if m.From == nil || m.From.Address == "" {
 		return nil
 	}
-	seen := asRead(m.From.Name)
-	plain := foldLookalikes(seen)
-	if plain == seen && !splitByInvisible(m.From.Name) {
-		return nil
+	for _, name := range nameReadings(m.From) {
+		seen := asRead(name)
+		plain := foldLookalikes(seen)
+		if plain == seen && !splitByInvisible(name) {
+			continue
+		}
+		return []Finding{{
+			RuleID:      r.ID(),
+			Severity:    pb.Severity_SEVERITY_MEDIUM,
+			Description: "Display name is disguised with invisible characters or lookalike letters from another alphabet",
+			// %+q spells out the lookalikes too, which %q prints as they look.
+			// Address first, so clipping a long disguise doesn't cut it off.
+			Evidence: fmt.Sprintf("<%s> reads as %q, spelled %+q", m.From.Address, plain, name),
+		}}
 	}
-	return []Finding{{
-		RuleID:      r.ID(),
-		Severity:    pb.Severity_SEVERITY_MEDIUM,
-		Description: "Display name is disguised with invisible characters or lookalike letters from another alphabet",
-		// %+q spells out the lookalikes too, which %q prints as they look.
-		// Address first, so clipping a long disguise doesn't cut it off.
-		Evidence: fmt.Sprintf("<%s> reads as %q, spelled %+q", m.From.Address, plain, m.From.Name),
-	}}
+	return nil
 }
 
 // senderNoTLD fires on a From or Reply-To such as no-reply@teuiokskhhxkpq:
@@ -170,9 +181,9 @@ func (r senderNoTLD) Check(_ context.Context, m *email.Message) []Finding {
 	return out
 }
 
-// fromEvidence shows From as `"Name" <address>`. %q escapes control and
+// fromEvidence shows a reading of From as `"Name" <address>`. %q escapes control and
 // invisible characters, so a zero-width space shows up as \u200b instead of
 // hiding the trick from the analyst.
-func fromEvidence(a *email.Address) string {
-	return fmt.Sprintf("%q <%s>", a.Name, a.Address)
+func fromEvidence(name, address string) string {
+	return fmt.Sprintf("%q <%s>", name, address)
 }

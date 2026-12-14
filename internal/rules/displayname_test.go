@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AidanL23/phishcheck/internal/email"
 )
@@ -103,13 +104,16 @@ func TestBrandInDisguisedName(t *testing.T) {
 		{"brand before -crypto.com", "PayPal-Crypto.com", "evil.net", "paypal"},
 		{"crypto.com after a dash", "Support - Crypto.com", "evil.net", "crypto.com"},
 		{"own domain and disguised crypto.com", "My-Crypto.com Cryp\u3164to.com", "my-crypto.com", "crypto.com"},
-		{"own domain is crypto.com.br", "Crypto.com.br News", "crypto.com.br", ""},
+		{"crypto.com on a domain anyone can register", "Crypto.com Security", "crypto.com.co", "crypto.com"},
+		{"crypto com, as in Portuguese", "Crypto com Maria", "maria.com.br", ""},
+		{"crypto.community", "Crypto.community", "example.org", ""},
 		{"crypto.com from a domain that ends in it", "Crypto.com", "my-crypto.com", "crypto.com"},
 		{"own domain and crypto.com", "My-Crypto.com at Crypto.com", "my-crypto.com", "crypto.com"},
-		{"own domain imitates crypto.com", "crypto-com.net", "crypto-com.net", "crypto.com"},
 		{"name runs past the own domain", "crypto.com-support.net", "com-support.net", "crypto.com"},
 		{"Latin i is not an l", "Appie", "example.org", ""},
 		{"Latin l is not an i", "LCloud", "example.org", ""},
+		{"Latin l next to a disguised word", "LCloud D\u0406Y", "evil.net", ""},
+		{"disguised word in a phrase", "Chase On\u0406ine", "evil.net", "chase"},
 		{"Latin i next to a Ukrainian name", "\u0406\u0432\u0430\u043d Appie", "example.org", ""},
 		{"crypto.com", "Crypto.com Security", "evil.net", "crypto.com"},
 		{"crypto.com disguised", "Crypt\u043e.c\u043em", "evil.net", "crypto.com"},
@@ -148,6 +152,59 @@ func TestBrandInMalformedName(t *testing.T) {
 		}
 		if got := check(displayNameBrandMismatch{}, m); len(got) != 1 {
 			t.Errorf("%s (read as %q): got %+v, want one finding", from, m.From.Name, got)
+		}
+	}
+}
+
+// TestAddressInMalformedName: the same for an address in the name. It counts in
+// either reading, and the sender's own address in neither.
+func TestAddressInMalformedName(t *testing.T) {
+	for _, tt := range []struct {
+		from string
+		want int
+	}{
+		{`"service@paypal.com=?UTF-8?Q?=2Eevil.net?=" <a@evil.net>`, 1},
+		{`"=?UTF-8?Q?service=40paypal.com?=" <a@evil.net>`, 1},
+		{`=?UTF-8?Q?jane=40x.com?= "=?UTF-8?Q?Smith?=" <jane@x.com>`, 0},
+	} {
+		m, err := email.Parse([]byte("From: "+tt.from+"\n\nhi"), email.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := check(displayNameEmbeddedAddress{}, m); len(got) != tt.want {
+			t.Errorf("%s: got %+v, want %d findings", tt.from, got, tt.want)
+		}
+	}
+}
+
+// TestDisguiseInMalformedName: text glued on by malformed encoding must not
+// turn off the folding: "PаyPal" (Cyrillic а) is still disguised before a Ж.
+func TestDisguiseInMalformedName(t *testing.T) {
+	m, err := email.Parse([]byte(`From: "PаyPal=?UTF-8?Q?=D0=96?=" <a@evil.net>`+"\n\nhi"), email.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := check(displayNameObfuscated{}, m); len(got) != 1 {
+		t.Errorf("got %+v, want one finding", got)
+	}
+}
+
+// TestNameRulesOnHugeName: a name can be as long as the email, 25 MB, and the
+// job has 50 s. With a regexp per word, 2 MB took 6 s. The limit is loose, for
+// CI with -race.
+func TestNameRulesOnHugeName(t *testing.T) {
+	for _, unit := range []string{"a ", "\u0430a ", "a\u200b", "\U0001d41a", "crypto.com-"} {
+		name := strings.Repeat(unit, 1<<20/len(unit)) + " PayPal"
+		m := &email.Message{From: addr(name, "a@evil.net", "evil.net")}
+		start := time.Now()
+		got := check(displayNameBrandMismatch{}, m)
+		check(displayNameObfuscated{}, m)
+		check(displayNameEmbeddedAddress{}, m)
+		if d := time.Since(start); d > 8*time.Second {
+			t.Errorf("%+q: took %v", unit, d)
+		}
+		if len(got) == 0 {
+			t.Errorf("%+q: PayPal at the end of the name was missed", unit)
 		}
 	}
 }

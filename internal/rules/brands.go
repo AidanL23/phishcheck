@@ -1,7 +1,6 @@
 package rules
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -45,7 +44,7 @@ var brands = []Brand{
 	{Name: "dropbox", Phrases: []string{"dropbox"}, Domains: []string{"dropbox.com", "dropboxmail.com"}},
 	// Name keeps its dot so it never equals a host label: bare "crypto" is an
 	// ordinary word in hosts and display names.
-	{Name: "crypto.com", Phrases: []string{"crypto com"}, Domains: []string{"crypto.com"}},
+	{Name: "crypto.com", Phrases: []string{"crypto.com"}, Domains: []string{"crypto.com"}},
 }
 
 // ownsDomain reports whether registered is one of b's real domains, or sits
@@ -68,25 +67,27 @@ func (b Brand) ownsDomain(registered string) bool {
 }
 
 // brandsInName returns every brand whose phrase appears as whole words in a
-// display name, given in one or more readings. Whole words, so "Purchase" never matches and "Groups" isn't UPS.
-func brandsInName(readings ...string) []Brand {
-	// nameWords puts a space at each end, so no phrase spans two readings.
-	var words, asL string
-	for _, name := range readings {
-		name = afterHyphen.ReplaceAllString(name, "$1 ")
-		// With each filler and control character as a space and without it:
-		// "Wells\u3164Fargo" needs the first, "Pay\u3164Pal" the second.
-		for _, s := range []string{asRead(name), visible(dropControls(lunateSigma.Replace(name)))} {
-			words += nameWords(s)
-			asL += nameWords(capitalIAsL(s))
+// display name. Whole words, so "Purchase" never matches and "Groups" isn't UPS.
+func brandsInName(name string) []Brand {
+	// With each filler and control character as a space and without it:
+	// "Wells\u3164Fargo" needs the first, "Pay\u3164Pal" the second. nameWords
+	// puts a space at each end, so no phrase spans the two.
+	var words strings.Builder
+	for _, s := range []string{asRead(name), visible(dropControls(lunateSigma.Replace(name)))} {
+		folded := foldLookalikes(s)
+		words.WriteString(nameWords(folded))
+		if strings.ContainsAny(s, capitalI) {
+			words.WriteString(nameWords(capitalIAsL(s)))
+		}
+		if namesCryptoCom(folded) {
+			words.WriteString(" crypto.com ")
 		}
 	}
-	hasIAsL := asL != words // else "LCloud" would match "icloud"
+	all := words.String()
 	var out []Brand
 	for _, b := range brands {
 		for _, p := range b.Phrases {
-			if strings.Contains(words, " "+p+" ") ||
-				hasIAsL && strings.Contains(asL, " "+strings.ReplaceAll(p, "i", "l")+" ") {
+			if strings.Contains(all, " "+p+" ") || strings.Contains(all, " "+iOrL.Replace(p)+" ") {
 				out = append(out, b)
 				break // one hit per brand, so a brand never fires twice for one name
 			}
@@ -95,22 +96,45 @@ func brandsInName(readings ...string) []Brand {
 	return out
 }
 
-// afterHyphen finds a crypto.com that is the end of another site's name, such
-// as Learn-Crypto.com.
-var afterHyphen = regexp.MustCompile(`(?i)([\p{L}\p{N}])-crypto\.com\b`)
+// namesCryptoCom reports whether s has "crypto.com" in it, dot included: the
+// bare words are ordinary Portuguese ("crypto com Maria"). One that ends a
+// longer name, such as Learn-Crypto.com, is another site.
+func namesCryptoCom(s string) bool {
+	const site = "crypto.com"
+	s = strings.ToLower(s)
+	for {
+		i := strings.Index(s, site)
+		if i < 0 {
+			return false
+		}
+		before := strings.TrimSuffix(s[:i], "-")
+		last, _ := utf8.DecodeLastRuneInString(before)
+		next, _ := utf8.DecodeRuneInString(s[i+len(site):])
+		if !letterOrDigit(last) && !letterOrDigit(next) {
+			return true
+		}
+		s = s[i+len(site)-1:] // keep the "m", so what follows isn't at the start
+	}
+}
+
+func letterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // capitalI holds the capital I's that pass for a lowercase l ("Paypa\u0406").
 const capitalI = "\u0406\u04c0\u0399"
 
-// capitalIAsL folds each disguised word of s that has one of them, writing
-// every i as an l. Only that word, so "Іван Appie" doesn't name Apple.
+// iOrL writes i and l as one letter, a click consonant that no brand has.
+var iOrL = strings.NewReplacer("I", "\u01c0", "i", "\u01c0", "L", "\u01c0", "l", "\u01c0")
+
+// capitalIAsL folds s as foldLookalikes does, and writes i and l as one letter
+// in each disguised word that has a capitalI. Only there, so neither
+// "Іван Appie" nor "LCloud DІY" names Apple.
 func capitalIAsL(s string) string {
-	return letterRun.ReplaceAllStringFunc(s, func(word string) string {
-		folded := foldLookalikes(word)
-		if folded == word || !strings.ContainsAny(word, capitalI) {
-			return word
+	return eachWord(s, func(word string) string {
+		folded := foldWord(word)
+		if folded != word && strings.ContainsAny(word, capitalI) {
+			return iOrL.Replace(folded)
 		}
-		return strings.NewReplacer("I", "l", "i", "l").Replace(folded)
+		return folded
 	})
 }
 
@@ -190,31 +214,61 @@ var lookalikes = map[rune]rune{
 	'\u1959': 'u',
 }
 
-// letterRun is one word for foldLookalikes: letters only, so "IT-отдел" is two.
-var letterRun = regexp.MustCompile(`\p{L}+`)
-
-// foldLookalikes rewrites "Pаypal" (Cyrillic а) as "Paypal". It changes a word
-// only if it has a Latin letter and every other letter is a lookalike: names
-// really written in Cyrillic or Greek, and mixes like "Webинар", stay as they are.
-func foldLookalikes(s string) string {
-	return letterRun.ReplaceAllStringFunc(s, func(word string) string {
-		hasLatin, allLatin := false, true
-		folded := strings.Map(func(r rune) rune {
-			if unicode.Is(unicode.Latin, r) {
-				hasLatin = true
-				return r
+// eachWord returns s with every word replaced by f(word). A word is a run of
+// letters, so "IT-отдел" is two. A loop, not a regexp: a name can be megabytes.
+func eachWord(s string, f func(string) string) string {
+	var b strings.Builder
+	start := -1 // of the word being read
+	for i, r := range s {
+		if unicode.IsLetter(r) {
+			if start < 0 {
+				start = i
 			}
-			if l, ok := lookalikes[r]; ok {
-				return l
-			}
-			allLatin = false
-			return r
-		}, word)
-		if hasLatin && allLatin {
-			return folded
+			continue
 		}
+		if start >= 0 {
+			b.WriteString(f(s[start:i]))
+			start = -1
+		}
+		b.WriteRune(r)
+	}
+	if start >= 0 {
+		b.WriteString(f(s[start:]))
+	}
+	return b.String()
+}
+
+// foldLookalikes rewrites "Pаypal" (Cyrillic а) as "Paypal".
+func foldLookalikes(s string) string {
+	if isASCII(s) {
+		return s
+	}
+	return eachWord(s, foldWord)
+}
+
+// foldWord changes a word only if it has a Latin letter and every other letter
+// is a lookalike: names really written in Cyrillic or Greek, and mixes like
+// "Webинар", stay as they are.
+func foldWord(word string) string {
+	if isASCII(word) {
 		return word
-	})
+	}
+	hasLatin, allLatin := false, true
+	folded := strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Latin, r) {
+			hasLatin = true
+			return r
+		}
+		if l, ok := lookalikes[r]; ok {
+			return l
+		}
+		allLatin = false
+		return r
+	}, word)
+	if hasLatin && allLatin {
+		return folded
+	}
+	return word
 }
 
 // splitByInvisible reports whether an invisible or control character is between two
@@ -243,6 +297,9 @@ func splitByInvisible(s string) bool {
 // wordChar reports whether r is a digit or a Latin, Cyrillic or Greek letter,
 // in any style: NFKC turns a bold "\U0001d40f" into "P".
 func wordChar(r rune) bool {
+	if r < utf8.RuneSelf {
+		return letterOrDigit(r)
+	}
 	// U+2139 is the information emoji, which Unicode classes as a letter.
 	if !unicode.In(r, unicode.L, unicode.Nd) || r == '\u2139' {
 		return false
@@ -251,16 +308,16 @@ func wordChar(r rune) bool {
 	return plain >= '0' && plain <= '9' || unicode.In(plain, unicode.Latin, unicode.Cyrillic, unicode.Greek)
 }
 
-// nameWords lowercases s, which has been through visible(), into single-spaced words with a space at each end:
-// "PayPal-Support (2)" -> " paypal support 2 ". A switch between letters and
-// digits also splits, so "Microsoft365" and "Office365" match "microsoft" and
-// "office 365", and lookalike letters are folded ("Pаypal" with a Cyrillic а).
+// nameWords lowercases s, already visible and folded, into single-spaced words
+// with a space at each end: "PayPal-Support (2)" -> " paypal support 2 ". A
+// switch between letters and digits also splits, so "Microsoft365" and
+// "Office365" match "microsoft" and "office 365".
 func nameWords(s string) string {
 	const sep, letter, digit = 0, 1, 2
 	var b strings.Builder
 	b.WriteByte(' ')
 	prev := sep // class of the last thing written
-	for _, r := range strings.ToLower(foldLookalikes(s)) {
+	for _, r := range strings.ToLower(s) {
 		cls := sep
 		switch {
 		case unicode.IsLetter(r):
