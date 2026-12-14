@@ -255,9 +255,9 @@ go tool cover -func=/tmp/cover.out
 | `TestDisplayNameObfuscated` | hidden and control characters inside a word (also next to digits and styled letters) and lookalike letters fire once; emoji, accents, a mislabeled Windows-1252 apostrophe, ™ or an emoji after a Cyrillic word and names in Cyrillic, Greek, Armenian, Japanese, Persian or Hindi don't |
 | `TestBrandInMalformedName`, `TestNameReadingsStayApart` | a brand in a malformed encoded name is found in either reading, ours or net/mail's, and never in the two joined |
 | `TestAddressInMalformedName`, `TestDisguiseInMalformedName` | the embedded-address and disguise rules check both readings too, and the sender's own address stays quiet |
-| `TestNameRulesOnHugeName` | the name rules stay fast on 4 MB names, including characters that NFKC expands |
-| `TestPaddingDoesNotHideName`, `TestCutDropsHalfWord` | blanks and hidden characters can't push a name past the 64 KB the rules read, and the cut never leaves half a word or domain |
-| `TestControlCharacterEndsDomain` | a control character ends a domain in link text and in a display name, as a space does |
+| `TestDisguiseChecksOnHugeName` | the disguise checks stay fast on 2 MB names, including characters that NFKC expands |
+| `TestPaddingDoesNotHideName`, `TestCutDropsHalfWord` | blanks and hidden characters can't push a disguise past the 64 KB those checks read, the plain checks read the whole name, and the cut never leaves half a word or domain |
+| `TestOddCharacterEndsWord` | a control or unassigned character ends a word or domain in link text and in a display name, as a space does |
 | `TestObfuscatedEvidenceStartsWithAddress` | a long disguise can't push the sender's address out of the clipped evidence |
 | `TestBrandInDisguisedName` | the brand rule sees through lookalike letters, a capital I used as an l, control characters, and fillers with or without a gap; crypto.com fires off its own domain, but not for `My-Crypto.com` or `Crypto com Maria`, and the word "crypto" doesn't |
 | `TestDisguisedNameIsSuspicious` | the From name of `sample-12766` through `email.Parse`: exactly two sender findings, scoring 20 (SUSPICIOUS), with the hidden characters spelled out |

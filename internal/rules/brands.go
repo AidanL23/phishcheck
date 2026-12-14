@@ -69,11 +69,17 @@ func (b Brand) ownsDomain(registered string) bool {
 // brandsInName returns every brand whose phrase appears as whole words in a
 // display name. Whole words, so "Purchase" never matches and "Groups" isn't UPS.
 func brandsInName(name string) []Brand {
+	return brandsIn(nameWords(name))
+}
+
+// disguisedBrands returns the brands in a name read past its disguises. It only
+// adds to brandsInName: what drops a hidden character can also join two words.
+func disguisedBrands(name string) []Brand {
 	// With each filler and control character as a space and without it:
 	// "Wells\u3164Fargo" needs the first, "Pay\u3164Pal" the second. nameWords
 	// puts a space at each end, so no phrase spans the two.
 	var words strings.Builder
-	for _, s := range []string{asRead(name), visible(dropControls(lunateSigma.Replace(name)))} {
+	for _, s := range []string{asRead(name), noHidden(dropControls(lunateSigma.Replace(name)))} {
 		folded := foldLookalikes(s)
 		words.WriteString(nameWords(folded))
 		if strings.ContainsAny(s, capitalI) {
@@ -83,11 +89,15 @@ func brandsInName(name string) []Brand {
 			words.WriteString(" crypto.com ")
 		}
 	}
-	all := words.String()
+	return brandsIn(words.String())
+}
+
+// brandsIn returns every brand with a phrase in words, which nameWords wrote.
+func brandsIn(words string) []Brand {
 	var out []Brand
 	for _, b := range brands {
 		for _, p := range b.Phrases {
-			if strings.Contains(all, " "+p+" ") || strings.Contains(all, " "+iOrL.Replace(p)+" ") {
+			if strings.Contains(words, " "+p+" ") || strings.Contains(words, " "+iOrL.Replace(p)+" ") {
 				out = append(out, b)
 				break // one hit per brand, so a brand never fires twice for one name
 			}
@@ -144,7 +154,7 @@ func capitalIAsL(s string) string {
 // marks stops "Pay\u200bPal" from hiding the brand.
 func visible(s string) string {
 	return strings.Map(func(r rune) rune {
-		if invisible(r) || unicode.Is(unicode.Mn, r) {
+		if unicode.In(r, unicode.Cf, unicode.Mn) {
 			return -1
 		}
 		return r
@@ -168,7 +178,19 @@ var wordGaps = strings.NewReplacer(
 
 // asRead returns a display name as a reader sees it, lookalikes not yet folded.
 func asRead(name string) string {
-	return visible(wordGaps.Replace(lunateSigma.Replace(name)))
+	return noHidden(wordGaps.Replace(lunateSigma.Replace(name)))
+}
+
+// noHidden is visible with more removed: variation selectors, fillers and
+// unassigned characters. Only for the disguise checks, since it also joins the
+// words on either side of one.
+func noHidden(s string) string {
+	return strings.Map(func(r rune) rune {
+		if invisible(r) || unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return r
+	}, norm.NFKC.String(s))
 }
 
 // invisible reports whether r is there without being seen: zero-width
@@ -179,7 +201,6 @@ func invisible(r rune) bool {
 }
 
 // control reports whether r is an ASCII control character other than a space.
-// visible keeps these, so "paypal.com\x01login" still ends the domain there.
 // U+0080-U+009F don't count: they turn up in honest mail, as Windows-1252
 // punctuation labeled ISO-8859-1.
 func control(r rune) bool {
@@ -311,16 +332,16 @@ func wordChar(r rune) bool {
 	return plain >= '0' && plain <= '9' || unicode.In(plain, unicode.Latin, unicode.Cyrillic, unicode.Greek)
 }
 
-// nameWords lowercases s, already visible and folded, into single-spaced words
-// with a space at each end: "PayPal-Support (2)" -> " paypal support 2 ". A
-// switch between letters and digits also splits, so "Microsoft365" and
-// "Office365" match "microsoft" and "office 365".
+// nameWords lowercases s into single-spaced words with a space at each end:
+// "PayPal-Support (2)" -> " paypal support 2 ". A switch between letters and
+// digits also splits, so "Microsoft365" and "Office365" match "microsoft" and
+// "office 365".
 func nameWords(s string) string {
 	const sep, letter, digit = 0, 1, 2
 	var b strings.Builder
 	b.WriteByte(' ')
 	prev := sep // class of the last thing written
-	for _, r := range strings.ToLower(s) {
+	for _, r := range strings.ToLower(visible(s)) {
 		cls := sep
 		switch {
 		case unicode.IsLetter(r):

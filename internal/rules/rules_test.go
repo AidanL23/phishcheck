@@ -11,7 +11,7 @@ import (
 // addr builds an Address with only the fields rules read.
 // registered is the eTLD+1; "" means unknown (unparseable or an IP literal).
 func addr(name, address, registered string) *email.Address {
-	return &email.Address{Name: name, Address: address, RegisteredDomain: registered}
+	return &email.Address{Name: name, StdName: name, Address: address, RegisteredDomain: registered}
 }
 
 // trustedAR is one trusted Authentication-Results header with the given DMARC result.

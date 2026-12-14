@@ -172,6 +172,11 @@ func TestAddressInMalformedName(t *testing.T) {
 		{`"service@paypal.com=?UTF-8?Q?=2Eevil.net?=" <a@evil.net>`, 1},
 		{`"=?UTF-8?Q?service=40paypal.com?=" <a@evil.net>`, 1},
 		{`=?UTF-8?Q?jane=40x.com?= "=?UTF-8?Q?Smith?=" <jane@x.com>`, 0},
+		// Decoding drops the space: "jane@x.comSmith".
+		{`"=?UTF-8?Q?jane=40x.com?= =?UTF-8?Q?Smith?=" <jane@x.com>`, 0},
+		{`"=?UTF-8?Q?jane=40mail.x.com?= =?UTF-8?Q?Smith?=" <jane@x.com>`, 0},
+		{`"=?UTF-8?Q?service=40paypal.com?=" <a@paypal.co>`, 1}, // not glue: .com is real
+		{`"=?UTF-8?Q?service=40paypal.com?= =?UTF-8?Q?Support?=" <a@evil.net>`, 1},
 	} {
 		m, err := email.Parse([]byte("From: "+tt.from+"\n\nhi"), email.Options{})
 		if err != nil {
@@ -195,19 +200,19 @@ func TestDisguiseInMalformedName(t *testing.T) {
 	}
 }
 
-// TestNameRulesOnHugeName: a name can be as long as the email, 25 MB, and the
-// job has 50 s. Without maxNameBytes, 2 MB of U+FDFA, which NFKC expands to 18
-// characters, took 24 s.
-func TestNameRulesOnHugeName(t *testing.T) {
+// TestDisguiseChecksOnHugeName: a name can be as long as the email, 25 MB, and
+// the job has 50 s. Without maxNameBytes, 2 MB of U+FDFA, which NFKC expands to
+// 18 characters, took 24 s.
+func TestDisguiseChecksOnHugeName(t *testing.T) {
 	for _, unit := range []string{"a ", "\u0430a ", "\U0001d41a", "\ufdfa", "crypto.com-", "a\u200b\u3164\u0301"} {
 		from := addr(strings.Repeat(unit, 2<<20/len(unit)), "a@evil.net", "evil.net")
 		from.StdName = from.Name + "x" // malformed encoding gives two readings
-		m := &email.Message{From: from}
 		start := time.Now()
-		check(displayNameBrandMismatch{}, m)
-		check(displayNameObfuscated{}, m)
-		check(displayNameEmbeddedAddress{}, m)
-		if d := time.Since(start); d > 20*time.Second { // loose, for CI with -race
+		for _, name := range nameReadings(from) {
+			disguisedBrands(name)
+		}
+		check(displayNameObfuscated{}, &email.Message{From: from})
+		if d := time.Since(start); d > 10*time.Second { // loose, for CI with -race
 			t.Errorf("%+q: took %v", unit, d)
 		}
 	}
@@ -216,12 +221,24 @@ func TestNameRulesOnHugeName(t *testing.T) {
 // TestPaddingDoesNotHideName: the length limit counts what a reader sees, so
 // blanks and hidden characters can't push the name past it.
 func TestPaddingDoesNotHideName(t *testing.T) {
-	for _, pad := range []string{" ", "\u200b", "\u3164", "\u0301", "\x01", "\u200b\u3164\ufe0f \u2060"} {
+	for _, pad := range []string{" ", "\u200b", "\u3164", "\u0301", "\x01", "\u2800", "\u0081", "\u20dd", "\u0903", "\u200b\u3164\ufe0f \u2060"} {
 		name := "Hi " + strings.Repeat(pad, 1<<20/len(pad)) + " P\u0430yPal jane@paypal.com"
 		m := &email.Message{From: addr(name, "a@evil.net", "evil.net")}
 		for _, r := range []Rule{displayNameBrandMismatch{}, displayNameObfuscated{}, displayNameEmbeddedAddress{}} {
 			if got := check(r, m); len(got) != 1 {
 				t.Errorf("%s after %+q padding: got %d findings, want 1", r.ID(), pad, len(got))
+			}
+		}
+	}
+	// Nor can a long name lose what the plain reading finds.
+	for _, name := range []string{
+		strings.Repeat("x ", maxNameBytes) + "PayPal jane@paypal.com",
+		strings.Repeat(" ", maxNameBytes) + "PayPal\u200b\x01Support jane@paypal.com",
+	} {
+		m := &email.Message{From: addr(name, "a@evil.net", "evil.net")}
+		for _, r := range []Rule{displayNameBrandMismatch{}, displayNameEmbeddedAddress{}} {
+			if got := check(r, m); len(got) != 1 {
+				t.Errorf("%s at the end of a long name: got %d findings, want 1", r.ID(), len(got))
 			}
 		}
 	}
@@ -240,6 +257,7 @@ func TestCutDropsHalfWord(t *testing.T) {
 		for shift := range len(unit) { // so the cut lands on every byte of unit
 			name := strings.Repeat("-", shift) + " " + strings.Repeat(unit, 2*maxNameBytes/len(unit))
 			m := &email.Message{From: addr(name, "a@x.com", "x.com")}
+			m.From.StdName = "Jane" // else the plain checks read all of it
 			for _, r := range []Rule{displayNameBrandMismatch{}, displayNameEmbeddedAddress{}} {
 				if got := check(r, m); len(got) != 0 {
 					t.Errorf("%s: %q cut at shift %d: got a finding, want none", r.ID(), unit, shift)
@@ -248,7 +266,7 @@ func TestCutDropsHalfWord(t *testing.T) {
 		}
 	}
 	// With no word end in reach, keep the cut name: the brand is still visible.
-	m := &email.Message{From: addr("PayPal-"+strings.Repeat("a-", maxNameBytes), "a@evil.net", "evil.net")}
+	m := &email.Message{From: addr("P\u0430yPal-"+strings.Repeat("a-", maxNameBytes), "a@evil.net", "evil.net")}
 	if got := check(displayNameBrandMismatch{}, m); len(got) != 1 {
 		t.Errorf("PayPal in one long word: got %d findings, want 1", len(got))
 	}
@@ -266,19 +284,26 @@ func TestNameReadingsStayApart(t *testing.T) {
 	}
 }
 
-// TestControlCharacterEndsDomain: a control character ends a domain, as a space
-// does. Dropping it would glue on the next word and hide the domain, or make a
-// sender's own address look like another domain's.
-func TestControlCharacterEndsDomain(t *testing.T) {
-	m := &email.Message{
-		From:  addr("jane@x.com\x01Smith", "jane@x.com", "x.com"),
-		Links: []email.Link{{Href: "http://evil.net/", Host: "evil.net", Text: "paypal.com\x01login", Source: email.SourceHTMLAnchor}},
-	}
-	if got := check(linkTextMismatch{}, m); len(got) != 1 {
-		t.Errorf("link text: got %+v, want one finding", got)
-	}
-	if got := check(displayNameEmbeddedAddress{}, m); len(got) != 0 {
-		t.Errorf("own address: got %+v, want none", got)
+// TestOddCharacterEndsWord: a control or unassigned character ends a word or a
+// domain, as a space does. Only the disguise checks may drop it: gluing on the
+// next word would hide a brand or a domain, or make a sender's own address look
+// like another domain's.
+func TestOddCharacterEndsWord(t *testing.T) {
+	for _, c := range []string{"\x01", "\u0081", "\u2065", "\ufff0", "\U000e0080"} {
+		own := &email.Message{
+			From:  addr("jane@x.com"+c+"Smith", "jane@x.com", "x.com"),
+			Links: []email.Link{{Href: "http://evil.net/", Host: "evil.net", Text: "paypal.com" + c + "login", Source: email.SourceHTMLAnchor}},
+		}
+		if got := check(linkTextMismatch{}, own); len(got) != 1 {
+			t.Errorf("link text with %+q: got %+v, want one finding", c, got)
+		}
+		if got := check(displayNameEmbeddedAddress{}, own); len(got) != 0 {
+			t.Errorf("own address with %+q: got %+v, want none", c, got)
+		}
+		brand := &email.Message{From: addr("PayPal"+c+"Support", "a@evil.net", "evil.net")}
+		if got := check(displayNameBrandMismatch{}, brand); len(got) != 1 {
+			t.Errorf("brand with %+q: got %+v, want one finding", c, got)
+		}
 	}
 }
 
