@@ -46,6 +46,7 @@ func parseFrom(m *Message, raw string) *Address {
 	if err != nil {
 		return recoverAddress(m, "From", raw, err)
 	}
+	decodeNames([]*mail.Address{a}, raw)
 	return newAddress(m, "From", raw, a)
 }
 
@@ -55,6 +56,7 @@ func parseReplyTo(m *Message, raw string) []*Address {
 	if err != nil {
 		return []*Address{recoverAddress(m, "Reply-To", raw, err)}
 	}
+	decodeNames(list, raw)
 	out := make([]*Address, 0, len(list))
 	for _, a := range list {
 		out = append(out, newAddress(m, "Reply-To", raw, a))
@@ -78,6 +80,22 @@ func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
 	return &Address{Raw: strings.ToValidUTF8(raw, "\uFFFD")}
 }
 
+// decodeNames replaces each name in list, parsed from raw, with the one a mail
+// client shows. net/mail leaves an encoded-word inside quotes as is (RFC 2047
+// §5), but clients decode it. Decoding net/mail's name again would decode the
+// unquoted words twice, so this parses raw with every encoded-word masked and
+// decodes each name once.
+func decodeNames(list []*mail.Address, raw string) {
+	const mask = "=\uE000" // private use, so no real name has it
+	masked, err := addrParser.ParseList(strings.ReplaceAll(raw, "=?", mask))
+	if err != nil || len(masked) != len(list) {
+		return // keep the names net/mail decoded
+	}
+	for i, a := range masked {
+		list[i].Name = decodeName(strings.ReplaceAll(a.Name, mask, "=?"))
+	}
+}
+
 // decodeName decodes encoded-words, keeping the raw text if that fails.
 func decodeName(s string) string {
 	if dec, err := addrParser.WordDecoder.DecodeHeader(s); err == nil {
@@ -90,12 +108,10 @@ func decodeName(s string) string {
 // address is kept as evidence.
 func newAddress(m *Message, field, raw string, a *mail.Address) *Address {
 	out := &Address{
-		// Again, because net/mail leaves an encoded-word inside quotes as is
-		// (RFC 2047 §5), while mail clients decode it and show the result.
-		Name:    decodeName(a.Name),
-		Address: a.Address,
 		// proto3 strings must be valid UTF-8, or proto.Marshal fails on Day 5.
-		Raw: strings.ToValidUTF8(raw, "\uFFFD"),
+		Name:    strings.ToValidUTF8(a.Name, "\uFFFD"),
+		Address: a.Address,
+		Raw:     strings.ToValidUTF8(raw, "\uFFFD"),
 	}
 	// Last '@', because a quoted local part can contain one:
 	// "a@paypal.com"@evil.net belongs to evil.net.

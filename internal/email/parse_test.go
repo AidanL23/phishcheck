@@ -41,6 +41,33 @@ func TestParseDecodesQuotedName(t *testing.T) {
 	}
 }
 
+// TestParseDecodesNameOnce: a name encoded twice keeps its inner encoding, as a
+// mail client shows it. Decoded again it would read "PayPalx", hiding the brand.
+func TestParseDecodesNameOnce(t *testing.T) {
+	const twice = "=?UTF-8?Q?PayPal=3D=3Futf-8=3Fq=3Fx=3F=3D?="
+	for _, tt := range []struct{ name, from, want string }{
+		{"unquoted", twice, "PayPal=?utf-8?q?x?="},
+		{"quoted", `"` + twice + `"`, "PayPal=?utf-8?q?x?="},
+		{"comment with a quote", `Team (") ` + twice, "Team PayPal=?utf-8?q?x?="},
+		{"quoted and unquoted words", `"=?UTF-8?B?UGF5UGFs?=" =?UTF-8?Q?_Support?=`, "PayPal Support"},
+		{"character split across words", "=?UTF-8?B?Q2Fmww==?= =?UTF-8?Q?=A9_Nord?=", "Café Nord"},
+		{"plain", "Jane Doe", "Jane Doe"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := Parse([]byte("From: "+tt.from+" <a@b.com>\r\nReply-To: x@y.com, "+tt.from+" <a@b.com>\r\n\r\nbody\r\n"), Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.From.Name != tt.want {
+				t.Errorf("From.Name = %q, want %q", m.From.Name, tt.want)
+			}
+			if len(m.ReplyTo) != 2 || m.ReplyTo[1].Name != tt.want {
+				t.Errorf("ReplyTo = %+v, want a second address named %q", m.ReplyTo, tt.want)
+			}
+		})
+	}
+}
+
 // enmime adds "Plain Text from HTML" to every HTML-only email; that is a
 // normal message, not a parse problem, so it must not reach ParseErrors.
 func TestParseSkipsPlainTextFromHTML(t *testing.T) {
