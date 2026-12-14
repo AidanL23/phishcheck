@@ -26,6 +26,14 @@ func TestDisplayNameObfuscated(t *testing.T) {
 		{"Hangul filler", "Pay\u3164Pal", 1},
 		{"hidden inside a Cyrillic word", "\u0421\u0431\u200b\u0435\u0440", 1},
 		{"both tricks, one finding", "P\u200b\u0430yPal", 1},
+		{"hidden before a digit", "Office\u200b365", 1},
+		{"hidden between styled letters", "\U0001d40f\u200b\U0001d41a\U0001d432\U0001d40f\U0001d41a\U0001d425", 1},
+		{"control character", "Pay\x00Pal", 1},
+		{"Cherokee L and Cyrillic e", "\u13de\u0435dg\u0435r", 1},
+		{"Tai Le u", "O\u1959tl\u03bf\u043ek", 1},
+		{"Cyrillic e with a descender", "Prim\u04bd", 1},
+		{"Cyrillic p with a tick", "\u048faypal", 1},
+		{"Greek lunate sigma", "\u03f9oinbase", 1},
 
 		{"plain", "Jane Doe", 0},
 		{"accents", "Jos\u00e9 N\u00fa\u00f1ez", 0},
@@ -44,6 +52,11 @@ func TestDisplayNameObfuscated(t *testing.T) {
 		{"Hindi with ZWJ", "\u0915\u094d\u200d\u0937", 0},
 		{"direction mark at the end", "Jane Doe\u200e", 0},
 		{"BOM at the start", "\ufeffJane Doe", 0},
+		{"letter-like emoji with variation selector", "\u2139\ufe0fInfo Brand\u2122\ufe0fShop", 0},
+		{"keycap emoji", "Top 1\ufe0f\u20e30\ufe0f\u20e3 Deals", 0},
+		{"Greek with lunate sigma", "\u03f9\u03bf\u03c6\u03af\u03b1", 0},
+		// Windows-1252 text labeled ISO-8859-1: the apostrophe becomes U+0092.
+		{"mislabeled apostrophe", "Dick\u0092s Sporting Goods", 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &email.Message{From: addr(tt.from, "a@evil.net", "evil.net")}
@@ -69,6 +82,15 @@ func TestBrandInDisguisedName(t *testing.T) {
 		{"Cyrillic a", "P\u0430yPal", "evil.net", "paypal"},
 		{"Cyrillic capital that only looks Latin as a capital", "\u0420ayPal \u0412ank", "evil.net", "paypal"},
 		{"Hangul filler", "Pay\u3164Pal", "evil.net", "paypal"},
+		{"Hangul filler as a space", "Wells\u3164Fargo", "evil.net", "wellsfargo"},
+		{"halfwidth filler as a space", "Bank\uffa0of\uffa0America", "evil.net", "bankofamerica"},
+		{"Cyrillic capital I as an l", "Paypa\u0406", "evil.net", "paypal"},
+		{"palochka as an l", "Paypa\u04c0", "evil.net", "paypal"},
+		{"Greek capital iota as an l", "App\u0399e", "evil.net", "apple"},
+		{"Cyrillic capital I as both l and i", "\u0406\u0406nkedIn", "evil.net", "linkedin"},
+		{"control character", "Pay\x00Pal", "evil.net", "paypal"},
+		{"Cyrillic p with a tick", "\u048faypal", "evil.net", "paypal"},
+		{"Latin i is not an l", "Appie", "example.org", ""},
 		{"crypto.com", "Crypto.com Security", "evil.net", "crypto.com"},
 		{"crypto.com disguised", "Crypt\u043e.c\u043em", "evil.net", "crypto.com"},
 		{"crypto.com itself", "Crypto.com", "crypto.com", ""},
@@ -87,6 +109,16 @@ func TestBrandInDisguisedName(t *testing.T) {
 				t.Errorf("got %+v, want one finding for %s", got, tt.brand)
 			}
 		})
+	}
+}
+
+// TestObfuscatedEvidenceStartsWithAddress: a long disguise is clipped in the
+// report, and must not take the sender's address with it.
+func TestObfuscatedEvidenceStartsWithAddress(t *testing.T) {
+	m := &email.Message{From: addr("P"+strings.Repeat("\U000e0139", 300)+"ayPal", "a@evil.net", "evil.net")}
+	got := check(displayNameObfuscated{}, m)
+	if len(got) != 1 || !strings.HasPrefix(got[0].Evidence, `<a@evil.net> reads as "PayPal", spelled "P\U000e0139`) {
+		t.Errorf("got %+v, want one finding that starts with the address", got)
 	}
 }
 

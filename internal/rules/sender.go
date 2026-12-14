@@ -109,7 +109,8 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 
 // displayNameObfuscated fires on a name written to read one way and compare
 // another: "Pay\u200bPal" with a hidden character, or "Pаypal" with a Cyrillic
-// а. Nobody types either by accident, whatever the name says.
+// а. Some honest names fire too: "SMSка", or a Cyrillic С typed for a C, which
+// share a key on Russian keyboards. Alone it scores 10, still CLEAN.
 type displayNameObfuscated struct{}
 
 func (displayNameObfuscated) ID() string { return "DISPLAY_NAME_OBFUSCATED" }
@@ -118,7 +119,7 @@ func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Find
 	if m.From == nil || m.From.Address == "" {
 		return nil
 	}
-	seen := visible(m.From.Name)
+	seen := asRead(m.From.Name)
 	plain := foldLookalikes(seen)
 	if plain == seen && !splitByInvisible(m.From.Name) {
 		return nil
@@ -128,7 +129,8 @@ func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Find
 		Severity:    pb.Severity_SEVERITY_MEDIUM,
 		Description: "Display name is disguised with invisible characters or lookalike letters from another alphabet",
 		// %+q spells out the lookalikes too, which %q prints as they look.
-		Evidence: fmt.Sprintf("reads as %q, spelled %+q <%s>", plain, m.From.Name, m.From.Address),
+		// Address first, so clipping a long disguise doesn't cut it off.
+		Evidence: fmt.Sprintf("<%s> reads as %q, spelled %+q", m.From.Address, plain, m.From.Name),
 	}}
 }
 

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/net/publicsuffix"
 	"golang.org/x/text/unicode/norm"
@@ -69,10 +70,21 @@ func (b Brand) ownsDomain(registered string) bool {
 // brandsInName returns every brand whose phrase appears as whole words in a
 // display name. Whole words, so "Purchase" never matches and "Groups" isn't UPS.
 func brandsInName(name string) []Brand {
-	words := nameWords(name)
+	// With each filler as a space and without it: "Wells\u3164Fargo" needs
+	// the first, "Pay\u3164Pal" the second.
+	words := nameWords(asRead(name)) + nameWords(visible(name))
+	// These capital I's pass for a lowercase l too ("Paypa\u0406"), so with one
+	// in the name, i and l count as the same letter.
+	iIsL := strings.ContainsAny(name, "\u0406\u04c0\u0399")
+	if iIsL {
+		words = strings.ReplaceAll(words, "i", "l")
+	}
 	var out []Brand
 	for _, b := range brands {
 		for _, p := range b.Phrases {
+			if iIsL {
+				p = strings.ReplaceAll(p, "i", "l")
+			}
 			if strings.Contains(words, " "+p+" ") {
 				out = append(out, b)
 				break // one hit per brand, so a brand never fires twice for one name
@@ -95,9 +107,28 @@ func visible(s string) string {
 	}, norm.NFKC.String(s))
 }
 
-// invisible reports whether r draws nothing: zero-width characters, soft
-// hyphens, variation selectors and fillers. Combining accents are not invisible.
+// nameSpelling replaces what NFKC would lose in a display name. Hangul fillers
+// draw a blank gap, so they become spaces. Greek lunate sigmas look like C, but
+// NFKC makes them ordinary sigmas, so they become the Cyrillic letters that
+// foldLookalikes knows.
+var nameSpelling = strings.NewReplacer(
+	"\u115f", " ", "\u1160", " ", "\u3164", " ", "\uffa0", " ",
+	"\u03f9", "\u0421", "\u03f2", "\u0441",
+)
+
+// asRead returns a display name as a reader sees it, lookalikes not yet folded.
+func asRead(name string) string {
+	return visible(nameSpelling.Replace(name))
+}
+
+// invisible reports whether r is there without being seen: zero-width
+// characters, soft hyphens, variation selectors, fillers and ASCII control
+// characters. Combining accents are not invisible. Nor are U+0080-U+009F:
+// they turn up in honest mail, as Windows-1252 punctuation labeled ISO-8859-1.
 func invisible(r rune) bool {
+	if r < 0x20 || r == 0x7f {
+		return !unicode.IsSpace(r)
+	}
 	return unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
 }
 
@@ -111,15 +142,16 @@ var lookalikes = map[rune]rune{
 	'\u0405': 'S', '\u0406': 'I', '\u0408': 'J', '\u04c0': 'I', '\u051a': 'Q', '\u051c': 'W',
 	'\u0430': 'a', '\u0435': 'e', '\u043a': 'k', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c',
 	'\u0443': 'y', '\u0445': 'x', '\u0455': 's', '\u0456': 'i', '\u0458': 'j', '\u04bb': 'h',
-	'\u04cf': 'l', '\u0501': 'd', '\u051b': 'q', '\u051d': 'w',
+	'\u04cf': 'l', '\u0501': 'd', '\u051b': 'q', '\u051d': 'w', '\u04bd': 'e', '\u048f': 'p',
 	// Greek
 	'\u0391': 'A', '\u0392': 'B', '\u0395': 'E', '\u0396': 'Z', '\u0397': 'H', '\u0399': 'I',
 	'\u039a': 'K', '\u039c': 'M', '\u039d': 'N', '\u039f': 'O', '\u03a1': 'P', '\u03a4': 'T',
 	'\u03a5': 'Y', '\u03a7': 'X',
 	'\u03b1': 'a', '\u03b9': 'i', '\u03ba': 'k', '\u03bd': 'v', '\u03bf': 'o', '\u03c1': 'p',
 	'\u03c5': 'u',
-	// Armenian and Cherokee: only the ones seen in phishing_pot sender names
-	'\u0585': 'o', '\u0578': 'n', '\u057d': 'u', '\u13b7': 'M', '\u13a0': 'D',
+	// Armenian, Cherokee and Tai Le: only the ones seen in phishing_pot sender names
+	'\u0585': 'o', '\u0578': 'n', '\u057d': 'u', '\u13b7': 'M', '\u13a0': 'D', '\u13de': 'L',
+	'\u1959': 'u',
 }
 
 // letterRun is one word for foldLookalikes: letters only, so "IT-отдел" is two.
@@ -150,15 +182,15 @@ func foldLookalikes(s string) string {
 }
 
 // splitByInvisible reports whether an invisible character sits between two
-// letters of a word. Only Latin, Cyrillic and Greek letters count: emoji,
-// Arabic and Indic scripts need joiners and selectors to display correctly.
+// letters or digits of a word. Only Latin, Cyrillic and Greek letters count:
+// emoji, Arabic and Indic scripts need joiners and selectors to display correctly.
 func splitByInvisible(s string) bool {
 	afterLetter, hidden := false, false
 	for _, r := range s {
 		switch {
 		case invisible(r):
 			hidden = afterLetter
-		case unicode.In(r, unicode.Latin, unicode.Cyrillic, unicode.Greek):
+		case wordChar(r):
 			if hidden {
 				return true
 			}
@@ -172,7 +204,18 @@ func splitByInvisible(s string) bool {
 	return false
 }
 
-// nameWords lowercases s into single-spaced words with a space at each end:
+// wordChar reports whether r is a digit or a Latin, Cyrillic or Greek letter,
+// in any style: NFKC turns a bold "\U0001d40f" into "P".
+func wordChar(r rune) bool {
+	// U+2139 is the information emoji, which Unicode classes as a letter.
+	if !unicode.In(r, unicode.L, unicode.Nd) || r == '\u2139' {
+		return false
+	}
+	plain, _ := utf8.DecodeRuneInString(norm.NFKC.String(string(r)))
+	return plain >= '0' && plain <= '9' || unicode.In(plain, unicode.Latin, unicode.Cyrillic, unicode.Greek)
+}
+
+// nameWords lowercases s, which has been through visible(), into single-spaced words with a space at each end:
 // "PayPal-Support (2)" -> " paypal support 2 ". A switch between letters and
 // digits also splits, so "Microsoft365" and "Office365" match "microsoft" and
 // "office 365", and lookalike letters are folded ("Pаypal" with a Cyrillic а).
@@ -181,7 +224,7 @@ func nameWords(s string) string {
 	var b strings.Builder
 	b.WriteByte(' ')
 	prev := sep // class of the last thing written
-	for _, r := range strings.ToLower(foldLookalikes(visible(s))) {
+	for _, r := range strings.ToLower(foldLookalikes(s)) {
 		cls := sep
 		switch {
 		case unicode.IsLetter(r):
