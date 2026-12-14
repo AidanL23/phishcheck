@@ -90,10 +90,14 @@ func decodeName(s string) string {
 // address is kept as evidence.
 func newAddress(m *Message, field, raw string, a *mail.Address) *Address {
 	out := &Address{
-		Name:    a.Name,
-		Address: a.Address,
+		// net/mail leaves an encoded-word as is inside quotes (RFC 2047 §5) or
+		// next to other letters, but many mail clients decode it. Decoding
+		// again can also change what was right already, so both are kept.
+		Name: decodeName(a.Name),
 		// proto3 strings must be valid UTF-8, or proto.Marshal fails on Day 5.
-		Raw: strings.ToValidUTF8(raw, "\uFFFD"),
+		StdName: strings.ToValidUTF8(a.Name, "\uFFFD"),
+		Address: a.Address,
+		Raw:     strings.ToValidUTF8(raw, "\uFFFD"),
 	}
 	// Last '@', because a quoted local part can contain one:
 	// "a@paypal.com"@evil.net belongs to evil.net.

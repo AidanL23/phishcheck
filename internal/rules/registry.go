@@ -9,6 +9,7 @@ func All() []Rule {
 		replyToMismatch{},
 		displayNameEmbeddedAddress{},
 		displayNameBrandMismatch{},
+		displayNameObfuscated{},
 		senderNoTLD{},
 		// Header rules (§3.6): Authentication-Results.
 		authDMARCFail,

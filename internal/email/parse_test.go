@@ -23,6 +23,63 @@ func TestParseDecodedNameInvalidUTF8(t *testing.T) {
 	}
 }
 
+// TestParseDecodesQuotedName: an encoded-word inside quotes is decoded, as mail
+// clients do, in From and Reply-To. Otherwise the name rules see only base64.
+func TestParseDecodesQuotedName(t *testing.T) {
+	raw := "From: \"=?UTF-8?B?UGF5UGFs?=\" <a@b.com>\r\n" +
+		"Reply-To: \"=?UTF-8?Q?Smith=2C_John?=\" <c@d.com>\r\n\r\nbody\r\n"
+	m, err := Parse([]byte(raw), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.From.Name != "PayPal" {
+		t.Errorf("From.Name = %q, want PayPal", m.From.Name)
+	}
+	// The comma comes from decoding, so it must not split the address list.
+	if len(m.ReplyTo) != 1 || m.ReplyTo[0].Name != "Smith, John" {
+		t.Errorf("ReplyTo = %+v, want one address named Smith, John", m.ReplyTo)
+	}
+}
+
+// TestParseNameReadings: Name decodes every encoded-word, StdName only those
+// net/mail accepts. The name rules check both.
+func TestParseNameReadings(t *testing.T) {
+	for _, tt := range []struct{ name, from, want, std string }{
+		{"plain", "Jane Doe", "Jane Doe", "Jane Doe"},
+		{"encoded", "=?UTF-8?B?UGF5UGFs?=", "PayPal", "PayPal"},
+		{"character split across words", "=?UTF-8?B?Q2Fmww==?= =?UTF-8?Q?=A9_Nord?=", "Café Nord", "Café Nord"},
+		{"quoted", `"=?UTF-8?B?UGF5UGFs?="`, "PayPal", "=?UTF-8?B?UGF5UGFs?="},
+		{"unquoted, then quoted", `=?UTF-8?B?UGF5UGFs?= "=?UTF-8?Q?Support?="`, "PayPal Support", "PayPal =?UTF-8?Q?Support?="},
+		{"encoded part inside a word", "Conseil Sant=?UTF-8?B?w6k=?=", "Conseil Santé", "Conseil Sant=?UTF-8?B?w6k=?="},
+		{"encoded twice", "=?UTF-8?Q?PayPal=3D=3Futf-8=3Fq=3Fx=3F=3D?=", "PayPalx", "PayPal=?utf-8?q?x?="},
+		{"unknown charset after a good word", "=?UTF-8?B?UGF5UGFs?= =?bogus?Q?x?=", "PayPal", "PayPal"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := Parse([]byte("From: "+tt.from+" <a@b.com>\r\nReply-To: x@y.com, "+tt.from+" <a@b.com>\r\n\r\nbody\r\n"), Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.From.Name != tt.want || m.From.StdName != tt.std {
+				t.Errorf("From = %q and %q, want %q and %q", m.From.Name, m.From.StdName, tt.want, tt.std)
+			}
+			if len(m.ReplyTo) != 2 || m.ReplyTo[1].Name != tt.want {
+				t.Errorf("ReplyTo = %+v, want a second address named %q", m.ReplyTo, tt.want)
+			}
+		})
+	}
+}
+
+// TestParseKeepsQuotedLocalPart: only names are decoded, never the address.
+func TestParseKeepsQuotedLocalPart(t *testing.T) {
+	m, err := Parse([]byte("From: \"=?UTF-8?B?UGF5UGFs?=\" <\"=?x?=\"@b.com>\r\n\r\nbody\r\n"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.From.Name != "PayPal" || m.From.Address != "=?x?=@b.com" {
+		t.Errorf("From = %+v, want PayPal and =?x?=@b.com", m.From)
+	}
+}
+
 // enmime adds "Plain Text from HTML" to every HTML-only email; that is a
 // normal message, not a parse problem, so it must not reach ParseErrors.
 func TestParseSkipsPlainTextFromHTML(t *testing.T) {

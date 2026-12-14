@@ -142,7 +142,8 @@ Settings are environment variables (see `internal/config`). The one to know is `
 |---|---|---|
 | `REPLY_TO_MISMATCH` | Medium | Reply-To's registered domain differs from From's |
 | `DISPLAY_NAME_EMBEDDED_ADDRESS` | High | The display name holds an address from another domain |
-| `DISPLAY_NAME_BRAND_MISMATCH` | Medium | The display name names one of 15 brands and the address isn't on that brand's domain |
+| `DISPLAY_NAME_BRAND_MISMATCH` | Medium | The display name names one of 16 brands and the address isn't on that brand's domain |
+| `DISPLAY_NAME_OBFUSCATED` | Medium | The display name hides invisible characters inside a word, or mixes in lookalike letters, as in `PаyPal` with a Cyrillic `а` |
 | `SENDER_DOMAIN_NO_TLD` | Low | The From or Reply-To domain is a single label, as in `no-reply@mailer` |
 | `AUTH_DMARC_FAIL` | High | A trusted Authentication-Results header says `dmarc=fail` |
 | `AUTH_SPF_FAIL` | Medium | A trusted header says `spf=fail` or `softfail` |
@@ -158,7 +159,7 @@ A Safe Links or ClickTime link is judged by where it sends the click, not by the
 |---|---|---|
 | `LINK_TEXT_MISMATCH` | High | The link text names one site and the link goes to another |
 | `URL_IP_HOST` | High | The host is an IP address, including decimal, hex, octal and short forms |
-| `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's, as in `paypa1.com` |
+| `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's, as in `paypa1.com`. Short names and crypto.com are skipped: they have too many honest neighbors |
 | `URL_CREDENTIALS_IN_URL` | Medium | There is a username before `@` |
 | `URL_PUNYCODE` | Medium | The host uses international characters |
 | `URL_BRAND_IN_UNRELATED_DOMAIN` | Medium | A brand name is in the host but the domain isn't the brand's |
@@ -255,12 +256,12 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer covers.
 
 - **Some links get past the rules.** 1000 different links placed first push later ones past the cap. `<base>` and meta refresh links aren't extracted, and a domain split across two nested links isn't compared.
 - **Some rules over-report.** Links rewritten by Proofpoint URL Defense still trigger `LINK_TEXT_MISMATCH`; Outlook Safe Links and Symantec ClickTime links are unwrapped first. Details on the link and rule gaps are in the [Day 4 review](docs/review/2026-12-04-day4.md).
-- **Many phishing emails score `CLEAN`.** 55% of the phishing-only corpus did (see Testing). Known gaps include brands outside the list of 15, senders with no TLD (`SENDER_DOMAIN_NO_TLD` is Low, so alone it still scores `CLEAN`), `*.onmicrosoft.com` senders and a Return-Path that differs from From; see the open GitHub issues. There is no legitimate-mail corpus yet, so false positives are not measured.
+- **Many phishing emails score `CLEAN`.** 55% of the phishing-only corpus did (see Testing). Known gaps include brands outside the list of 16, senders with no TLD (`SENDER_DOMAIN_NO_TLD` is Low, so alone it still scores `CLEAN`), `*.onmicrosoft.com` senders and a Return-Path that differs from From; see the open GitHub issues. There is no legitimate-mail corpus yet, so false positives are not measured.
 - **Message wording is not analyzed.** A text-only scam such as invoice or payroll fraud can score `CLEAN`.
 - **Health checks are shallow.** The API reports healthy even if Redis goes away after startup, and the workers have no health check.
 - **The DNS rules trust the resolver.** If the worker's resolver answers "not found" for every name, every email gets `SENDER_DOMAIN_NXDOMAIN`. A legitimate sender whose exact domain has no MX or address record scores 20 on its own, which is `SUSPICIOUS`. A domain whose name servers drop queries gets only an Info note, so it avoids these findings. The lookups hit real DNS, so `make e2e` needs network access.
 - **Trusting Authentication-Results depends on your mail server.** It's only safe if the server named in `PHISHCHECK_TRUSTED_AUTHSERV` strips incoming Authentication-Results headers that carry its own authserv-id (RFC 8601 §5). If it doesn't, an attacker can add a header with that ID claiming `pass`.
-- **Lookalike letters get past the display-name brand check.** Fullwidth letters and zero-width characters are normalized, but `PаyPal` spelled with a Cyrillic `а` isn't caught. (In link hosts, the punycode and lookalike rules do catch it.)
+- **Some lookalike letters get past the display-name rules.** A word is folded to Latin only if it has at least one Latin letter and all its other letters are in a short table of Cyrillic, Greek, Armenian, Cherokee and Tai Le lookalikes. A brand written entirely in Cyrillic lookalikes, or with a letter outside the table, isn't caught. Neither is a Latin swap such as `lNC` with a small L. Some honest mixed names do fire, such as `SMSка`; alone that scores 10, still `CLEAN`.
 - **Plaintext and unauthenticated.** The API listens without TLS or auth, and gRPC reflection is on. It's meant for a local machine only.
 - **A failed enqueue strands a job.** If the email and job hash are written but the XADD fails, the job says QUEUED with nothing on the stream. No worker will ever pick it up; it disappears when its TTL expires.
 - **A pending job can be trimmed away.** The jobs stream is capped at about 10,000 entries. If the cap trims a job that is still pending, Redis drops it, and reclaim can only log it as lost. The job hash stays RUNNING or QUEUED, and `submit --wait` on it never gets a report: it runs until its `--timeout` and exits with an error.

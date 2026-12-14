@@ -234,6 +234,8 @@ go tool cover -func=/tmp/cover.out
 | `TestParseEverySample` | every `.eml` in `samples/synthetic/` parses with a From and no panic, with and without a trusted authserv-id |
 | `TestParseAuthResults`, `TestParseTrustsByAuthservIDNotPosition` | Authentication-Results parsing; trust goes by authserv-id, not header order; an empty ID or config trusts nothing |
 | `TestParseDecodedNameInvalidUTF8`, `TestStringFieldsCoversEveryString` | every string in `Message` is cleaned to valid UTF-8, and no field is left off the list |
+| `TestParseDecodesQuotedName` | an encoded-word inside quotes is decoded in From and Reply-To, and a decoded comma doesn't split the address |
+| `TestParseNameReadings`, `TestParseKeepsQuotedLocalPart` | the two readings of quoted, unquoted, mixed, split and doubly encoded names; an unknown charset outside quotes doesn't undo the words that decode, and the address is never decoded |
 | `TestParseSkipsPlainTextFromHTML`, `TestDedupe` | enmime's HTML-only warning is dropped; ParseErrors are deduped |
 | `FuzzParse` | no panic and valid UTF-8 on mutated input; seeded from the synthetic samples |
 | `TestParseCorpus` (`-tags real`) | under 5% of real mail fails to parse |
@@ -244,12 +246,21 @@ go tool cover -func=/tmp/cover.out
 | `TestLinkCapTextRepeats` | a bare URL after 1001 copies of another in a text body is still found |
 | `TestHostFromBrowserSpelledURL` | hrefs with tabs, newlines, control bytes, stray `%`, backslashes, escaped host letters or brackets before `@` get the Host a browser would, as do fullwidth and ideographic-dot hosts; an invalid host, or one that folds into a forbidden character, gets none |
 | `TestNestedAnchorText` | a link inside another link keeps its own text; an `<a>` without `href` does not |
-| `TestLinkRules` | exact severity and evidence for each link rule on one hand-built Link, including bracketed IPv6, decimal, hex, octal and short IPv4, and the must-not-fire hosts; a Safe Links or ClickTime wrapper around each host rule's target, a username on the wrapper itself, a long destination, and wrappers that must be judged as written |
+| `TestLinkRules` | exact severity and evidence for each link rule on one hand-built Link, including bracketed IPv6, decimal, hex, octal and short IPv4, and the must-not-fire hosts; a Safe Links or ClickTime wrapper around each host rule's target, a username on the wrapper itself, crypto.com in another domain's host but not `my-crypto.com` or `learn-crypto.com.pages.dev`, a long destination, and wrappers that must be judged as written |
 | `TestIPHostGaps` | real message bodies through `email.Parse` and `URL_IP_HOST`: a bracketed IPv6 host in a text part (also after userinfo, and before a closing parenthesis), fullwidth digits, ideographic full stops, `http:host`, `https:/host` and `http:///host` without exactly two slashes, a bracketed IPv6 host with a zone ID, and `<area href>` |
 | `TestFoldedLinkHost` | real message bodies through `email.Parse`: fullwidth and ideographic-dot hosts reach `URL_LOOKALIKE_DOMAIN` and `LINK_TEXT_MISMATCH` as the domain a browser opens |
 | `TestFoldedIPEvidence` | `URL_IP_HOST` evidence spells out a fullwidth or ideographic-dot IP as written, and adds no note for a trailing dot |
 | `TestInvisibleHostChars`, `TestIgnoredInHost` | soft hyphens, zero-width and other invisible characters (raw or percent-encoded) don't hide a host from the lookalike, shortener or IP rules; the list of them matches the IDNA library for every code point |
 | `TestSenderDomainNoTLD` | `SENDER_DOMAIN_NO_TLD` fires for a single-label domain in From or Reply-To, and not for a normal domain, an IPv4 or IPv6 literal, or an unparsed From |
+| `TestDisplayNameObfuscated` | hidden and control characters inside a word (also next to digits and styled letters) and lookalike letters fire once; emoji, accents, a mislabeled Windows-1252 apostrophe, ™ or an emoji after a Cyrillic word and names in Cyrillic, Greek, Armenian, Japanese, Persian or Hindi don't |
+| `TestBrandInMalformedName`, `TestNameReadingsStayApart` | a brand in a malformed encoded name is found in either reading, ours or net/mail's, and never in the two joined |
+| `TestAddressInMalformedName`, `TestDisguiseInMalformedName` | the embedded-address and disguise rules check both readings too, and the sender's own address stays quiet |
+| `TestDisguiseChecksOnHugeName` | the disguise checks stay fast on 2 MB names, including characters that NFKC expands |
+| `TestPaddingDoesNotHideName`, `TestCutDropsHalfWord` | blanks and hidden characters can't push a disguise past the 64 KB those checks read, the plain checks read the whole name, and the cut never leaves half a word or domain |
+| `TestOddCharacterEndsWord` | a control or unassigned character ends a word or domain in link text and in a display name, as a space does |
+| `TestObfuscatedEvidenceStartsWithAddress` | a long disguise can't push the sender's address out of the clipped evidence |
+| `TestBrandInDisguisedName` | the brand rule sees through lookalike letters, a capital I used as an l, control characters, and fillers with or without a gap; crypto.com fires off its own domain, but not for `My-Crypto.com` or `Crypto com Maria`, and the word "crypto" doesn't |
+| `TestDisguisedNameIsSuspicious` | the From name of `sample-12766` through `email.Parse`: exactly two sender findings, scoring 20 (SUSPICIOUS), with the hidden characters spelled out |
 | `TestAttachmentRules`, `TestRiskyTypeSeverities` | exact severity and evidence for the three attachment rules, the `..\..\x.exe` path, and every extension in the §4.3 table |
 | `TestSampleEvidence` | exact rule IDs, severity and evidence for the seven §4.5 samples |
 | `TestLevenshtein` | edit distance, counted in runes |

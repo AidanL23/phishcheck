@@ -1,0 +1,342 @@
+package rules
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AidanL23/phishcheck/internal/email"
+)
+
+// TestDisplayNameObfuscated: hidden characters inside a word and lookalike
+// letters fire; emoji and names really written in another script must not.
+func TestDisplayNameObfuscated(t *testing.T) {
+	for _, tt := range []struct {
+		name, from string
+		want       int
+	}{
+		{"Cyrillic o in a Latin word", "Crypt\u043e.com", 1},
+		{"Cyrillic capital", "\u0420ayPal", 1},
+		{"Greek omicron", "Micros\u03bfft", 1},
+		{"Cherokee capital", "\u13b7icrosoft", 1},
+		{"Armenian n", "Krake\u0578", 1},
+		{"zero-width space", "Pay\u200bPal", 1},
+		{"run of variation selectors", "Cr\U000e0139\U000e0139ypto", 1},
+		{"soft hyphen", "Pay\u00adPal", 1},
+		{"Hangul filler", "Pay\u3164Pal", 1},
+		{"hidden inside a Cyrillic word", "\u0421\u0431\u200b\u0435\u0440", 1},
+		{"both tricks, one finding", "P\u200b\u0430yPal", 1},
+		{"hidden before a digit", "Office\u200b365", 1},
+		{"hidden between styled letters", "\U0001d40f\u200b\U0001d41a\U0001d432\U0001d40f\U0001d41a\U0001d425", 1},
+		{"control character", "Pay\x00Pal", 1},
+		{"Cherokee L and Cyrillic e", "\u13de\u0435dg\u0435r", 1},
+		{"Tai Le u", "O\u1959tl\u03bf\u043ek", 1},
+		{"Cyrillic e with a descender", "Prim\u04bd", 1},
+		{"Cyrillic p with a tick", "\u048faypal", 1},
+		{"Greek lunate sigma", "\u03f9oinbase", 1},
+
+		{"plain", "Jane Doe", 0},
+		{"accents", "Jos\u00e9 N\u00fa\u00f1ez", 0},
+		{"decomposed accents", "Jose\u0301 Nu\u0301n\u0303ez", 0},
+		{"emoji with variation selector", "Sale\u2764\ufe0fNow", 0},
+		{"emoji joined with ZWJ", "Dev \U0001f469\u200d\U0001f4bb Team", 0},
+		{"tag-sequence flag", "\U0001f3f4\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f England", 0},
+		{"Cyrillic", "\u0418\u0432\u0430\u043d \u041f\u0435\u0442\u0440\u043e\u0432", 0},
+		{"Cyrillic and Latin words", "\u0421\u0431\u0435\u0440 Bank", 0},
+		{"Latin prefix on a Cyrillic word", "Web\u0438\u043d\u0430\u0440", 0},
+		{"Greek", "\u0393\u03b9\u03ce\u03c1\u03b3\u03bf\u03c2", 0},
+		{"Armenian", "\u0531\u0580\u0561\u0574 \u054d\u0561\u0580\u0578\u0575\u0561\u0576", 0},
+		{"micro sign", "\u00b5Torrent", 0},
+		{"Japanese with Latin", "\u682a\u5f0f\u4f1a\u793eABC", 0},
+		{"Persian with ZWNJ", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", 0},
+		{"Hindi with ZWJ", "\u0915\u094d\u200d\u0937", 0},
+		{"direction mark at the end", "Jane Doe\u200e", 0},
+		{"BOM at the start", "\ufeffJane Doe", 0},
+		{"letter-like emoji with variation selector", "\u2139\ufe0fInfo Brand\u2122\ufe0fShop", 0},
+		{"keycap emoji", "Top 1\ufe0f\u20e30\ufe0f\u20e3 Deals", 0},
+		{"Greek with lunate sigma", "\u03f9\u03bf\u03c6\u03af\u03b1", 0},
+		// Windows-1252 text labeled ISO-8859-1: the apostrophe becomes U+0092.
+		{"Cyrillic with a trademark sign", "\u041c\u0422\u0421\u2122", 0},
+		{"Cyrillic with a service mark", "\u041c\u0422\u0421\u2120", 0},
+		{"Cyrillic with a numero sign", "\u0421\u0410\u041c \u2116\u0422\u0421", 0},
+		{"Cyrillic with an information emoji", "\u041c\u0422\u0421\u2139\ufe0f", 0},
+		{"Cyrillic with a circled M emoji", "\u041c\u0422\u0421\u24c2\ufe0f", 0},
+		{"mislabeled apostrophe", "Dick\u0092s Sporting Goods", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &email.Message{From: addr(tt.from, "a@evil.net", "evil.net")}
+			if got := check(displayNameObfuscated{}, m); len(got) != tt.want {
+				t.Errorf("%+q: got %+v, want %d findings", tt.from, got, tt.want)
+			}
+		})
+	}
+
+	// No From, or one that didn't parse: nothing to judge.
+	for _, from := range []*email.Address{nil, addr("P\u0430yPal", "", "")} {
+		if got := check(displayNameObfuscated{}, &email.Message{From: from}); len(got) != 0 {
+			t.Errorf("From %+v: got %+v, want none", from, got)
+		}
+	}
+}
+
+// TestBrandInDisguisedName: the brand rule reads a disguised name as a person would.
+func TestBrandInDisguisedName(t *testing.T) {
+	for _, tt := range []struct {
+		name, from, domain, brand string // brand "" means no finding
+	}{
+		{"Cyrillic a", "P\u0430yPal", "evil.net", "paypal"},
+		{"Cyrillic capital that only looks Latin as a capital", "\u0420ayPal \u0412ank", "evil.net", "paypal"},
+		{"Hangul filler", "Pay\u3164Pal", "evil.net", "paypal"},
+		{"Hangul filler as a space", "Wells\u3164Fargo", "evil.net", "wellsfargo"},
+		{"halfwidth filler as a space", "Bank\uffa0of\uffa0America", "evil.net", "bankofamerica"},
+		{"Cyrillic capital I as an l", "Paypa\u0406", "evil.net", "paypal"},
+		{"palochka as an l", "Paypa\u04c0", "evil.net", "paypal"},
+		{"Greek capital iota as an l", "App\u0399e", "evil.net", "apple"},
+		{"Cyrillic capital I as both l and i", "\u0406\u0406nkedIn", "evil.net", "linkedin"},
+		{"control character", "Pay\x00Pal", "evil.net", "paypal"},
+		{"Cyrillic p with a tick", "\u048faypal", "evil.net", "paypal"},
+		{"bold capital iota as an l", "Paypa\U0001d6b0", "evil.net", "paypal"},
+		{"lunate sigma and a filler", "Mi\u03f2ro\u3164soft", "evil.net", "microsoft"},
+		{"trademark sign", "PayPal\u2122", "evil.net", "paypal"},
+		{"information emoji", "\u2139\ufe0fPayPal Support", "evil.net", "paypal"},
+		{"circled M emoji", "\u24c2\ufe0fPayPal", "evil.net", "paypal"},
+		{"information sign as an i", "L\u2139nkedIn", "evil.net", "linkedin"},
+		{"circled M as an M", "\u24c2\ufe0ficrosoft", "evil.net", "microsoft"},
+		{"circled letters", "\u24c5\u24d0\u24e8\u24c5\u24d0\u24db", "evil.net", "paypal"},
+		{"control character as a space", "PayPal\x01Support", "evil.net", "paypal"},
+		{"own domain ends in crypto.com", "My-Crypto.com", "my-crypto.com", ""},
+		{"another site that ends in crypto.com", "Learn-Crypto.com", "learn-crypto.net", ""},
+		{"brand before -crypto.com", "PayPal-Crypto.com", "evil.net", "paypal"},
+		{"crypto.com after a dash", "Support - Crypto.com", "evil.net", "crypto.com"},
+		{"own domain and disguised crypto.com", "My-Crypto.com Cryp\u3164to.com", "my-crypto.com", "crypto.com"},
+		{"crypto.com on a domain anyone can register", "Crypto.com Security", "crypto.com.co", "crypto.com"},
+		{"crypto com, as in Portuguese", "Crypto com Maria", "maria.com.br", ""},
+		{"crypto.community", "Crypto.community", "example.org", ""},
+		{"crypto.com from a domain that ends in it", "Crypto.com", "my-crypto.com", "crypto.com"},
+		{"own domain and crypto.com", "My-Crypto.com at Crypto.com", "my-crypto.com", "crypto.com"},
+		{"name runs past the own domain", "crypto.com-support.net", "com-support.net", "crypto.com"},
+		{"Latin i is not an l", "Appie", "example.org", ""},
+		{"Latin l is not an i", "LCloud", "example.org", ""},
+		{"Latin l next to a disguised word", "LCloud D\u0406Y", "evil.net", ""},
+		{"disguised word in a phrase", "Chase On\u0406ine", "evil.net", "chase"},
+		{"Latin i next to a Ukrainian name", "\u0406\u0432\u0430\u043d Appie", "example.org", ""},
+		{"crypto.com", "Crypto.com Security", "evil.net", "crypto.com"},
+		{"crypto.com disguised", "Crypt\u043e.c\u043em", "evil.net", "crypto.com"},
+		{"crypto.com itself", "Crypto.com", "crypto.com", ""},
+		{"the word crypto", "Crypto Weekly", "example.org", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &email.Message{From: addr(tt.from, "a@"+tt.domain, tt.domain)}
+			got := check(displayNameBrandMismatch{}, m)
+			if tt.brand == "" {
+				if len(got) != 0 {
+					t.Errorf("got %+v, want none", got)
+				}
+				return
+			}
+			if len(got) != 1 || !strings.Contains(got[0].Evidence, "(brand: "+tt.brand+")") {
+				t.Errorf("got %+v, want one finding for %s", got, tt.brand)
+			}
+		})
+	}
+}
+
+// TestBrandInMalformedName: when the encoding is malformed, a brand counts in
+// either reading: ours, or net/mail's, which keeps the words apart here.
+func TestBrandInMalformedName(t *testing.T) {
+	for _, from := range []string{
+		`=?UTF-8?B?UGF5UGFs?= "=?UTF-8?Q?Support?="`,
+		`=?UTF-8?B?UGF5UGFs?= "=?bogus?Q?x?="`,
+		`=?UTF-8?B?UGF5UGFs?= =?bogus?Q?x?=`,
+		`"PayPal=?UTF-8?Q?x?="`,
+		`=?UTF-8?Q?PayPal=3D=3Futf-8=3Fq=3Fx=3F=3D?=`,
+	} {
+		m, err := email.Parse([]byte("From: "+from+" <a@evil.net>\n\nhi"), email.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := check(displayNameBrandMismatch{}, m); len(got) != 1 {
+			t.Errorf("%s (read as %q): got %+v, want one finding", from, m.From.Name, got)
+		}
+	}
+}
+
+// TestAddressInMalformedName: the same for an address in the name. It counts in
+// either reading, and the sender's own address in neither.
+func TestAddressInMalformedName(t *testing.T) {
+	for _, tt := range []struct {
+		from string
+		want int
+	}{
+		{`"service@paypal.com=?UTF-8?Q?=2Eevil.net?=" <a@evil.net>`, 1},
+		{`"=?UTF-8?Q?service=40paypal.com?=" <a@evil.net>`, 1},
+		{`=?UTF-8?Q?jane=40x.com?= "=?UTF-8?Q?Smith?=" <jane@x.com>`, 0},
+		// Decoding drops the space: "jane@x.comSmith".
+		{`"=?UTF-8?Q?jane=40x.com?= =?UTF-8?Q?Smith?=" <jane@x.com>`, 0},
+		{`"=?UTF-8?Q?jane=40mail.x.com?= =?UTF-8?Q?Smith?=" <jane@x.com>`, 0},
+		{`"=?UTF-8?Q?service=40paypal.com?=" <a@paypal.co>`, 1}, // not glue: .com is real
+		{`"=?UTF-8?Q?service=40paypal.com?= =?UTF-8?Q?Support?=" <a@evil.net>`, 1},
+	} {
+		m, err := email.Parse([]byte("From: "+tt.from+"\n\nhi"), email.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := check(displayNameEmbeddedAddress{}, m); len(got) != tt.want {
+			t.Errorf("%s: got %+v, want %d findings", tt.from, got, tt.want)
+		}
+	}
+}
+
+// TestDisguiseInMalformedName: text glued on by malformed encoding must not
+// turn off the folding: "PаyPal" (Cyrillic а) is still disguised before a Ж.
+func TestDisguiseInMalformedName(t *testing.T) {
+	m, err := email.Parse([]byte(`From: "PаyPal=?UTF-8?Q?=D0=96?=" <a@evil.net>`+"\n\nhi"), email.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := check(displayNameObfuscated{}, m); len(got) != 1 {
+		t.Errorf("got %+v, want one finding", got)
+	}
+}
+
+// TestDisguiseChecksOnHugeName: a name can be as long as the email, 25 MB, and
+// the job has 50 s. Without maxNameBytes, 2 MB of U+FDFA, which NFKC expands to
+// 18 characters, took 24 s.
+func TestDisguiseChecksOnHugeName(t *testing.T) {
+	for _, unit := range []string{"a ", "\u0430a ", "\U0001d41a", "\ufdfa", "crypto.com-", "a\u200b\u3164\u0301"} {
+		from := addr(strings.Repeat(unit, 2<<20/len(unit)), "a@evil.net", "evil.net")
+		from.StdName = from.Name + "x" // malformed encoding gives two readings
+		start := time.Now()
+		for _, name := range nameReadings(from) {
+			disguisedBrands(name)
+		}
+		check(displayNameObfuscated{}, &email.Message{From: from})
+		if d := time.Since(start); d > 10*time.Second { // loose, for CI with -race
+			t.Errorf("%+q: took %v", unit, d)
+		}
+	}
+}
+
+// TestPaddingDoesNotHideName: the length limit counts what a reader sees, so
+// blanks and hidden characters can't push the name past it.
+func TestPaddingDoesNotHideName(t *testing.T) {
+	for _, pad := range []string{" ", "\u200b", "\u3164", "\u0301", "\x01", "\u2800", "\u0081", "\u20dd", "\u0903", "\u200b\u3164\ufe0f \u2060"} {
+		name := "Hi " + strings.Repeat(pad, 1<<20/len(pad)) + " P\u0430yPal jane@paypal.com"
+		m := &email.Message{From: addr(name, "a@evil.net", "evil.net")}
+		for _, r := range []Rule{displayNameBrandMismatch{}, displayNameObfuscated{}, displayNameEmbeddedAddress{}} {
+			if got := check(r, m); len(got) != 1 {
+				t.Errorf("%s after %+q padding: got %d findings, want 1", r.ID(), pad, len(got))
+			}
+		}
+	}
+	// Nor can a long name lose what the plain reading finds.
+	for _, name := range []string{
+		strings.Repeat("x ", maxNameBytes) + "PayPal jane@paypal.com",
+		strings.Repeat(" ", maxNameBytes) + "PayPal\u200b\x01Support jane@paypal.com",
+	} {
+		m := &email.Message{From: addr(name, "a@evil.net", "evil.net")}
+		for _, r := range []Rule{displayNameBrandMismatch{}, displayNameEmbeddedAddress{}} {
+			if got := check(r, m); len(got) != 1 {
+				t.Errorf("%s at the end of a long name: got %d findings, want 1", r.ID(), len(got))
+			}
+		}
+	}
+	// A gap and a hidden character in one run are both kept.
+	name := strings.Repeat("a ", maxNameBytes/4) + "Wells\u200b\u200b\u3164\u3164Fargo" + strings.Repeat(" ", maxNameBytes)
+	m := &email.Message{From: addr(name, "a@evil.net", "evil.net")}
+	if got := check(displayNameBrandMismatch{}, m); len(got) != 1 {
+		t.Errorf("gap in a long name: got %d findings, want 1", len(got))
+	}
+}
+
+// TestCutDropsHalfWord: the cut must not leave half a word or domain, which can
+// read as something else: "a@mail.x.c" isn't x.com, and "Upscale" isn't UPS.
+func TestCutDropsHalfWord(t *testing.T) {
+	for _, unit := range []string{"a@mail.x.com ", "a@mail\u200b.x.com, ", "Upscale "} {
+		for shift := range len(unit) { // so the cut lands on every byte of unit
+			name := strings.Repeat("-", shift) + " " + strings.Repeat(unit, 2*maxNameBytes/len(unit))
+			m := &email.Message{From: addr(name, "a@x.com", "x.com")}
+			m.From.StdName = "Jane" // else the plain checks read all of it
+			for _, r := range []Rule{displayNameBrandMismatch{}, displayNameEmbeddedAddress{}} {
+				if got := check(r, m); len(got) != 0 {
+					t.Errorf("%s: %q cut at shift %d: got a finding, want none", r.ID(), unit, shift)
+				}
+			}
+		}
+	}
+	// With no word end in reach, keep the cut name: the brand is still visible.
+	m := &email.Message{From: addr("P\u0430yPal-"+strings.Repeat("a-", maxNameBytes), "a@evil.net", "evil.net")}
+	if got := check(displayNameBrandMismatch{}, m); len(got) != 1 {
+		t.Errorf("PayPal in one long word: got %d findings, want 1", len(got))
+	}
+}
+
+// TestNameReadingsStayApart: the two readings of a name must not join into a
+// phrase that neither has: "365 Office" twice in a row has "Office 365" in it.
+func TestNameReadingsStayApart(t *testing.T) {
+	m, err := email.Parse([]byte("From: 365 Office <a@example.org>\n\nhi"), email.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := check(displayNameBrandMismatch{}, m); len(got) != 0 {
+		t.Errorf("got %+v, want none", got)
+	}
+}
+
+// TestOddCharacterEndsWord: a control or unassigned character ends a word or a
+// domain, as a space does. Only the disguise checks may drop it: gluing on the
+// next word would hide a brand or a domain, or make a sender's own address look
+// like another domain's.
+func TestOddCharacterEndsWord(t *testing.T) {
+	for _, c := range []string{"\x01", "\u0081", "\u2065", "\ufff0", "\U000e0080"} {
+		own := &email.Message{
+			From:  addr("jane@x.com"+c+"Smith", "jane@x.com", "x.com"),
+			Links: []email.Link{{Href: "http://evil.net/", Host: "evil.net", Text: "paypal.com" + c + "login", Source: email.SourceHTMLAnchor}},
+		}
+		if got := check(linkTextMismatch{}, own); len(got) != 1 {
+			t.Errorf("link text with %+q: got %+v, want one finding", c, got)
+		}
+		if got := check(displayNameEmbeddedAddress{}, own); len(got) != 0 {
+			t.Errorf("own address with %+q: got %+v, want none", c, got)
+		}
+		brand := &email.Message{From: addr("PayPal"+c+"Support", "a@evil.net", "evil.net")}
+		if got := check(displayNameBrandMismatch{}, brand); len(got) != 1 {
+			t.Errorf("brand with %+q: got %+v, want one finding", c, got)
+		}
+	}
+}
+
+// TestObfuscatedEvidenceStartsWithAddress: a long disguise is clipped in the
+// report, and must not take the sender's address with it.
+func TestObfuscatedEvidenceStartsWithAddress(t *testing.T) {
+	m := &email.Message{From: addr("P"+strings.Repeat("\U000e0139", 300)+"ayPal", "a@evil.net", "evil.net")}
+	got := check(displayNameObfuscated{}, m)
+	if len(got) != 1 || !strings.HasPrefix(got[0].Evidence, `<a@evil.net> reads as "PayPal", spelled "P\U000e0139`) {
+		t.Errorf("got %+v, want one finding that starts with the address", got)
+	}
+}
+
+// TestDisguisedNameIsSuspicious is the name of phishing_pot sample-12766
+// (issue #26), through the parser: with no link findings it must still score
+// SUSPICIOUS, and the evidence must show both tricks.
+func TestDisguisedNameIsSuspicious(t *testing.T) {
+	raw := "From: \"=?UTF-8?B?Q3LzoIS586CEufOghLl586CEufOghLnzoIS5cPOghLnzoIS586CEuXTQvi5j86CEufOghLnzoIS50L5tIFNl86CEuWN1cvOghLlpdHkgTvOghLlvdGnzoIS5Y2XzoIS5?=\" <a@example.org>\n\nhi"
+	m, err := email.Parse([]byte(raw), email.Options{})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	obfuscated := displayNameObfuscated{}.Check(context.Background(), m)
+	if len(obfuscated) != 1 {
+		t.Fatalf("DISPLAY_NAME_OBFUSCATED: got %+v, want 1 finding", obfuscated)
+	}
+	for _, want := range []string{`reads as "Crypto.com Security Notice"`, `\U000e0139`, `\u043e`} {
+		if !strings.Contains(obfuscated[0].Evidence, want) {
+			t.Errorf("evidence %s does not contain %s", obfuscated[0].Evidence, want)
+		}
+	}
+	all := append(obfuscated, displayNameBrandMismatch{}.Check(context.Background(), m)...)
+	if got := Score(all); got.Total != suspiciousAt {
+		t.Errorf("score = %d, want %d (SUSPICIOUS) from %+v", got.Total, suspiciousAt, all)
+	}
+}

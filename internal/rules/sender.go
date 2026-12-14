@@ -4,7 +4,12 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/net/publicsuffix"
 
 	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
 	"github.com/AidanL23/phishcheck/internal/email"
@@ -52,29 +57,136 @@ var embeddedDomain = regexp.MustCompile(`@((?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+)`
 
 func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) []Finding {
 	// Only From: it's the name the reader sees. No real domain, nothing to compare.
-	if m.From == nil || m.From.Name == "" || m.From.RegisteredDomain == "" {
+	if m.From == nil || m.From.RegisteredDomain == "" {
 		return nil
 	}
-	var out []Finding
+	own := m.From.RegisteredDomain
+	name := m.From.StdName
+	fires := len(otherDomains(name, own)) > 0
+	if !fires && m.From.Name != name {
+		name = shortened(m.From.Name)
+		fires = slices.ContainsFunc(otherDomains(name, own), func(d string) bool { return !gluedToOwn(d, own) })
+	}
+	if !fires {
+		return nil
+	}
+	return []Finding{{
+		RuleID:      r.ID(),
+		Severity:    pb.Severity_SEVERITY_HIGH,
+		Description: "Display name contains an email address from a different domain than the real sender",
+		Evidence:    fromEvidence(name, m.From.Address),
+	}}
+}
+
+// otherDomains returns the domains of the addresses in name that aren't under
+// own, the sender's registered domain.
+func otherDomains(name, own string) []string {
+	var out []string
 	// visible() first, so "john＠paypal.com" (fullwidth @) still matches.
-	for _, match := range embeddedDomain.FindAllStringSubmatch(strings.ToLower(visible(m.From.Name)), -1) {
+	for _, match := range embeddedDomain.FindAllStringSubmatch(strings.ToLower(visible(name)), -1) {
 		claimed, err := email.RegisteredDomain(match[1])
 		if err != nil {
 			claimed = match[1] // not a registrable domain; compare it as written
 		}
 		// Same domain is legitimate: Outlook sends "jane@x.com" <jane@x.com>.
-		if claimed == m.From.RegisteredDomain {
-			continue
+		if claimed != own {
+			out = append(out, match[1])
 		}
-		out = append(out, Finding{
-			RuleID:      r.ID(),
-			Severity:    pb.Severity_SEVERITY_HIGH,
-			Description: "Display name contains an email address from a different domain than the real sender",
-			Evidence:    fromEvidence(m.From),
-		})
-		break // one finding per header; the evidence would be identical anyway
 	}
 	return out
+}
+
+// gluedToOwn reports whether domain is own with the next word stuck to it.
+// Decoding drops the space between two encoded-words, so an honest "jane@x.com"
+// "Smith" reads as jane@x.comSmith. A real top-level domain is never glue:
+// paypal.com isn't paypal.co and an "m".
+func gluedToOwn(domain, own string) bool {
+	_, rest, ok := strings.Cut("."+domain, "."+own)
+	if !ok || strings.HasPrefix(rest, ".") {
+		return false
+	}
+	suffix, icann := publicsuffix.PublicSuffix(domain)
+	return !icann && !strings.Contains(suffix, ".")
+}
+
+// nameReadings returns a's name as the disguise checks read it: one reading, or
+// two if the encoding is malformed, since clients then show different names.
+func nameReadings(a *email.Address) []string {
+	if a.StdName == a.Name {
+		return []string{shortened(a.Name)}
+	}
+	return []string{shortened(a.Name), shortened(a.StdName)}
+}
+
+// maxNameBytes is how much of a name the disguise checks read. No client shows
+// this much, and they would take minutes on a 25 MB name. The plain checks,
+// otherDomains and brandsInName, read all of it.
+const maxNameBytes = 64 << 10
+
+// shortened cuts a name longer than maxNameBytes. It first reduces each run of
+// characters that show no text to one of each kind, or padding could push
+// "PаyPal" past the cut while a reader still sees it.
+func shortened(name string) string {
+	if len(name) <= maxNameBytes {
+		return name
+	}
+	var b strings.Builder
+	var kept [textless]bool // the kinds already kept from this run
+	for _, r := range name {
+		if k := kindOf(r); k == text {
+			kept = [textless]bool{}
+		} else if kept[k] {
+			continue
+		} else {
+			kept[k] = true
+		}
+		if b.Len()+utf8.RuneLen(r) > maxNameBytes {
+			return dropHalfWord(b.String())
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// The kinds of character that shortened tells apart.
+const (
+	blank = iota
+	filler
+	hidden
+	controlChar
+	mark
+	textless // the number of kinds above, which show no text of their own
+	text
+)
+
+func kindOf(r rune) int {
+	switch {
+	case unicode.IsSpace(r) || r == '\u2800': // the braille blank
+		return blank
+	case strings.ContainsRune(fillers, r):
+		return filler
+	case invisible(r):
+		return hidden
+	case unicode.Is(unicode.Cc, r):
+		return controlChar
+	case unicode.Is(unicode.M, r):
+		return mark
+	}
+	return text
+}
+
+// dropHalfWord removes the word or domain a cut went through: half of one can
+// read as another's. Anything longer than a domain can be is kept.
+func dropHalfWord(cut string) string {
+	const maxDomain = 253
+	whole := strings.TrimRightFunc(cut, func(r rune) bool {
+		k := kindOf(r)
+		return letterOrDigit(r) || r == '.' || r == '-' || k == hidden || k == controlChar || k == mark
+	})
+	if len(cut)-len(whole) > maxDomain {
+		return cut
+	}
+	return whole
 }
 
 // displayNameBrandMismatch fires on `"PayPal Support" <alerts@secure-login.net>`:
@@ -87,24 +199,62 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 	// Address == "" means From failed to parse: there's no real sender to judge.
 	// An empty RegisteredDomain (e.g. an IP literal) still fires, since it
 	// can't be the brand's domain.
-	if m.From == nil || m.From.Name == "" || m.From.Address == "" {
+	if m.From == nil || m.From.Address == "" {
 		return nil
 	}
 	var out []Finding
-	for _, b := range brandsInName(m.From.Name) {
-		if b.ownsDomain(m.From.RegisteredDomain) {
-			continue
+	seen := map[string]bool{} // one finding per brand, however many readings name it
+	add := func(name string, found []Brand) {
+		for _, b := range found {
+			if seen[b.Name] || b.ownsDomain(m.From.RegisteredDomain) {
+				continue
+			}
+			seen[b.Name] = true
+			out = append(out, Finding{
+				RuleID:      r.ID(),
+				Severity:    pb.Severity_SEVERITY_MEDIUM,
+				Description: "Display name names a well-known brand, but the address is not one of that brand's domains",
+				// Brand in the evidence: "PayPal via DocuSign" gives two findings,
+				// and dedupe would merge them if the evidence were the same.
+				Evidence: fmt.Sprintf("%s (brand: %s)", fromEvidence(name, m.From.Address), b.Name),
+			})
 		}
-		out = append(out, Finding{
-			RuleID:      r.ID(),
-			Severity:    pb.Severity_SEVERITY_MEDIUM,
-			Description: "Display name names a well-known brand, but the address is not one of that brand's domains",
-			// Brand in the evidence: "PayPal via DocuSign" gives two findings,
-			// and dedupe would merge them if the evidence were the same.
-			Evidence: fmt.Sprintf("%s (brand: %s)", fromEvidence(m.From), b.Name),
-		})
+	}
+	add(m.From.StdName, brandsInName(m.From.StdName))
+	for _, name := range nameReadings(m.From) {
+		add(name, disguisedBrands(name))
 	}
 	return out
+}
+
+// displayNameObfuscated fires on a name written to read one way and compare
+// another: "Pay\u200bPal" with a hidden character, or "Pаypal" with a Cyrillic
+// а. Some honest names fire too: "SMSка", or a Cyrillic С typed for a C, which
+// share a key on Russian keyboards. Alone it scores 10, still CLEAN.
+type displayNameObfuscated struct{}
+
+func (displayNameObfuscated) ID() string { return "DISPLAY_NAME_OBFUSCATED" }
+
+func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Finding {
+	if m.From == nil || m.From.Address == "" {
+		return nil
+	}
+	for _, name := range nameReadings(m.From) {
+		seen := asRead(name)
+		plain := foldLookalikes(seen)
+		if plain == seen && !splitByInvisible(name) {
+			continue
+		}
+		return []Finding{{
+			RuleID:      r.ID(),
+			Severity:    pb.Severity_SEVERITY_MEDIUM,
+			Description: "Display name is disguised with invisible characters or lookalike letters from another alphabet",
+			// %+q spells out the lookalikes too, which %q prints as they look.
+			// Address first, so clipping a long disguise doesn't cut it off.
+			Evidence: fmt.Sprintf("<%s> reads as %q, spelled %+q", m.From.Address, plain, name),
+		}}
+	}
+	return nil
 }
 
 // senderNoTLD fires on a From or Reply-To such as no-reply@teuiokskhhxkpq:
@@ -136,9 +286,9 @@ func (r senderNoTLD) Check(_ context.Context, m *email.Message) []Finding {
 	return out
 }
 
-// fromEvidence shows From as `"Name" <address>`. %q escapes control and
+// fromEvidence shows a reading of From as `"Name" <address>`. %q escapes control and
 // invisible characters, so a zero-width space shows up as \u200b instead of
 // hiding the trick from the analyst.
-func fromEvidence(a *email.Address) string {
-	return fmt.Sprintf("%q <%s>", a.Name, a.Address)
+func fromEvidence(name, address string) string {
+	return fmt.Sprintf("%q <%s>", name, address)
 }

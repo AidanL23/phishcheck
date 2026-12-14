@@ -3,7 +3,6 @@ package rules
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -115,10 +114,14 @@ func (urlLookalikeDomain) ID() string { return "URL_LOOKALIKE_DOMAIN" }
 const minLookalikeLabel = 5
 
 // lookalikeTargets is every brand domain long enough to compare against,
-// built once from brands.go.
+// built once from brands.go. crypto.com (a Name with a dot) is left out: the
+// word is so common that cryptos.com and krypto.com are honest neighbors.
 var lookalikeTargets = func() []string {
 	var out []string
 	for _, b := range brands {
+		if strings.Contains(b.Name, ".") {
+			continue
+		}
 		for _, d := range b.Domains {
 			if utf8.RuneCountInString(domainName(d)) >= minLookalikeLabel {
 				out = append(out, d)
@@ -201,12 +204,9 @@ func (r urlBrandInUnrelatedDomain) Check(_ context.Context, m *email.Message) []
 		if err != nil {
 			continue // "localhost" or a bare suffix: nothing to compare
 		}
-		// Split on dots and hyphens and match whole words, so "paypal-secure"
-		// gives "paypal", but "startups.com" never gives "ups".
-		words := strings.FieldsFunc(d.host, func(r rune) bool { return r == '.' || r == '-' })
 		name := domainName(rd)
 		for _, b := range brands {
-			if b.ownsDomain(rd) || !slices.Contains(words, b.Name) {
+			if b.ownsDomain(rd) || !namesBrand(d.host, rd, b) {
 				continue
 			}
 			// amazon.co.uk and paypal.de: the brand name on another suffix is
@@ -227,6 +227,24 @@ func (r urlBrandInUnrelatedDomain) Check(_ context.Context, m *email.Message) []
 		}
 	}
 	return out
+}
+
+// namesBrand reports whether host, whose registered domain is rd, names b.
+// crypto.com brings its own ".com", so for it the host's public suffix doesn't
+// count, and neither does a "crypto" after a hyphen: my-crypto.com isn't naming
+// it, even as my-crypto.com.pages.dev.
+func namesBrand(host, rd string, b Brand) bool {
+	if strings.Contains(b.Name, ".") {
+		host = strings.TrimSuffix(strings.TrimSuffix(host, "."), strings.TrimPrefix(rd, domainName(rd)))
+		host = strings.ReplaceAll(host, "-"+b.Name, "")
+	}
+	return hostNames(host, b.Name)
+}
+
+// hostNames reports whether host has brand as whole words, split on dots and
+// hyphens: "paypal-secure" names "paypal", but "startups.com" never names "ups".
+func hostNames(host, brand string) bool {
+	return strings.Contains("."+strings.ReplaceAll(host, "-", ".")+".", "."+brand+".")
 }
 
 // urlShortener fires on links through a URL shortener. The click goes
