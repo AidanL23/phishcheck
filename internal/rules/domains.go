@@ -3,7 +3,6 @@ package rules
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -201,12 +200,15 @@ func (r urlBrandInUnrelatedDomain) Check(_ context.Context, m *email.Message) []
 		if err != nil {
 			continue // "localhost" or a bare suffix: nothing to compare
 		}
-		// Split on dots and hyphens and match whole words, so "paypal-secure"
-		// gives "paypal", but "startups.com" never gives "ups".
-		words := strings.FieldsFunc(d.host, func(r rune) bool { return r == '.' || r == '-' })
 		name := domainName(rd)
 		for _, b := range brands {
-			if b.ownsDomain(rd) || !slices.Contains(words, b.Name) {
+			host := d.host
+			// crypto.com brings its own ".com", so the host's real suffix
+			// doesn't count: my-crypto.com isn't naming it.
+			if strings.Contains(b.Name, ".") {
+				host = strings.TrimSuffix(strings.TrimSuffix(host, "."), strings.TrimPrefix(rd, name))
+			}
+			if b.ownsDomain(rd) || !hostNames(host, b.Name) {
 				continue
 			}
 			// amazon.co.uk and paypal.de: the brand name on another suffix is
@@ -227,6 +229,12 @@ func (r urlBrandInUnrelatedDomain) Check(_ context.Context, m *email.Message) []
 		}
 	}
 	return out
+}
+
+// hostNames reports whether host has brand as whole words, split on dots and
+// hyphens: "paypal-secure" names "paypal", but "startups.com" never names "ups".
+func hostNames(host, brand string) bool {
+	return strings.Contains("."+strings.ReplaceAll(host, "-", ".")+".", "."+brand+".")
 }
 
 // urlShortener fires on links through a URL shortener. The click goes
