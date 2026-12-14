@@ -97,13 +97,20 @@ func TestBrandInDisguisedName(t *testing.T) {
 		{"lunate sigma and a filler", "Mi\u03f2ro\u3164soft", "evil.net", "microsoft"},
 		{"trademark sign", "PayPal\u2122", "evil.net", "paypal"},
 		{"circled letters", "\u24c5\u24d0\u24e8\u24c5\u24d0\u24db", "evil.net", "paypal"},
+		{"control character as a space", "PayPal\x01Support", "evil.net", "paypal"},
 		{"own domain ends in crypto.com", "My-Crypto.com", "my-crypto.com", ""},
+		{"another site that ends in crypto.com", "Learn-Crypto.com", "learn-crypto.net", ""},
+		{"brand before -crypto.com", "PayPal-Crypto.com", "evil.net", "paypal"},
+		{"crypto.com after a dash", "Support - Crypto.com", "evil.net", "crypto.com"},
+		{"own domain and disguised crypto.com", "My-Crypto.com Cryp\u3164to.com", "my-crypto.com", "crypto.com"},
 		{"own domain is crypto.com.br", "Crypto.com.br News", "crypto.com.br", ""},
 		{"crypto.com from a domain that ends in it", "Crypto.com", "my-crypto.com", "crypto.com"},
 		{"own domain and crypto.com", "My-Crypto.com at Crypto.com", "my-crypto.com", "crypto.com"},
 		{"own domain imitates crypto.com", "crypto-com.net", "crypto-com.net", "crypto.com"},
 		{"name runs past the own domain", "crypto.com-support.net", "com-support.net", "crypto.com"},
 		{"Latin i is not an l", "Appie", "example.org", ""},
+		{"Latin l is not an i", "LCloud", "example.org", ""},
+		{"Latin i next to a Ukrainian name", "\u0406\u0432\u0430\u043d Appie", "example.org", ""},
 		{"crypto.com", "Crypto.com Security", "evil.net", "crypto.com"},
 		{"crypto.com disguised", "Crypt\u043e.c\u043em", "evil.net", "crypto.com"},
 		{"crypto.com itself", "Crypto.com", "crypto.com", ""},
@@ -122,6 +129,54 @@ func TestBrandInDisguisedName(t *testing.T) {
 				t.Errorf("got %+v, want one finding for %s", got, tt.brand)
 			}
 		})
+	}
+}
+
+// TestBrandInMalformedName: when the encoding is malformed, a brand counts in
+// either reading: ours, or net/mail's, which keeps the words apart here.
+func TestBrandInMalformedName(t *testing.T) {
+	for _, from := range []string{
+		`=?UTF-8?B?UGF5UGFs?= "=?UTF-8?Q?Support?="`,
+		`=?UTF-8?B?UGF5UGFs?= "=?bogus?Q?x?="`,
+		`=?UTF-8?B?UGF5UGFs?= =?bogus?Q?x?=`,
+		`"PayPal=?UTF-8?Q?x?="`,
+		`=?UTF-8?Q?PayPal=3D=3Futf-8=3Fq=3Fx=3F=3D?=`,
+	} {
+		m, err := email.Parse([]byte("From: "+from+" <a@evil.net>\n\nhi"), email.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := check(displayNameBrandMismatch{}, m); len(got) != 1 {
+			t.Errorf("%s (read as %q): got %+v, want one finding", from, m.From.Name, got)
+		}
+	}
+}
+
+// TestNameReadingsStayApart: the two readings of a name must not join into a
+// phrase that neither has: "365 Office" twice in a row has "Office 365" in it.
+func TestNameReadingsStayApart(t *testing.T) {
+	m, err := email.Parse([]byte("From: 365 Office <a@example.org>\n\nhi"), email.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := check(displayNameBrandMismatch{}, m); len(got) != 0 {
+		t.Errorf("got %+v, want none", got)
+	}
+}
+
+// TestControlCharacterEndsDomain: a control character ends a domain, as a space
+// does. Dropping it would glue on the next word and hide the domain, or make a
+// sender's own address look like another domain's.
+func TestControlCharacterEndsDomain(t *testing.T) {
+	m := &email.Message{
+		From:  addr("jane@x.com\x01Smith", "jane@x.com", "x.com"),
+		Links: []email.Link{{Href: "http://evil.net/", Host: "evil.net", Text: "paypal.com\x01login", Source: email.SourceHTMLAnchor}},
+	}
+	if got := check(linkTextMismatch{}, m); len(got) != 1 {
+		t.Errorf("link text: got %+v, want one finding", got)
+	}
+	if got := check(displayNameEmbeddedAddress{}, m); len(got) != 0 {
+		t.Errorf("own address: got %+v, want none", got)
 	}
 }
 

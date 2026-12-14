@@ -68,31 +68,50 @@ func (b Brand) ownsDomain(registered string) bool {
 }
 
 // brandsInName returns every brand whose phrase appears as whole words in a
-// display name. Whole words, so "Purchase" never matches and "Groups" isn't UPS.
-func brandsInName(name string) []Brand {
-	// With each filler as a space and without it: "Wells\u3164Fargo" needs
-	// the first, "Pay\u3164Pal" the second.
-	seen := asRead(name)
-	words := nameWords(seen) + nameWords(visible(lunateSigma.Replace(name)))
-	// These capital I's pass for a lowercase l too ("Paypa\u0406"), so with one
-	// in the name, i and l count as the same letter.
-	iIsL := strings.ContainsAny(seen, "\u0406\u04c0\u0399")
-	if iIsL {
-		words = strings.ReplaceAll(words, "i", "l")
+// display name, given in one or more readings. Whole words, so "Purchase" never matches and "Groups" isn't UPS.
+func brandsInName(readings ...string) []Brand {
+	// nameWords puts a space at each end, so no phrase spans two readings.
+	var words, asL string
+	for _, name := range readings {
+		name = afterHyphen.ReplaceAllString(name, "$1 ")
+		// With each filler and control character as a space and without it:
+		// "Wells\u3164Fargo" needs the first, "Pay\u3164Pal" the second.
+		for _, s := range []string{asRead(name), visible(dropControls(lunateSigma.Replace(name)))} {
+			words += nameWords(s)
+			asL += nameWords(capitalIAsL(s))
+		}
 	}
+	hasIAsL := asL != words // else "LCloud" would match "icloud"
 	var out []Brand
 	for _, b := range brands {
 		for _, p := range b.Phrases {
-			if iIsL {
-				p = strings.ReplaceAll(p, "i", "l")
-			}
-			if strings.Contains(words, " "+p+" ") {
+			if strings.Contains(words, " "+p+" ") ||
+				hasIAsL && strings.Contains(asL, " "+strings.ReplaceAll(p, "i", "l")+" ") {
 				out = append(out, b)
 				break // one hit per brand, so a brand never fires twice for one name
 			}
 		}
 	}
 	return out
+}
+
+// afterHyphen finds a crypto.com that is the end of another site's name, such
+// as Learn-Crypto.com.
+var afterHyphen = regexp.MustCompile(`(?i)([\p{L}\p{N}])-crypto\.com\b`)
+
+// capitalI holds the capital I's that pass for a lowercase l ("Paypa\u0406").
+const capitalI = "\u0406\u04c0\u0399"
+
+// capitalIAsL folds each disguised word of s that has one of them, writing
+// every i as an l. Only that word, so "Іван Appie" doesn't name Apple.
+func capitalIAsL(s string) string {
+	return letterRun.ReplaceAllStringFunc(s, func(word string) string {
+		folded := foldLookalikes(word)
+		if folded == word || !strings.ContainsAny(word, capitalI) {
+			return word
+		}
+		return strings.NewReplacer("I", "l", "i", "l").Replace(folded)
+	})
 }
 
 // visible returns s as a reader sees it. NFKC folds lookalike forms to plain
@@ -126,14 +145,27 @@ func asRead(name string) string {
 }
 
 // invisible reports whether r is there without being seen: zero-width
-// characters, soft hyphens, variation selectors, fillers and ASCII control
-// characters. Combining accents are not invisible. Nor are U+0080-U+009F:
-// they turn up in honest mail, as Windows-1252 punctuation labeled ISO-8859-1.
+// characters, soft hyphens, variation selectors and fillers. Combining accents
+// are not invisible.
 func invisible(r rune) bool {
-	if r < 0x20 || r == 0x7f {
-		return !unicode.IsSpace(r)
-	}
 	return unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
+}
+
+// control reports whether r is an ASCII control character other than a space.
+// visible keeps these, so "paypal.com\x01login" still ends the domain there.
+// U+0080-U+009F don't count: they turn up in honest mail, as Windows-1252
+// punctuation labeled ISO-8859-1.
+func control(r rune) bool {
+	return (r < 0x20 || r == 0x7f) && !unicode.IsSpace(r)
+}
+
+func dropControls(s string) string {
+	return strings.Map(func(r rune) rune {
+		if control(r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // lookalikes maps letters of other alphabets to the Latin letter they are
@@ -185,14 +217,14 @@ func foldLookalikes(s string) string {
 	})
 }
 
-// splitByInvisible reports whether an invisible character sits between two
+// splitByInvisible reports whether an invisible or control character is between two
 // letters or digits of a word. Only Latin, Cyrillic and Greek letters count:
 // emoji, Arabic and Indic scripts need joiners and selectors to display correctly.
 func splitByInvisible(s string) bool {
 	afterLetter, hidden := false, false
 	for _, r := range s {
 		switch {
-		case invisible(r):
+		case invisible(r) || control(r):
 			hidden = afterLetter
 		case wordChar(r):
 			if hidden {

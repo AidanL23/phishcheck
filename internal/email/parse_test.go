@@ -49,7 +49,13 @@ func TestParseDecodesNameOnce(t *testing.T) {
 		{"unquoted", twice, "PayPal=?utf-8?q?x?="},
 		{"quoted", `"` + twice + `"`, "PayPal=?utf-8?q?x?="},
 		{"comment with a quote", `Team (") ` + twice, "Team PayPal=?utf-8?q?x?="},
-		{"quoted and unquoted words", `"=?UTF-8?B?UGF5UGFs?=" =?UTF-8?Q?_Support?=`, "PayPal Support"},
+		{"quoted, then unquoted", `"=?UTF-8?B?UGF5UGFs?=" =?UTF-8?Q?_Support?=`, "PayPal Support"},
+		{"unquoted, then quoted", `=?UTF-8?B?UGF5UGFs?= "=?UTF-8?Q?_Support?="`, "PayPal Support"},
+		{"encoded part inside a word", "Conseil Sant=?UTF-8?B?w6k=?=", "Conseil Santé"},
+		{"escaped quote inside quotes", `"=?UTF-8?B?UGF5UGFs?= \"Support\""`, `PayPal "Support"`},
+		// A bad word after a good one must not undo the good one.
+		{"unknown charset after a good word", "=?UTF-8?B?UGF5UGFs?= =?bogus?Q?x?=", "PayPal"},
+		{"quoted unknown charset after a good word", `=?UTF-8?B?UGF5UGFs?= "=?bogus?Q?x?="`, "PayPal =?bogus?Q?x?="},
 		{"character split across words", "=?UTF-8?B?Q2Fmww==?= =?UTF-8?Q?=A9_Nord?=", "Café Nord"},
 		{"plain", "Jane Doe", "Jane Doe"},
 	} {
@@ -65,6 +71,17 @@ func TestParseDecodesNameOnce(t *testing.T) {
 				t.Errorf("ReplyTo = %+v, want a second address named %q", m.ReplyTo, tt.want)
 			}
 		})
+	}
+}
+
+// TestParseKeepsQuotedLocalPart: only names are decoded, never the address.
+func TestParseKeepsQuotedLocalPart(t *testing.T) {
+	m, err := Parse([]byte("From: \"=?UTF-8?B?UGF5UGFs?=\" <\"=?x?=\"@b.com>\r\n\r\nbody\r\n"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.From.Name != "PayPal" || m.From.Address != "=?x?=@b.com" {
+		t.Errorf("From = %+v, want PayPal and =?x?=@b.com", m.From)
 	}
 }
 

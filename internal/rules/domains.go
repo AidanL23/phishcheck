@@ -231,10 +231,12 @@ func (r urlBrandInUnrelatedDomain) Check(_ context.Context, m *email.Message) []
 
 // namesBrand reports whether host, whose registered domain is rd, names b.
 // crypto.com brings its own ".com", so for it the host's public suffix doesn't
-// count: my-crypto.com isn't naming it.
+// count, and neither does a "crypto" after a hyphen: my-crypto.com isn't naming
+// it, even as my-crypto.com.pages.dev.
 func namesBrand(host, rd string, b Brand) bool {
 	if strings.Contains(b.Name, ".") {
 		host = strings.TrimSuffix(strings.TrimSuffix(host, "."), strings.TrimPrefix(rd, domainName(rd)))
+		host = strings.ReplaceAll(host, "-"+b.Name, "")
 	}
 	return hostNames(host, b.Name)
 }

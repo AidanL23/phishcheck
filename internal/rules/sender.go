@@ -91,8 +91,15 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 		return nil
 	}
 	var out []Finding
-	for _, b := range brandsInName(m.From.Name) {
-		if b.ownsDomain(m.From.RegisteredDomain) || onlyNamesOwnDomain(m.From, b) {
+	// Both readings: clients differ on malformed encoding, and "PayPal" in
+	// either is a brand somebody sees.
+	for _, b := range brandsInName(m.From.Name, m.From.StdName) {
+		if b.ownsDomain(m.From.RegisteredDomain) {
+			continue
+		}
+		// crypto.com.br spelling out its own domain. As in the link rule, a
+		// country suffix isn't treated as an imitation.
+		if strings.Contains(b.Name, ".") && strings.HasPrefix(m.From.RegisteredDomain, b.Name+".") {
 			continue
 		}
 		out = append(out, Finding{
@@ -105,23 +112,6 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 		})
 	}
 	return out
-}
-
-// onlyNamesOwnDomain reports whether a's name mentions b only by spelling out
-// a's own domain, as in "My-Crypto.com" <a@my-crypto.com>. Like the link rule,
-// it exempts such a domain only if its public suffix supplies the brand's ".com".
-func onlyNamesOwnDomain(a *email.Address, b Brand) bool {
-	rd := a.RegisteredDomain
-	if !hostNames(rd, b.Name) || namesBrand(rd, rd, b) {
-		return false
-	}
-	name := strings.ToLower(foldLookalikes(asRead(a.Name)))
-	for _, left := range brandsInName(strings.ReplaceAll(name, rd, " ")) {
-		if left.Name == b.Name {
-			return false
-		}
-	}
-	return true
 }
 
 // displayNameObfuscated fires on a name written to read one way and compare

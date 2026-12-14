@@ -131,6 +131,8 @@ func TestLinkRules(t *testing.T) {
 		{"brand: ends in crypto.com", urlBrandInUnrelatedDomain{}, link("http://my-crypto.com/", "my-crypto.com"), nil},
 		{"brand: ends in crypto.com with a root dot", urlBrandInUnrelatedDomain{}, link("http://my-crypto.com./", "my-crypto.com."), nil},
 		{"brand: crypto on a com.br domain", urlBrandInUnrelatedDomain{}, link("http://www.crypto.com.br/", "www.crypto.com.br"), nil},
+		{"brand: ends in crypto.com, under another domain", urlBrandInUnrelatedDomain{},
+			link("http://learn-crypto.com.pages.dev/", "learn-crypto.com.pages.dev"), nil},
 		{"brand: the word crypto", urlBrandInUnrelatedDomain{}, link("http://crypto.example.com/", "crypto.example.com"), nil},
 
 		{"shortener", urlShortener{}, link("https://www.bit.ly/abc", "www.bit.ly"), one(low, "https://www.bit.ly/abc")},
