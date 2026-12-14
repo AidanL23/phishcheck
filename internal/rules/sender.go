@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
 	"github.com/AidanL23/phishcheck/internal/email"
@@ -83,9 +85,61 @@ func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) [
 // somebody sees.
 func nameReadings(a *email.Address) []string {
 	if a.StdName == "" || a.StdName == a.Name {
-		return []string{a.Name}
+		return []string{shortened(a.Name)}
 	}
-	return []string{a.Name, a.StdName}
+	return []string{shortened(a.Name), shortened(a.StdName)}
+}
+
+// maxNameBytes is how much of a name the rules read. No client shows this much,
+// and a 25 MB name would take longer than the job has.
+const maxNameBytes = 64 << 10
+
+// shortened cuts a name longer than maxNameBytes. It first reduces each run of
+// blank, hidden and combining characters to one of each kind, or padding could
+// push "PayPal" past the cut while a reader still sees it.
+func shortened(name string) string {
+	if len(name) <= maxNameBytes {
+		return name
+	}
+	var b strings.Builder
+	var blank, hidden, mark bool // already kept from this run
+	for _, r := range name {
+		var kept *bool
+		switch {
+		case unicode.IsSpace(r) || strings.ContainsRune(fillers, r):
+			kept = &blank
+		case invisible(r) || control(r):
+			kept = &hidden
+		case unicode.Is(unicode.Mn, r):
+			kept = &mark
+		default:
+			blank, hidden, mark = false, false, false
+		}
+		if kept != nil {
+			if *kept {
+				continue
+			}
+			*kept = true
+		}
+		if b.Len()+utf8.RuneLen(r) > maxNameBytes {
+			return dropHalfWord(b.String())
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// dropHalfWord removes the word or domain a cut went through: half of one can
+// read as another's. Anything longer than a domain can be is kept.
+func dropHalfWord(cut string) string {
+	const maxDomain = 253
+	whole := strings.TrimRightFunc(cut, func(r rune) bool {
+		return letterOrDigit(r) || r == '.' || r == '-' || invisible(r) || control(r) || unicode.Is(unicode.Mn, r)
+	})
+	if len(cut)-len(whole) > maxDomain {
+		return cut
+	}
+	return whole
 }
 
 // displayNameBrandMismatch fires on `"PayPal Support" <alerts@secure-login.net>`:

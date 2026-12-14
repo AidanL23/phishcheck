@@ -60,6 +60,8 @@ func TestDisplayNameObfuscated(t *testing.T) {
 		{"Cyrillic with a trademark sign", "\u041c\u0422\u0421\u2122", 0},
 		{"Cyrillic with a service mark", "\u041c\u0422\u0421\u2120", 0},
 		{"Cyrillic with a numero sign", "\u0421\u0410\u041c \u2116\u0422\u0421", 0},
+		{"Cyrillic with an information emoji", "\u041c\u0422\u0421\u2139\ufe0f", 0},
+		{"Cyrillic with a circled M emoji", "\u041c\u0422\u0421\u24c2\ufe0f", 0},
 		{"mislabeled apostrophe", "Dick\u0092s Sporting Goods", 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -97,6 +99,10 @@ func TestBrandInDisguisedName(t *testing.T) {
 		{"bold capital iota as an l", "Paypa\U0001d6b0", "evil.net", "paypal"},
 		{"lunate sigma and a filler", "Mi\u03f2ro\u3164soft", "evil.net", "microsoft"},
 		{"trademark sign", "PayPal\u2122", "evil.net", "paypal"},
+		{"information emoji", "\u2139\ufe0fPayPal Support", "evil.net", "paypal"},
+		{"circled M emoji", "\u24c2\ufe0fPayPal", "evil.net", "paypal"},
+		{"information sign as an i", "L\u2139nkedIn", "evil.net", "linkedin"},
+		{"circled M as an M", "\u24c2\ufe0ficrosoft", "evil.net", "microsoft"},
 		{"circled letters", "\u24c5\u24d0\u24e8\u24c5\u24d0\u24db", "evil.net", "paypal"},
 		{"control character as a space", "PayPal\x01Support", "evil.net", "paypal"},
 		{"own domain ends in crypto.com", "My-Crypto.com", "my-crypto.com", ""},
@@ -190,22 +196,61 @@ func TestDisguiseInMalformedName(t *testing.T) {
 }
 
 // TestNameRulesOnHugeName: a name can be as long as the email, 25 MB, and the
-// job has 50 s. With a regexp per word, 2 MB took 6 s. The limit is loose, for
-// CI with -race.
+// job has 50 s. Without maxNameBytes, 2 MB of U+FDFA, which NFKC expands to 18
+// characters, took 24 s.
 func TestNameRulesOnHugeName(t *testing.T) {
-	for _, unit := range []string{"a ", "\u0430a ", "a\u200b", "\U0001d41a", "crypto.com-"} {
-		name := strings.Repeat(unit, 1<<20/len(unit)) + " PayPal"
-		m := &email.Message{From: addr(name, "a@evil.net", "evil.net")}
+	for _, unit := range []string{"a ", "\u0430a ", "\U0001d41a", "\ufdfa", "crypto.com-", "a\u200b\u3164\u0301"} {
+		from := addr(strings.Repeat(unit, 2<<20/len(unit)), "a@evil.net", "evil.net")
+		from.StdName = from.Name + "x" // malformed encoding gives two readings
+		m := &email.Message{From: from}
 		start := time.Now()
-		got := check(displayNameBrandMismatch{}, m)
+		check(displayNameBrandMismatch{}, m)
 		check(displayNameObfuscated{}, m)
 		check(displayNameEmbeddedAddress{}, m)
-		if d := time.Since(start); d > 8*time.Second {
+		if d := time.Since(start); d > 20*time.Second { // loose, for CI with -race
 			t.Errorf("%+q: took %v", unit, d)
 		}
-		if len(got) == 0 {
-			t.Errorf("%+q: PayPal at the end of the name was missed", unit)
+	}
+}
+
+// TestPaddingDoesNotHideName: the length limit counts what a reader sees, so
+// blanks and hidden characters can't push the name past it.
+func TestPaddingDoesNotHideName(t *testing.T) {
+	for _, pad := range []string{" ", "\u200b", "\u3164", "\u0301", "\x01", "\u200b\u3164\ufe0f \u2060"} {
+		name := "Hi " + strings.Repeat(pad, 1<<20/len(pad)) + " P\u0430yPal jane@paypal.com"
+		m := &email.Message{From: addr(name, "a@evil.net", "evil.net")}
+		for _, r := range []Rule{displayNameBrandMismatch{}, displayNameObfuscated{}, displayNameEmbeddedAddress{}} {
+			if got := check(r, m); len(got) != 1 {
+				t.Errorf("%s after %+q padding: got %d findings, want 1", r.ID(), pad, len(got))
+			}
 		}
+	}
+	// A gap and a hidden character in one run are both kept.
+	name := strings.Repeat("a ", maxNameBytes/4) + "Wells\u200b\u200b\u3164\u3164Fargo" + strings.Repeat(" ", maxNameBytes)
+	m := &email.Message{From: addr(name, "a@evil.net", "evil.net")}
+	if got := check(displayNameBrandMismatch{}, m); len(got) != 1 {
+		t.Errorf("gap in a long name: got %d findings, want 1", len(got))
+	}
+}
+
+// TestCutDropsHalfWord: the cut must not leave half a word or domain, which can
+// read as something else: "a@mail.x.c" isn't x.com, and "Upscale" isn't UPS.
+func TestCutDropsHalfWord(t *testing.T) {
+	for _, unit := range []string{"a@mail.x.com ", "a@mail\u200b.x.com, ", "Upscale "} {
+		for shift := range len(unit) { // so the cut lands on every byte of unit
+			name := strings.Repeat("-", shift) + " " + strings.Repeat(unit, 2*maxNameBytes/len(unit))
+			m := &email.Message{From: addr(name, "a@x.com", "x.com")}
+			for _, r := range []Rule{displayNameBrandMismatch{}, displayNameEmbeddedAddress{}} {
+				if got := check(r, m); len(got) != 0 {
+					t.Errorf("%s: %q cut at shift %d: got a finding, want none", r.ID(), unit, shift)
+				}
+			}
+		}
+	}
+	// With no word end in reach, keep the cut name: the brand is still visible.
+	m := &email.Message{From: addr("PayPal-"+strings.Repeat("a-", maxNameBytes), "a@evil.net", "evil.net")}
+	if got := check(displayNameBrandMismatch{}, m); len(got) != 1 {
+		t.Errorf("PayPal in one long word: got %d findings, want 1", len(got))
 	}
 }
 

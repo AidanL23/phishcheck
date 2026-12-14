@@ -20,7 +20,7 @@ type Message struct {
 
 // Address is one parsed mailbox from From or Reply-To.
 type Address struct {
-	Name             string // display name with every encoded-word decoded; empty if none
+	Name             string // display name, decoded; stays encoded if quoted with an unknown charset; empty if none
 	StdName          string // the name as net/mail decodes it; differs only if the encoding is malformed
 	Address          string // local@domain; empty if the header failed to parse
 	Domain           string // lowercased part after the last '@'; the DNS rules look this up

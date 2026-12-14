@@ -155,12 +155,15 @@ func visible(s string) string {
 // ordinary sigmas, so they become the Cyrillic letters foldLookalikes knows.
 var lunateSigma = strings.NewReplacer("\u03f9", "\u0421", "\u03f2", "\u0441")
 
+// fillers are the Hangul fillers, which draw a blank gap.
+const fillers = "\u115f\u1160\u3164\uffa0"
+
 // wordGaps puts a space where a reader sees a word end: at Hangul fillers,
 // which draw a blank gap, and at signs NFKC would spell with Latin letters
 // joined to the word, making the Cyrillic "МТС™" look mixed.
 var wordGaps = strings.NewReplacer(
 	"\u115f", " ", "\u1160", " ", "\u3164", " ", "\uffa0", " ",
-	"™", " ", "℠", " ", "№", " ",
+	"™", " ", "℠", " ", "№", " ", "\u2139", " ", "\u24c2\ufe0f", " ", // the last two are emoji: ℹ and Ⓜ
 )
 
 // asRead returns a display name as a reader sees it, lookalikes not yet folded.
