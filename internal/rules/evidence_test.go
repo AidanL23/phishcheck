@@ -62,8 +62,10 @@ func TestHugeNameEvidenceIsSmall(t *testing.T) {
 }
 
 // The other parts of an email a rule quotes: an address, a domain, an href.
+// 1 MB is enough: before the cuts, each case quoted it in full at least
+// once, so the 100 KB check failed.
 func TestHugePartEvidenceIsSmall(t *testing.T) {
-	huge := strings.Repeat("a", 17<<20)
+	huge := strings.Repeat("a", 1<<20)
 	for name, raw := range map[string]string{
 		"address": "From: PayPal <" + huge + "@evil.net>\r\nReply-To: " + huge + "@other.net\r\n\r\nbody\r\n",
 		"domain with no TLD (and its parse error)": "From: x@" + huge + "\r\n\r\nbody\r\n",
