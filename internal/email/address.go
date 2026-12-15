@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/mail"
 	"net/textproto"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html/charset"
@@ -35,9 +36,55 @@ func parseAddresses(m *Message, h textproto.MIMEHeader) {
 	}
 
 	// Every Reply-To header, so a second one can't hide an address.
+	lim := replyToLimit{domains: map[string]int{}}
 	for _, raw := range h.Values("Reply-To") {
-		m.ReplyTo = append(m.ReplyTo, parseReplyTo(m, raw)...)
+		m.ReplyTo = append(m.ReplyTo, parseReplyTo(m, raw, &lim)...)
 	}
+	if lim.dropped > 0 {
+		// First, so the per-address errors before it can't push it past
+		// the PARSE_ERROR rule's cap of 20: the report must say the rules
+		// saw only part of the list.
+		m.ParseErrors = slices.Insert(m.ParseErrors, 0, fmt.Sprintf(
+			"Reply-To: %d addresses dropped; kept the first %d, then up to %d per domain, %d in all",
+			lim.dropped, maxReplyTo, maxPerDomain, maxReplyToTotal))
+	}
+}
+
+const (
+	// maxReplyTo is how many Reply-To addresses are kept as they come.
+	// Honest mail has a handful; a list of 70,000 is an attack (#45).
+	maxReplyTo = 50
+	// maxPerDomain: past maxReplyTo, an address is kept only while fewer
+	// than this many from its domain are kept, so one on another domain at
+	// the end of a long list still reaches the rules. Two, because scoring
+	// counts at most two findings of a rule (ruleCapFactor in
+	// internal/rules), so dropping a third never lowers the score.
+	maxPerDomain = 2
+	// maxReplyToTotal caps the total kept. If it is hit, the kept addresses
+	// past the first 50 span at least 25 domains, so REPLY_TO_MISMATCH has
+	// already fired at its full weight.
+	maxReplyToTotal = 100
+)
+
+// replyToLimit decides which Reply-To addresses to keep, across all
+// Reply-To headers, and counts the rest.
+type replyToLimit struct {
+	kept, dropped int
+	domains       map[string]int // kept addresses per domain
+}
+
+func (l *replyToLimit) keep(address string) bool {
+	d := addressDomain(address)
+	switch {
+	case l.kept < maxReplyTo:
+	case l.domains[d] < maxPerDomain && l.kept < maxReplyToTotal:
+	default:
+		l.dropped++
+		return false
+	}
+	l.kept++
+	l.domains[d]++
+	return true
 }
 
 // parseFrom never returns nil, so a bad header still reaches the report.
@@ -49,15 +96,27 @@ func parseFrom(m *Message, raw string) *Address {
 	return newAddress(m, "From", raw, a)
 }
 
-// parseReplyTo parses one Reply-To value, which may list several mailboxes.
-func parseReplyTo(m *Message, raw string) []*Address {
+// parseReplyTo parses one Reply-To value, which may list several mailboxes,
+// and keeps those lim allows.
+func parseReplyTo(m *Message, raw string, lim *replyToLimit) []*Address {
 	list, err := addrParser.ParseList(raw)
 	if err != nil {
-		return []*Address{recoverAddress(m, "Reply-To", raw, err)}
+		a := recoverAddress(m, "Reply-To", raw, err)
+		if !lim.keep(a.Address) {
+			return nil
+		}
+		return []*Address{a}
 	}
-	out := make([]*Address, 0, len(list))
+	// Cleaned once and shared: every address keeps the whole header as Raw,
+	// and cleaning it per address took time and memory that grew with the
+	// square of the list (#45). newAddress's own ToValidUTF8 then finds
+	// nothing to replace and returns the same string.
+	raw = strings.ToValidUTF8(raw, "\uFFFD")
+	var out []*Address
 	for _, a := range list {
-		out = append(out, newAddress(m, "Reply-To", raw, a))
+		if lim.keep(a.Address) {
+			out = append(out, newAddress(m, "Reply-To", raw, a))
+		}
 	}
 	return out
 }
@@ -99,11 +158,7 @@ func newAddress(m *Message, field, raw string, a *mail.Address) *Address {
 		Address: a.Address,
 		Raw:     strings.ToValidUTF8(raw, "\uFFFD"),
 	}
-	// Last '@', because a quoted local part can contain one:
-	// "a@paypal.com"@evil.net belongs to evil.net.
-	if at := strings.LastIndexByte(a.Address, '@'); at >= 0 {
-		out.Domain = strings.TrimSuffix(strings.ToLower(a.Address[at+1:]), ".")
-	}
+	out.Domain = addressDomain(a.Address)
 	rd, err := RegisteredDomain(out.Domain)
 	if err != nil {
 		m.addParseError("%s: %s: %v", field, a.Address, err)
@@ -111,6 +166,16 @@ func newAddress(m *Message, field, raw string, a *mail.Address) *Address {
 	}
 	out.RegisteredDomain = rd
 	return out
+}
+
+// addressDomain is the lowercased domain of an address, without a trailing
+// dot. Last '@', because a quoted local part can contain one:
+// "a@paypal.com"@evil.net belongs to evil.net.
+func addressDomain(address string) string {
+	if at := strings.LastIndexByte(address, '@'); at >= 0 {
+		return strings.TrimSuffix(strings.ToLower(address[at+1:]), ".")
+	}
+	return ""
 }
 
 // RegisteredDomain returns the eTLD+1 from the Public Suffix List:

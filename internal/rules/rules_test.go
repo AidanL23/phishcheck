@@ -98,3 +98,17 @@ func TestRuleEdgeCases(t *testing.T) {
 		})
 	}
 }
+
+// #45: Reply-To lists are cut at 50 addresses, but an address on another
+// domain after the cut is still kept, so the rule still fires on it.
+func TestReplyToMismatchAfterLongList(t *testing.T) {
+	list := strings.Repeat("jane@example.com, ", 5000) + "pay@evil.net"
+	m, err := email.Parse([]byte("From: jane@example.com\r\nReply-To: "+list+"\r\n\r\nbody\r\n"), email.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs := replyToMismatch{}.Check(context.Background(), m)
+	if len(fs) != 1 || !strings.Contains(fs[0].Evidence, "pay@evil.net") {
+		t.Errorf("findings %+v, want one for pay@evil.net", fs)
+	}
+}

@@ -1,9 +1,12 @@
 package email
 
 import (
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -101,5 +104,124 @@ func TestDedupe(t *testing.T) {
 	want := []string{"a", "b", "c"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("dedupe = %q, want %q", got, want)
+	}
+}
+
+// replyToList is an email whose Reply-To header lists n copies of addr,
+// followed by the extra addresses.
+func replyToList(n int, addr string, extra ...string) []byte {
+	list := make([]string, 0, n+len(extra))
+	for range n {
+		list = append(list, addr)
+	}
+	list = append(list, extra...)
+	return []byte("From: jane@example.com\r\nReply-To: " + strings.Join(list, ", ") + "\r\n\r\nbody\r\n")
+}
+
+// A long Reply-To list used to take time that grew with its square (#45):
+// 40,000 addresses took 10 s, longer than a worker gives a job.
+func TestParseLongReplyToIsFast(t *testing.T) {
+	raw := replyToList(40000, "a@b.c")
+	start := time.Now()
+	m, err := Parse(raw, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("parsing 40,000 Reply-To addresses took %v, want well under a second", d)
+	}
+	if len(m.ReplyTo) != maxReplyTo {
+		t.Errorf("kept %d addresses, want %d", len(m.ReplyTo), maxReplyTo)
+	}
+}
+
+// Past maxReplyTo, only two addresses per domain are kept, so one on
+// another domain at the end of a long list still reaches the rules, and
+// the report says how many were dropped.
+func TestParseReplyToLimit(t *testing.T) {
+	domains := func(m *Message) []string {
+		var out []string
+		for _, a := range m.ReplyTo {
+			out = append(out, a.Domain)
+		}
+		return out
+	}
+	distinct := func(n int) []string {
+		var out []string
+		for i := range n {
+			out = append(out, fmt.Sprintf("x@d%d.example", i))
+		}
+		return out
+	}
+	tests := []struct {
+		name     string
+		raw      []byte
+		kept     int
+		lastKept string // domain of the last kept address
+		dropped  string // the parse error, or "" for none
+	}{
+		{"at the limit: all kept, no error", replyToList(maxReplyTo, "jane@example.com"), maxReplyTo, "example.com", ""},
+		{"new domain at the end is kept", replyToList(60, "jane@example.com", "pay@evil.net"), maxReplyTo + 1, "evil.net",
+			"Reply-To: 10 addresses dropped; kept the first 50, then up to 2 per domain, 100 in all"},
+		// Two from one domain, so REPLY_TO_MISMATCH still scores twice.
+		{"second from a new domain is kept, third is not", replyToList(60, "jane@example.com", "a@evil.net", "b@evil.net", "c@evil.net"),
+			maxReplyTo + 2, "evil.net", "Reply-To: 11 addresses dropped; kept the first 50, then up to 2 per domain, 100 in all"},
+		{"total cap", replyToList(0, "", distinct(150)...), maxReplyToTotal, "d99.example",
+			"Reply-To: 50 addresses dropped; kept the first 50, then up to 2 per domain, 100 in all"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := Parse(tt.raw, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := domains(m)
+			if len(got) != tt.kept || got[len(got)-1] != tt.lastKept {
+				t.Errorf("kept %d ending in %q, want %d ending in %q", len(got), got[len(got)-1], tt.kept, tt.lastKept)
+			}
+			if tt.dropped == "" && len(m.ParseErrors) != 0 {
+				t.Errorf("parse errors %q, want none", m.ParseErrors)
+			}
+			if tt.dropped != "" && !slices.Contains(m.ParseErrors, tt.dropped) {
+				t.Errorf("parse errors %q, want %q", m.ParseErrors, tt.dropped)
+			}
+		})
+	}
+}
+
+// The limit counts across Reply-To headers, so splitting a list over many
+// headers doesn't get around it.
+func TestParseReplyToLimitAcrossHeaders(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("From: jane@example.com\r\n")
+	for range 60 {
+		b.WriteString("Reply-To: jane@example.com\r\n")
+	}
+	b.WriteString("Reply-To: pay@evil.net\r\n\r\nbody\r\n")
+	m, err := Parse([]byte(b.String()), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.ReplyTo) != maxReplyTo+1 || m.ReplyTo[maxReplyTo].Domain != "evil.net" {
+		t.Errorf("kept %d addresses; want %d ending in evil.net", len(m.ReplyTo), maxReplyTo+1)
+	}
+}
+
+// The PARSE_ERROR rule shows 20 parse errors. The "dropped" note comes
+// first, so 50 per-address errors before it can't hide it.
+func TestParseReplyToDroppedNoteComesFirst(t *testing.T) {
+	var list []string
+	for i := range maxReplyTo {
+		list = append(list, fmt.Sprintf("x@host%d", i)) // no TLD: one parse error each
+	}
+	for range 10 {
+		list = append(list, "x@host0") // past the first 50, so 9 of these are dropped
+	}
+	m, err := Parse(replyToList(0, "", list...), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.ParseErrors) < 21 || !strings.Contains(m.ParseErrors[0], "addresses dropped") {
+		t.Errorf("parse errors start %q; want the dropped note first, then the rest", m.ParseErrors[:min(3, len(m.ParseErrors))])
 	}
 }
