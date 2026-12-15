@@ -32,10 +32,18 @@ const (
 	// later entries could sit idle long enough to be claimed twice.
 	claimCount = 1
 
-	maxLen     = 10000           // phishcheck:jobs length cap (Appendix B.3)
+	// maxLen caps phishcheck:jobs. Ack deletes finished entries, so the
+	// stream holds only unfinished jobs, and the API stops adding at
+	// MaxBacklog. Twice that leaves room for submissions racing past the
+	// check; MAXLEN is a backstop that a working API never reaches.
+	maxLen     = 2 * MaxBacklog
 	deadMaxLen = 1000            // phishcheck:jobs:dead length cap (Appendix B.3)
 	blockFor   = 5 * time.Second // how long next waits before returning ErrNoJob
 )
+
+// MaxBacklog is how many unfinished jobs the stream may hold before the
+// API refuses new ones.
+const MaxBacklog = 10000
 
 var (
 	// ErrNoJob means Next waited blockFor and nothing arrived
@@ -77,6 +85,17 @@ func (p *Producer) Enqueue(ctx context.Context, jobID string) (string, error) {
 		return "", fmt.Errorf("queue: enqueue: %s: %w", jobID, err)
 	}
 	return id, nil
+}
+
+// Backlog returns the number of unfinished jobs: entries waiting to be read
+// plus entries read but not yet acked. Ack deletes each finished entry, so
+// that is the stream's length.
+func (p *Producer) Backlog(ctx context.Context) (int64, error) {
+	n, err := p.rdb.XLen(ctx, Stream).Result()
+	if err != nil {
+		return 0, fmt.Errorf("queue: backlog: %w", err)
+	}
+	return n, nil
 }
 
 // ConsumerClient is what Consumer needs from Redis: the typed commands plus
@@ -141,10 +160,17 @@ func (c *Consumer) Next(ctx context.Context) (Job, error) {
 	return Job{StreamID: msg.ID, JobID: jobID}, nil
 }
 
-// Ack removes the entry from the group's pending list: the job is finished.
-// Acking an entry that is no longer pending is a no-op in Redis, not an error.
+// Ack removes the entry from the group's pending list and deletes it from
+// the stream, in one MULTI/EXEC: the job is finished. Deleting it keeps the
+// stream's length equal to the backlog, which Backlog reports. Acking or
+// deleting an entry that is already gone is a no-op in Redis, not an error.
 func (c *Consumer) Ack(ctx context.Context, streamID string) error {
-	if err := c.rdb.XAck(ctx, Stream, Group, streamID).Err(); err != nil {
+	_, err := c.rdb.TxPipelined(ctx, func(p redis.Pipeliner) error {
+		p.XAck(ctx, Stream, Group, streamID)
+		p.XDel(ctx, Stream, streamID)
+		return nil
+	})
+	if err != nil {
 		return fmt.Errorf("queue: ack %s: %w", streamID, err)
 	}
 	return nil
@@ -287,11 +313,11 @@ func (c *Consumer) OtherActiveConsumers(ctx context.Context, within time.Duratio
 	return active, nil
 }
 
-// DeadLetter copies the job to DeadStream and acks the original entry, in
-// one MULTI/EXEC. also, if not nil, adds more commands to the same
-// transaction (the worker uses it to write FAILED on the job hash), so they
-// commit together with the dead-letter record or not at all. The store and
-// the queue must share one Redis for that.
+// DeadLetter copies the job to DeadStream, then acks and deletes the
+// original entry, in one MULTI/EXEC. also, if not nil, adds more commands
+// to the same transaction (the worker uses it to write FAILED on the job
+// hash), so they commit together with the dead-letter record or not at
+// all. The store and the queue must share one Redis for that.
 //
 // If the connection drops before EXEC, nothing runs and the entry stays
 // pending for the next pass. Once EXEC runs, all of it has happened. So a
@@ -312,6 +338,7 @@ func (c *Consumer) DeadLetter(ctx context.Context, job Job, attempts int64, reas
 			},
 		})
 		p.XAck(ctx, Stream, Group, job.StreamID)
+		p.XDel(ctx, Stream, job.StreamID)
 		if also != nil {
 			also(p)
 		}

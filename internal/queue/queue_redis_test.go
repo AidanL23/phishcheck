@@ -73,6 +73,59 @@ func TestEnqueueNextAck(t *testing.T) {
 	if n := pendingCount(t, rdb); n != 0 {
 		t.Errorf("pending after Ack = %d, want 0", n)
 	}
+	// Ack also deletes the entry, so the stream holds only unfinished work.
+	if n := streamLen(t, rdb); n != 0 {
+		t.Errorf("stream length after Ack = %d, want 0", n)
+	}
+}
+
+// streamLen is XLEN of the jobs stream.
+func streamLen(t *testing.T, rdb *redis.Client) int64 {
+	t.Helper()
+	n, err := rdb.XLen(context.Background(), Stream).Result()
+	if err != nil {
+		t.Fatalf("XLEN: %v", err)
+	}
+	return n
+}
+
+func TestBacklogCountsWaitingAndPending(t *testing.T) {
+	ctx := context.Background()
+	rdb := newTestRedis(t)
+	c := newConsumer(t, rdb, "worker-a")
+	p := NewProducer(rdb)
+
+	for _, id := range []string{"job-1", "job-2", "job-3"} {
+		if _, err := p.Enqueue(ctx, id); err != nil {
+			t.Fatalf("Enqueue: %v", err)
+		}
+	}
+	backlog := func() int64 {
+		t.Helper()
+		n, err := p.Backlog(ctx)
+		if err != nil {
+			t.Fatalf("Backlog: %v", err)
+		}
+		return n
+	}
+	if n := backlog(); n != 3 {
+		t.Fatalf("Backlog = %d, want 3", n)
+	}
+
+	// Read but not acked: still unfinished, still counted.
+	job, err := c.Next(ctx)
+	if err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	if n := backlog(); n != 3 {
+		t.Errorf("Backlog with one pending = %d, want 3", n)
+	}
+	if err := c.Ack(ctx, job.StreamID); err != nil {
+		t.Fatalf("Ack: %v", err)
+	}
+	if n := backlog(); n != 2 {
+		t.Errorf("Backlog after one Ack = %d, want 2", n)
+	}
 }
 
 func TestEnsureGroupIsIdempotentAndKeepsEarlierJobs(t *testing.T) {
@@ -177,9 +230,13 @@ func TestDeadLetterRecordsAndAcks(t *testing.T) {
 		t.Errorf("job state = %q; want the also command applied", got)
 	}
 
-	// The original is acked, so reclaim stops retrying it.
+	// The original is acked, so reclaim stops retrying it, and deleted, so
+	// it no longer counts toward the backlog.
 	if n := pendingCount(t, rdb); n != 0 {
 		t.Errorf("pending = %d, want 0", n)
+	}
+	if n := streamLen(t, rdb); n != 0 {
+		t.Errorf("stream length = %d, want 0", n)
 	}
 
 	// The dead-letter entry carries what an analyst needs to triage it.
