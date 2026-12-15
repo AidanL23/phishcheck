@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -105,6 +106,16 @@ func dial() (pb.PhishCheckServiceClient, *grpc.ClientConn, error) {
 // detect it with errors.Is and stop, instead of failing every file the same way.
 var errUnreachable = errors.New("API unreachable (is cmd/api running?)")
 
+// queueFullError is the API's "queue full, try again later": a
+// ResourceExhausted that carries RetryInfo. The size cap answers
+// ResourceExhausted too, but without RetryInfo, since a retry can't help it.
+type queueFullError struct {
+	msg        string        // the server's message
+	retryAfter time.Duration // the wait the server asked for
+}
+
+func (e *queueFullError) Error() string { return e.msg }
+
 // rpcErr turns a gRPC status into a one-line message a person can act on.
 func rpcErr(err error) error {
 	st, ok := status.FromError(err)
@@ -116,7 +127,14 @@ func rpcErr(err error) error {
 		return fmt.Errorf("%w: %s", errUnreachable, st.Message())
 	case codes.DeadlineExceeded:
 		return errors.New("timed out (raise --timeout, or check a worker is running)")
-	case codes.ResourceExhausted, codes.NotFound, codes.InvalidArgument:
+	case codes.ResourceExhausted:
+		for _, d := range st.Details() {
+			if ri, ok := d.(*errdetails.RetryInfo); ok {
+				return &queueFullError{msg: st.Message(), retryAfter: ri.GetRetryDelay().AsDuration()}
+			}
+		}
+		return errors.New(st.Message())
+	case codes.NotFound, codes.InvalidArgument:
 		return errors.New(st.Message()) // the server's own message is already clear
 	}
 	return err
@@ -271,6 +289,30 @@ func submitFile(ctx context.Context, client pb.PhishCheckServiceClient, path str
 			sent, local, resp.GetSizeBytes(), resp.GetSha256())
 	}
 	return resp, nil
+}
+
+// submitRetry is submitFile, except that while the API says the queue is
+// full it waits the delay the API asked for and submits the file again,
+// until ctx ends. It says so on stderr the first time, once per file.
+func submitRetry(ctx context.Context, client pb.PhishCheckServiceClient, path string) (*pb.SubmitEmailResponse, error) {
+	for told := false; ; told = true {
+		resp, err := submitFile(ctx, client, path)
+		var full *queueFullError
+		if !errors.As(err, &full) {
+			return resp, err
+		}
+		if !told {
+			fmt.Fprintf(os.Stderr, "%s: queue full, waiting to retry\n", clean(filepath.Base(path), 80))
+		}
+		// At least 100 ms, so a server that sends no delay isn't hammered.
+		t := time.NewTimer(max(full.retryAfter, 100*time.Millisecond))
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, err // the switch in runSubmitDir sees ctx.Err() and stops
+		case <-t.C:
+		}
+	}
 }
 
 // enumName strips the proto prefix: VERDICT_LIKELY_PHISHING -> LIKELY_PHISHING.
@@ -598,7 +640,7 @@ func runSubmitDir(ctx context.Context, args []string) error {
 	for i, path := range files {
 		results[i].file = filepath.Base(path)
 
-		resp, err := submitFile(ctx, client, path)
+		resp, err := submitRetry(ctx, client, path)
 		switch {
 		case err == nil:
 			results[i].jobID = resp.GetJobId()

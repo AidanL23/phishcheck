@@ -19,9 +19,11 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
@@ -179,6 +181,16 @@ func TestRPCErr(t *testing.T) {
 			}
 		})
 	}
+	t.Run("resource exhausted with RetryInfo is queue full", func(t *testing.T) {
+		err := rpcErr(queueFullStatus(2 * time.Second))
+		var full *queueFullError
+		if !errors.As(err, &full) {
+			t.Fatalf("got %T %v, want *queueFullError", err, err)
+		}
+		if full.retryAfter != 2*time.Second || err.Error() != "queue full, try again later" {
+			t.Errorf("got %+v", full)
+		}
+	})
 	t.Run("other codes pass through", func(t *testing.T) {
 		in := status.Error(codes.Internal, "could not store email")
 		if got := rpcErr(in); got != in {
@@ -472,6 +484,7 @@ type fakeClient struct {
 func (c *fakeClient) SubmitEmail(ctx context.Context, _ ...grpc.CallOption) (grpc.ClientStreamingClient[pb.SubmitEmailRequest, pb.SubmitEmailResponse], error) {
 	c.submitCall++
 	c.submitCtx = ctx
+	c.submit.reqs = nil // each call is a new upload
 	return c.submit, nil
 }
 
@@ -493,6 +506,7 @@ type fakeSubmitStream struct {
 	sendErr  error // returned by every Send, if set
 	closeErr error // returned by CloseAndRecv
 	badSHA   bool  // reply with a wrong hash
+	full     int   // CloseAndRecv answers "queue full" this many times first
 }
 
 func (s *fakeSubmitStream) Send(r *pb.SubmitEmailRequest) error {
@@ -515,6 +529,10 @@ func (s *fakeSubmitStream) data() []byte {
 }
 
 func (s *fakeSubmitStream) CloseAndRecv() (*pb.SubmitEmailResponse, error) {
+	if s.full > 0 {
+		s.full--
+		return nil, queueFullStatus(time.Millisecond)
+	}
 	if s.closeErr != nil {
 		return nil, s.closeErr
 	}
@@ -525,6 +543,16 @@ func (s *fakeSubmitStream) CloseAndRecv() (*pb.SubmitEmailResponse, error) {
 		resp.Sha256 = strings.Repeat("0", 64)
 	}
 	return resp, nil
+}
+
+// queueFullStatus is the API's queue-full rejection (internal/api queueFull).
+func queueFullStatus(retry time.Duration) error {
+	st, err := status.New(codes.ResourceExhausted, "queue full, try again later").
+		WithDetails(&errdetails.RetryInfo{RetryDelay: durationpb.New(retry)})
+	if err != nil {
+		panic(err)
+	}
+	return st.Err()
 }
 
 type fakeWatchStream struct {
@@ -651,6 +679,54 @@ func TestSubmitFileErrors(t *testing.T) {
 // gRPC keeps a client stream open until its context ends. On an early
 // return, submitFile skips CloseAndRecv, so it must cancel the stream itself
 // rather than leave it to the caller's (possibly minutes-long) context.
+// Queue full: submitRetry resends the whole file until it is accepted. Any
+// other error returns at once.
+func TestSubmitRetry(t *testing.T) {
+	data := bytes.Repeat([]byte("a"), chunkSize+5)
+	path := writeFile(t, "a.eml", data)
+
+	t.Run("retries queue full until accepted", func(t *testing.T) {
+		c := &fakeClient{submit: &fakeSubmitStream{full: 2}}
+		var resp *pb.SubmitEmailResponse
+		var err error
+		stderr := captureStderr(t, func() { resp, err = submitRetry(context.Background(), c, path) })
+		if err != nil || resp.GetJobId() != "job-1" {
+			t.Fatalf("got %v, %v; want job-1", resp, err)
+		}
+		if c.submitCall != 3 {
+			t.Errorf("SubmitEmail called %d times, want 3", c.submitCall)
+		}
+		// The accepted upload carried the whole file, not only what was
+		// left after the earlier attempts.
+		if !bytes.Equal(c.submit.data(), data) {
+			t.Error("the accepted upload is not the whole file")
+		}
+		if n := strings.Count(stderr, "queue full, waiting to retry"); n != 1 {
+			t.Errorf("waiting line printed %d times, want once: %q", n, stderr)
+		}
+	})
+
+	t.Run("other errors are not retried", func(t *testing.T) {
+		c := &fakeClient{submit: &fakeSubmitStream{closeErr: status.Error(codes.ResourceExhausted, "email exceeds 10 byte limit")}}
+		_, err := submitRetry(context.Background(), c, path)
+		if err == nil || c.submitCall != 1 {
+			t.Errorf("got %v after %d calls; want the error after 1", err, c.submitCall)
+		}
+	})
+
+	t.Run("stops when ctx ends", func(t *testing.T) {
+		c := &fakeClient{submit: &fakeSubmitStream{full: 1 << 30}}
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		var err error
+		captureStderr(t, func() { _, err = submitRetry(ctx, c, path) })
+		var full *queueFullError
+		if !errors.As(err, &full) || ctx.Err() == nil {
+			t.Errorf("got %v with ctx %v; want queue full after ctx ended", err, ctx.Err())
+		}
+	})
+}
+
 func TestSubmitFileEndsStreamOnEarlyReturn(t *testing.T) {
 	c := &fakeClient{submit: &fakeSubmitStream{sendErr: errors.New("marshal failed")}}
 	_, err := submitFile(context.Background(), c, writeFile(t, "x.eml", []byte("hello")))
