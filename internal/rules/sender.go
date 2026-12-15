@@ -39,7 +39,7 @@ func (r replyToMismatch) Check(_ context.Context, m *email.Message) []Finding {
 			RuleID:      r.ID(),
 			Severity:    pb.Severity_SEVERITY_MEDIUM,
 			Description: "Reply-To goes to a different domain than From, so replies reach someone else",
-			Evidence:    fmt.Sprintf("From: %s; Reply-To: %s", m.From.Address, rt.Address),
+			Evidence:    fmt.Sprintf("From: %s; Reply-To: %s", clipAddress(m.From.Address), clipAddress(rt.Address)),
 		})
 	}
 	return out
@@ -251,7 +251,8 @@ func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Find
 			Description: "Display name is disguised with invisible characters or lookalike letters from another alphabet",
 			// %+q spells out the lookalikes too, which %q prints as they look.
 			// Address first, so clipping a long disguise doesn't cut it off.
-			Evidence: fmt.Sprintf("<%s> reads as %q, spelled %+q", m.From.Address, plain, name),
+			// Cut: a disguised name can be 64 KB, and %+q spells it out longer.
+			Evidence: fmt.Sprintf("<%s> reads as %q, spelled %+q", clipAddress(m.From.Address), cut(plain), cut(name)),
 		}}
 	}
 	return nil
@@ -276,7 +277,7 @@ func (r senderNoTLD) Check(_ context.Context, m *email.Message) []Finding {
 			RuleID:      r.ID(),
 			Severity:    pb.Severity_SEVERITY_LOW,
 			Description: "Sender address has a domain with no top-level domain, which cannot exist on the internet",
-			Evidence:    fmt.Sprintf("%s: %q", header, a.Address),
+			Evidence:    fmt.Sprintf("%s: %q", header, clipAddress(a.Address)),
 		})
 	}
 	check("From", m.From)
@@ -288,7 +289,10 @@ func (r senderNoTLD) Check(_ context.Context, m *email.Message) []Finding {
 
 // fromEvidence shows a reading of From as `"Name" <address>`. %q escapes control and
 // invisible characters, so a zero-width space shows up as \u200b instead of
-// hiding the trick from the analyst.
+// hiding the trick from the analyst. Both are cut first: the brand rule calls
+// this once per brand, and a 17 MB name quoted in full each time held
+// hundreds of MB (#46). The cut also keeps the address and "(brand: ...)"
+// in the report, which analyze's 2 KB cut would drop after a long name.
 func fromEvidence(name, address string) string {
-	return fmt.Sprintf("%q <%s>", name, address)
+	return fmt.Sprintf("%s <%s>", quoteClip(name), clipAddress(address))
 }
