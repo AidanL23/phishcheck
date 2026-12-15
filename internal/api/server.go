@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
@@ -28,6 +30,7 @@ type Server struct {
 	store         *store.Store
 	producer      *queue.Producer
 	maxBytes      int64
+	maxBacklog    int64         // unfinished jobs at which SubmitEmail refuses more
 	uploadTimeout time.Duration // tests shorten it
 }
 
@@ -42,11 +45,16 @@ const (
 	// and copied into the report but isn't counted toward maxBytes. 255 is
 	// the usual filesystem limit for one path element.
 	maxFilenameBytes = 255
+
+	// queueFullRetry is the wait a "queue full" rejection asks the client
+	// for. Workers finish small jobs in well under a second each.
+	queueFullRetry = time.Second
 )
 
-// New builds a Server. maxBytes is PHISHCHECK_MAX_EMAIL_BYTES.
-func New(st *store.Store, p *queue.Producer, maxBytes int64) *Server {
-	return &Server{store: st, producer: p, maxBytes: maxBytes, uploadTimeout: defaultUploadTimeout}
+// New builds a Server. maxBytes is PHISHCHECK_MAX_EMAIL_BYTES. maxBacklog
+// is queue.MaxBacklog; tests lower it.
+func New(st *store.Store, p *queue.Producer, maxBytes, maxBacklog int64) *Server {
+	return &Server{store: st, producer: p, maxBytes: maxBytes, maxBacklog: maxBacklog, uploadTimeout: defaultUploadTimeout}
 }
 
 // Compile-time proof that Server implements the gRPC service interface.
@@ -82,6 +90,23 @@ func (s *Server) SubmitEmail(stream pb.PhishCheckService_SubmitEmailServer) erro
 	sum := sha256.Sum256(data)
 	sha := hex.EncodeToString(sum[:])
 	jobID := uuid.NewString()
+
+	// Refuse before writing anything, so a rejected upload leaves nothing
+	// behind. Concurrent uploads can each pass this check and go a little
+	// over maxBacklog; the stream's MAXLEN (twice MaxBacklog) absorbs that.
+	backlog, err := s.producer.Backlog(ctx)
+	if err != nil {
+		if cerr := canceledStatus(ctx); cerr != nil {
+			return cerr
+		}
+		slog.Error("read backlog failed", "err", err)
+		return status.Error(codes.Internal, "could not check the queue")
+	}
+	if backlog >= s.maxBacklog {
+		slog.Warn("submission rejected: queue full",
+			"filename", filename, "backlog", backlog, "max_backlog", s.maxBacklog)
+		return queueFull()
+	}
 
 	// Write order: email, job state, then XADD.
 	// XADD is last because it is what makes the job visible to workers.
@@ -127,6 +152,17 @@ func (s *Server) SubmitEmail(stream pb.PhishCheckService_SubmitEmailServer) erro
 		Sha256:    sha,
 		SizeBytes: int64(len(data)),
 	})
+}
+
+// queueFull is the "try again later" rejection. The size cap also answers
+// ResourceExhausted, but retrying cannot help there, so only this one
+// carries RetryInfo: that is how a client knows to wait and resubmit.
+func queueFull() error {
+	st := status.New(codes.ResourceExhausted, "queue full, try again later")
+	if withRetry, err := st.WithDetails(&errdetails.RetryInfo{RetryDelay: durationpb.New(queueFullRetry)}); err == nil {
+		st = withRetry
+	}
+	return st.Err()
 }
 
 // upload is what receive got from one SubmitEmail stream.

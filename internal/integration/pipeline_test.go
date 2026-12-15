@@ -66,7 +66,7 @@ func startPipeline(t *testing.T, rdb *redis.Client) pb.PhishCheckServiceClient {
 		t.Fatalf("listen: %v", err)
 	}
 	srv := grpc.NewServer()
-	pb.RegisterPhishCheckServiceServer(srv, api.New(st, queue.NewProducer(rdb), 25<<20))
+	pb.RegisterPhishCheckServiceServer(srv, api.New(st, queue.NewProducer(rdb), 25<<20, queue.MaxBacklog))
 	go srv.Serve(lis)
 	t.Cleanup(srv.Stop)
 
