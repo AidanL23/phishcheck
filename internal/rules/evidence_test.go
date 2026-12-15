@@ -87,7 +87,7 @@ func TestHugePartEvidenceIsSmall(t *testing.T) {
 
 // The cuts only touch values longer than any honest one.
 func TestOrdinaryEvidenceUnchanged(t *testing.T) {
-	name := strings.Repeat("n", 180) // with the prefix below, 191 bytes: under the 200-byte cut
+	name := strings.Repeat("n", 180)            // with the prefix below, 191 bytes: under the 200-byte cut
 	addr := strings.Repeat("a", 240) + "@b.com" // 246 bytes, under the 254 limit
 	if got, want := fromEvidence("Pay\u200bPal "+name, addr), `"Pay\u200bPal `+name+`" <`+addr+`>`; got != want {
 		t.Errorf("fromEvidence changed an ordinary value:\n got %s\nwant %s", got, want)
