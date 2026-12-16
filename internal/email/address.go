@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"golang.org/x/net/html/charset"
+	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -36,17 +37,17 @@ func parseAddresses(m *Message, h textproto.MIMEHeader) {
 	}
 
 	// Every Reply-To header, so a second one can't hide an address.
-	lim := replyToLimit{domains: map[string]int{}}
+	lim := newReplyToLimit(m.From)
 	for _, raw := range h.Values("Reply-To") {
-		m.ReplyTo = append(m.ReplyTo, parseReplyTo(m, raw, &lim)...)
+		m.ReplyTo = append(m.ReplyTo, parseReplyTo(m, raw, lim)...)
 	}
 	if lim.dropped > 0 {
 		// First, so the per-address errors before it can't push it past
 		// the PARSE_ERROR rule's cap of 20: the report must say the rules
 		// saw only part of the list.
 		m.ParseErrors = slices.Insert(m.ParseErrors, 0, fmt.Sprintf(
-			"Reply-To: %d addresses dropped; kept the first %d, then up to %d per domain, %d in all",
-			lim.dropped, maxReplyTo, maxPerDomain, maxReplyToTotal))
+			"Reply-To: %d addresses dropped; kept the first %d, then only those a rule could still score",
+			lim.dropped, maxReplyTo))
 	}
 }
 
@@ -54,37 +55,79 @@ const (
 	// maxReplyTo is how many Reply-To addresses are kept as they come.
 	// Honest mail has a handful; a list of 70,000 is an attack (#45).
 	maxReplyTo = 50
-	// maxPerDomain: past maxReplyTo, an address is kept only while fewer
-	// than this many from its domain are kept, so one on another domain at
-	// the end of a long list still reaches the rules. Two, because scoring
-	// counts at most two findings of a rule (ruleCapFactor in
-	// internal/rules), so dropping a third never lowers the score.
-	maxPerDomain = 2
-	// maxReplyToTotal caps the total kept. If it is hit, the kept addresses
-	// past the first 50 span at least 25 domains, so REPLY_TO_MISMATCH has
-	// already fired at its full weight.
-	maxReplyToTotal = 100
+
+	// Past maxReplyTo, an address is kept only if a rule could still score
+	// it, so padding the list can't push out the address that matters. The
+	// numbers below copy internal/rules; its TestReplyToPaddingKeepsScore
+	// fails if perRule or dnsDomains falls behind.
+
+	// perRule is ruleCapFactor: scoring counts at most two findings of a rule.
+	perRule = 2
+	// dnsDomains is maxDNSDomains: the DNS rules look up From's domain and
+	// the first distinct Reply-To domains, three in all. One more is kept,
+	// so they still report that they skipped some.
+	dnsDomains = 3
+	// quotedAddressBytes is maxAddressBytes, where the rules cut an address
+	// they quote. analyze drops a finding whose evidence repeats another's,
+	// so only addresses that quote differently count toward perRule.
+	quotedAddressBytes = 254
 )
 
 // replyToLimit decides which Reply-To addresses to keep, across all
 // Reply-To headers, and counts the rest.
 type replyToLimit struct {
+	fromRD        string // From's registered domain; "" if unknown
 	kept, dropped int
-	domains       map[string]int // kept addresses per domain
+	// Up to perRule kept addresses, as quoted, that REPLY_TO_MISMATCH and
+	// SENDER_DOMAIN_NO_TLD fire on.
+	mismatch, noTLD []string
+	dns             []string // domains the DNS rules will see, From's first
 }
 
+func newReplyToLimit(from *Address) *replyToLimit {
+	l := &replyToLimit{}
+	if from != nil && from.RegisteredDomain != "" {
+		l.fromRD = from.RegisteredDomain
+		l.dns = []string{dnsName(from.Domain)}
+	}
+	return l
+}
+
+// keep tests an address the way the rules that read Reply-To do:
+// REPLY_TO_MISMATCH, SENDER_DOMAIN_NO_TLD and the DNS rules' senderDomains.
 func (l *replyToLimit) keep(address string) bool {
 	d := addressDomain(address)
-	switch {
-	case l.kept < maxReplyTo:
-	case l.domains[d] < maxPerDomain && l.kept < maxReplyToTotal:
-	default:
+	rd, _ := RegisteredDomain(d) // "" when unknown
+	quoted := Clip(address, quotedAddressBytes)
+	newFinding := func(fires bool, kept []string) bool {
+		return fires && len(kept) < perRule && !slices.Contains(kept, quoted)
+	}
+	mismatch := newFinding(rd != "" && l.fromRD != "" && rd != l.fromRD, l.mismatch)
+	noTLD := newFinding(d != "" && !strings.Contains(d, ".") && !strings.HasPrefix(d, "["), l.noTLD)
+	newDNS := rd != "" && len(l.dns) <= dnsDomains && !slices.Contains(l.dns, dnsName(d))
+	if l.kept >= maxReplyTo && !mismatch && !noTLD && !newDNS {
 		l.dropped++
 		return false
 	}
 	l.kept++
-	l.domains[d]++
+	if mismatch {
+		l.mismatch = append(l.mismatch, quoted)
+	}
+	if noTLD {
+		l.noTLD = append(l.noTLD, quoted)
+	}
+	if newDNS {
+		l.dns = append(l.dns, dnsName(d))
+	}
 	return true
+}
+
+// dnsName is the form the DNS rules compare domains in.
+func dnsName(domain string) string {
+	if a, err := idna.Punycode.ToASCII(domain); err == nil {
+		return a
+	}
+	return domain
 }
 
 // parseFrom never returns nil, so a bad header still reaches the report.

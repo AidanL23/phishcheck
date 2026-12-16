@@ -135,9 +135,9 @@ func TestParseLongReplyToIsFast(t *testing.T) {
 	}
 }
 
-// Past maxReplyTo, only two addresses per domain are kept, so one on
-// another domain at the end of a long list still reaches the rules, and
-// the report says how many were dropped.
+// Past maxReplyTo, an address is kept only if a rule could still score it,
+// so one that matters at the end of a long list still reaches the rules,
+// whatever pads the list, and the report says how many were dropped.
 func TestParseReplyToLimit(t *testing.T) {
 	domains := func(m *Message) []string {
 		var out []string
@@ -146,12 +146,15 @@ func TestParseReplyToLimit(t *testing.T) {
 		}
 		return out
 	}
-	distinct := func(n int) []string {
+	numbered := func(format string, n int) []string {
 		var out []string
 		for i := range n {
-			out = append(out, fmt.Sprintf("x@d%d.example", i))
+			out = append(out, fmt.Sprintf(format, i))
 		}
 		return out
+	}
+	note := func(n int) string {
+		return fmt.Sprintf("Reply-To: %d addresses dropped; kept the first 50, then only those a rule could still score", n)
 	}
 	tests := []struct {
 		name     string
@@ -161,13 +164,23 @@ func TestParseReplyToLimit(t *testing.T) {
 		dropped  string // the parse error, or "" for none
 	}{
 		{"at the limit: all kept, no error", replyToList(maxReplyTo, "jane@example.com"), maxReplyTo, "example.com", ""},
-		{"new domain at the end is kept", replyToList(60, "jane@example.com", "pay@evil.net"), maxReplyTo + 1, "evil.net",
-			"Reply-To: 10 addresses dropped; kept the first 50, then up to 2 per domain, 100 in all"},
-		// Two from one domain, so REPLY_TO_MISMATCH still scores twice.
-		{"second from a new domain is kept, third is not", replyToList(60, "jane@example.com", "a@evil.net", "b@evil.net", "c@evil.net"),
-			maxReplyTo + 2, "evil.net", "Reply-To: 11 addresses dropped; kept the first 50, then up to 2 per domain, 100 in all"},
-		{"total cap", replyToList(0, "", distinct(150)...), maxReplyToTotal, "d99.example",
-			"Reply-To: 50 addresses dropped; kept the first 50, then up to 2 per domain, 100 in all"},
+		{"new domain at the end is kept", replyToList(60, "jane@example.com", "pay@evil.net"), maxReplyTo + 1, "evil.net", note(10)},
+		// Two, so REPLY_TO_MISMATCH still scores twice.
+		{"second other-domain address is kept, third is not", replyToList(60, "jane@example.com", "a@evil.net", "b@evil.net", "c@evil.net"),
+			maxReplyTo + 2, "evil.net", note(11)},
+		{"once every rule has its share, the rest are dropped", replyToList(0, "", numbered("x@d%d.example", 150)...),
+			maxReplyTo, "d49.example", note(100)},
+		// Padding found in review: subdomains of From's domain, or domains
+		// with no registered domain, used to fill the cap first. Three
+		// subdomains are kept for the DNS rules: they look up two and
+		// report that they skipped the third.
+		{"subdomain padding can't push out the reply address", replyToList(50, "ceo@example.com", append(numbered("a@s%d.example.com", 50), "pay@evil.net")...),
+			maxReplyTo + 4, "evil.net", note(47)},
+		{"no-TLD padding can't push out the reply address", replyToList(50, "ceo@example.com", append(numbered("x@host%d", 50), "pay@evil.net")...),
+			maxReplyTo + 3, "evil.net", note(48)},
+		// SENDER_DOMAIN_NO_TLD reads Reply-To too.
+		{"IP literal padding can't push out no-TLD domains", replyToList(50, "ceo@example.com", append(numbered("c@[192.0.2.%d]", 50), "x@host1", "x@host2")...),
+			maxReplyTo + 2, "host2", note(50)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -215,7 +228,7 @@ func TestParseReplyToDroppedNoteComesFirst(t *testing.T) {
 		list = append(list, fmt.Sprintf("x@host%d", i)) // no TLD: one parse error each
 	}
 	for range 10 {
-		list = append(list, "x@host0") // past the first 50, so 9 of these are dropped
+		list = append(list, "x@host0") // past the first 50, and adds nothing: dropped
 	}
 	m, err := Parse(replyToList(0, "", list...), Options{})
 	if err != nil {

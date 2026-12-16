@@ -265,7 +265,7 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer covers.
 - **Plaintext and unauthenticated.** The API listens without TLS or auth, and gRPC reflection is on. It's meant for a local machine only.
 - **A failed enqueue strands a job.** If the email and job hash are written but the XADD fails, the job says QUEUED with nothing on the stream. No worker will ever pick it up; it disappears when its TTL expires.
 - **The queue holds 10,000 jobs.** Once 10,000 are waiting or running, the API refuses new emails with "queue full, try again later" and stores nothing. `submit-dir` waits and resends until its `--timeout`; `submit` prints the message and exits. Uploads that arrive at the same moment can go slightly over. The stream is trimmed only past 20,000, and a pending job trimmed there would still be lost.
-- **Long Reply-To lists are cut.** After 50 addresses, only 2 per domain are kept, 100 in all, so an address on another domain at the end still counts. The report says how many were dropped.
+- **Long Reply-To lists are cut.** After 50 addresses, an address is kept only if a rule could still score it, so padding the list can't hide the one that matters, and the score is the same as on the whole list. The report says how many were dropped.
 - **Recovery is slow by design.** A crashed worker's job waits up to about 90 s (60 s idle plus one 30 s reclaim tick) before another worker picks it up.
 - **WatchReport polls.** It re-reads the job hash every 500 ms rather than using pub/sub. That's fine at this scale.
 
