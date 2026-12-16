@@ -80,7 +80,7 @@ func main() {
 	}
 
 	srv := grpc.NewServer()
-	pb.RegisterPhishCheckServiceServer(srv, api.New(st, queue.NewProducer(rdb), cfg.MaxEmailBytes))
+	pb.RegisterPhishCheckServiceServer(srv, api.New(st, queue.NewProducer(rdb), cfg.MaxEmailBytes, queue.MaxBacklog))
 
 	// Reflection lets grpcurl discover the service without the .proto file.
 	// It publishes the whole API schema to anyone who can connect: fine for a

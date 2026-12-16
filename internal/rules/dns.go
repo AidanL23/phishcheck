@@ -196,7 +196,7 @@ func (s sender) finding(id string, sev pb.Severity, desc, detail string) Finding
 		RuleID:      id,
 		Severity:    sev,
 		Description: desc,
-		Evidence:    fmt.Sprintf("%s domain %q: %s", s.header, s.domain, detail),
+		Evidence:    fmt.Sprintf("%s domain %q: %s", s.header, clipAddress(s.domain), detail),
 	}
 }
 

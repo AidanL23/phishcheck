@@ -89,10 +89,16 @@ func Parse(raw []byte, opts Options) (*Message, error) {
 	return m, nil
 }
 
+// maxParseErrorBytes cuts each recorded parse error. Some quote part of the
+// email, such as an address with a 17 MB domain, which the error from
+// publicsuffix then repeats (#46). Under analyze's 2 KB evidence cut, so
+// that cut leaves this one, and its "[N more bytes]", alone.
+const maxParseErrorBytes = 1024
+
 // addParseError records a non-fatal problem, reported as INFO.
 // ToValidUTF8 keeps proto.Marshal from failing.
 func (m *Message) addParseError(format string, args ...any) {
-	msg := fmt.Sprintf(format, args...)
+	msg := Clip(fmt.Sprintf(format, args...), maxParseErrorBytes)
 	m.ParseErrors = append(m.ParseErrors, strings.ToValidUTF8(msg, "\uFFFD"))
 }
 

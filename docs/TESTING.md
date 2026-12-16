@@ -12,13 +12,13 @@ Optional: `make fuzz` runs `FuzzClean` for 30 s. It does not run `FuzzParse` (se
 
 ## 1. Unit tests
 
-No test here needs a real Redis. The `store`, `queue` and `worker` suites in section 3 use miniredis, an in-memory server. Where the code takes a gRPC client or stream, the test passes an in-memory fake. Where a function would reach Redis, the test passes a **nil** store or client: if the code under test touches it, the nil pointer panics and the test fails. That is how the tests prove "rejected before Redis".
+No test here needs a real Redis. The `store`, `queue` and `worker` suites in section 3 use miniredis, an in-memory server. Where the code takes a gRPC client or stream, the test passes an in-memory fake. Where a function would reach Redis, the test passes a **nil** store or client: if the code under test touches it, the nil pointer panics and the test fails. That is how the tests prove "rejected before Redis". The one exception is the API's queue-full test, which needs a backlog to count and uses miniredis.
 
 | Package | What is covered |
 |---|---|
-| `cmd/phishcheck` | `clean()`: a table of cases, a check of **every Unicode code point**, and a fuzz target. Also `enumName`, `parseInterspersed`, `rpcErr` (including `errors.Is(errUnreachable)`), `emlFiles` (sorting, `.EML`, skips dirs and symlinks, glob characters in the dir name), `batchErr`, `printReport` (severity order, stable sort, caller's slice untouched, filename and evidence cleaned and truncated, nil timestamp, score-mismatch warning), `printJSON` (proto names, zero values present, exact bytes kept, no raw ESC), `printDirTable`, `runSubmitDir` cleaning the path inside error text. `submitFile` runs against a fake stream: sizes around the 64 KB boundary, filename on the first message only, buffers not reused after `Send`, empty file or directory never opens a stream, server abort mid-upload, integrity mismatch, stream context cancelled on an early return. `waitForReport`: DONE, FAILED (error cleaned), stream closed early, DONE with no report |
+| `cmd/phishcheck` | `clean()`: a table of cases, a check of **every Unicode code point**, and a fuzz target. Also `enumName`, `parseInterspersed`, `rpcErr` (including `errors.Is(errUnreachable)`, and a ResourceExhausted with RetryInfo becoming the queue-full error), `submitRetry` (resends the whole file after each queue-full answer and says so once, doesn't retry other errors, stops when the context ends), `emlFiles` (sorting, `.EML`, skips dirs and symlinks, glob characters in the dir name), `batchErr`, `printReport` (severity order, stable sort, caller's slice untouched, filename and evidence cleaned and truncated, nil timestamp, score-mismatch warning), `printJSON` (proto names, zero values present, exact bytes kept, no raw ESC), `printDirTable`, `runSubmitDir` cleaning the path inside error text. `submitFile` runs against a fake stream: sizes around the 64 KB boundary, filename on the first message only, buffers not reused after `Send`, empty file or directory never opens a stream, server abort mid-upload, integrity mismatch, stream context cancelled on an early return. `waitForReport`: DONE, FAILED (error cleaned), stream closed early, DONE with no report |
 | `cmd/worker` | `nextStep` (a job already read is handled even once shutdown has started), `newWorkerID` format and randomness, `sleepCtx` (sleeps; returns at once on cancel), `redisLogger` emits one JSON line |
-| `internal/api` | `isTerminal` (fails if a new `JobState` is added without a decision), `toStatus`, `normalizeJobID` (all 5 forms `uuid.Parse` accepts), `lookupJob`, `GetReport` and `WatchReport` reject non-UUIDs before Redis, `SubmitEmail` rejections (no data, over the cap, cap crossed mid-stream stops reading, client error passed through, filename over 255 bytes), the upload timeout (and that the receive goroutine exits afterwards), and a client hang-up returning Canceled rather than Internal |
+| `internal/api` | `isTerminal` (fails if a new `JobState` is added without a decision), `toStatus`, `normalizeJobID` (all 5 forms `uuid.Parse` accepts), `lookupJob`, `GetReport` and `WatchReport` reject non-UUIDs before Redis, `SubmitEmail` rejections (no data, over the cap, cap crossed mid-stream stops reading, client error passed through, filename over 255 bytes, none of them carrying RetryInfo), a full backlog rejected with ResourceExhausted and a 1 s RetryInfo before anything is written to Redis while one below the limit is accepted, the upload timeout (and that the receive goroutine exits afterwards), and a client hang-up returning Canceled rather than Internal |
 | `internal/store` | key names and prefix, `New` refuses a TTL ≤ 0 |
 | `internal/queue` | `Enqueue("")` refused before Redis |
 | `internal/config` | defaults, overrides, bad values, **every** bad variable reported at once, `LogValue` never prints the password |
@@ -33,13 +33,13 @@ This is the manual Day 1 run, written down. The script:
 
 1. Builds `api`, `worker` and `phishcheck`, with `-race` when cgo and a C compiler are available (both CI and this WSL box have them).
 2. Starts a **throwaway** `redis:7-alpine` container on `127.0.0.1:6390`, an API on `127.0.0.1:50061` with a 256 KiB cap, and one worker. It never touches the dev Redis on 6379 or an API on 50051. To change the ports, set `E2E_REDIS_PORT` and `E2E_API_PORT`.
-3. Runs 59 checks, grouped:
+3. Runs 62 checks, grouped:
    - **happy path**: `submit --wait` on `samples/synthetic/clean.eml`, then `report --json`. Checks the verdict, score, filename, that sha256 equals `sha256sum`, and the worker ID.
-   - **Redis state**: the job hash is DONE with the right worker and the filename kept from QUEUED; email, job and report keys all have a TTL; nothing is left in the pending list (XACK happened).
+   - **Redis state**: the job hash is DONE with the right worker and the filename kept from QUEUED; email, job and report keys all have a TTL; nothing is left in the pending list (XACK happened) and the stream is empty (the entry was deleted with the ack).
    - **size cap**: exactly 256 KiB (4 chunks) is accepted and hashes the same; one byte over is rejected with the server's message and creates no job; an empty file is refused; a file named with ESC and CR prints only a cleaned path in `submit` and `submit-dir` errors.
    - **bad IDs**: a non-UUID, an unknown UUID, and an uppercase copy of a real ID (which must find the job and return the lowercase ID).
-   - **worker failure paths**: a stream entry whose email doesn't exist ends FAILED, and `report` shows the reason. An entry with no `job_id` is acked, not left pending, and is logged as a WARN skip rather than a read error. The worker keeps going afterwards.
-   - **submit-dir --wait**: 5 good files and 1 empty one. Checks the table rows, the exit code and the failure count, and that nothing is pending. Under `-race`, this is the concurrent watcher path.
+   - **worker failure paths**: a stream entry whose email doesn't exist ends FAILED, and `report` shows the reason. An entry with no `job_id` is acked, not left pending, and is logged as a WARN skip rather than a read error. Both leave the stream. The worker keeps going afterwards.
+   - **submit-dir --wait**: 5 good files and 1 empty one. Checks the table rows, the exit code and the failure count, and that nothing is pending and the stream is empty. Under `-race`, this is the concurrent watcher path.
    - **logs**: every API and worker line is valid JSON, no password is logged, no `DATA RACE`.
    - **health probe**: `api -healthcheck` exits 0 while the API is serving and non-zero once it has stopped.
    - **shutdown**: SIGTERM makes both services exit 0 with their clean-stop log lines; afterwards the CLI reports "API unreachable".
@@ -64,7 +64,7 @@ go test -short ./...     # skips the two tests that wait out the 5 s BLOCK
 go test -race ./...      # what CI runs
 scripts/e2e.sh           # end to end: real Redis, API, worker, CLI
 
-# Integration: needs a real Redis. Uses DB 15 (store and queue) and DB 14 (pipeline) and flushes only those.
+# Integration: needs a real Redis. Uses DB 15 (store and queue), DB 14 (pipeline) and DB 13 (submit-dir) and flushes only those.
 REDIS_ADDR=localhost:6379 go test -tags integration ./...
 ```
 
@@ -77,9 +77,10 @@ miniredis doesn't model sit behind `//go:build integration`, as §2.8 says.
 | Package | File | Covers |
 | --- | --- | --- |
 | `internal/store` | `store_redis_test.go` | Email, job and report round trips; the 7-day TTL on every key; the TTL refreshed on each job write; job state changes, `attempts` and timestamps; a retry clearing the previous error (§2.8) |
-| `internal/queue` | `queue_redis_test.go` | Enqueue, read and ack; the PEL; `EnsureGroup` running twice; malformed entries in Next and Claim; claiming only idle entries; dead-letter writes, the ack, and extra commands in the same transaction; Next ignoring cancel until the BLOCK ends (§2.7) (§2.8) |
+| `internal/queue` | `queue_redis_test.go` | Enqueue, read and ack; Ack and dead-letter deleting the entry, so the stream is empty afterwards; `Backlog` counting waiting and pending entries; the PEL; `EnsureGroup` running twice; malformed entries in Next and Claim; claiming only idle entries; dead-letter writes, the ack, and extra commands in the same transaction; Next ignoring cancel until the BLOCK ends (§2.7) (§2.8) |
 | `internal/queue` | `claim_integration_test.go` | Real Redis only: a trimmed pending entry is reported by Claim; `OtherActiveConsumers` sees live consumers and drops quiet ones |
 | `internal/worker` | `worker_test.go` | Handle's ack decision, every reclaim() case and its order, the timing budget, and the §2.4 and §2.5 "Done when" scenarios (below) |
+| `cmd/phishcheck` | `submitdir_integration_test.go` | Real Redis only (DB 13): API with the backlog limit lowered to 2, a worker slowed to 200 ms a job, and `submit-dir --wait` on 8 files. Every file gets a report, the CLI says the queue was full, and the stream ends empty |
 | `cmd/phishcheck` | `main_test.go` | Output sanitizing, report and JSON printing, 64 KB chunking, `submit-dir`, `--wait`, and the §2.6 timeline (`TestTimeline`: ms and s offsets, missed phases, the reclaim RUNNING line, dead-letter, clock skew) |
 | `cmd/worker` | `main_test.go` | Worker ID format, backoff sleep, go-redis log adapter, the main loop's `nextStep` decision |
 | `scripts/e2e.sh` | | `submit --wait` progress format (§2.6), worker exit on SIGTERM (§2.7) |
@@ -142,13 +143,12 @@ one test fail:
 
 ### Gaps and known limits
 
-- **A trimmed pending job is reported, not saved.** If `MAXLEN ~ 10000` on
-  Enqueue trims an entry that is still pending, Redis 7 removes it from the
-  PEL and its job ID is gone. Claim now returns those stream IDs and reclaim
-  logs each one at Error ("pending job lost …"), but the job hash still says
-  RUNNING or QUEUED and `submit --wait` on it never ends. Preventing it means
-  trimming differently from Appendix B.3 (for example `XTRIM MINID` at the
-  oldest pending ID), which is a design decision still open.
+- **Going past the backlog limit is not tested under load.** The API checks
+  the backlog before it writes, so many uploads at once can each pass the
+  check and go a little over 10,000. `MAXLEN ~ 20000` is the backstop. If it
+  ever trims a pending entry, Claim still reports it and reclaim logs it at
+  Error ("pending job lost …"), but that job is lost. No test races uploads
+  past the limit.
 - **The panic-demo guard checks once, at startup.** A worker started after
   the panic worker isn't caught. A worker that stopped less than 60 s ago
   still counts as live, so the §2.5 demo needs a minute's wait after stopping
@@ -234,6 +234,7 @@ go tool cover -func=/tmp/cover.out
 | `TestParseEverySample` | every `.eml` in `samples/synthetic/` parses with a From and no panic, with and without a trusted authserv-id |
 | `TestParseAuthResults`, `TestParseTrustsByAuthservIDNotPosition` | Authentication-Results parsing; trust goes by authserv-id, not header order; an empty ID or config trusts nothing |
 | `TestParseDecodedNameInvalidUTF8`, `TestStringFieldsCoversEveryString` | every string in `Message` is cleaned to valid UTF-8, and no field is left off the list |
+| `TestParseLongReplyToIsFast`, `TestParseReplyToLimit`, `TestParseReplyToLimitAcrossHeaders`, `TestParseReplyToDroppedNoteComesFirst` | 40,000 Reply-To addresses parse in under a second (#45); past 50 addresses only those a rule could still score are kept, across every Reply-To header, whatever pads the list; the "addresses dropped" parse error comes first, so the PARSE_ERROR cap of 20 can't hide it |
 | `TestParseDecodesQuotedName` | an encoded-word inside quotes is decoded in From and Reply-To, and a decoded comma doesn't split the address |
 | `TestParseNameReadings`, `TestParseKeepsQuotedLocalPart` | the two readings of quoted, unquoted, mixed, split and doubly encoded names; an unknown charset outside quotes doesn't undo the words that decode, and the address is never decoded |
 | `TestParseSkipsPlainTextFromHTML`, `TestDedupe` | enmime's HTML-only warning is dropped; ParseErrors are deduped |
@@ -265,6 +266,9 @@ go tool cover -func=/tmp/cover.out
 | `TestSampleEvidence` | exact rule IDs, severity and evidence for the seven §4.5 samples |
 | `TestLevenshtein` | edit distance, counted in runes |
 | `TestRuleEdgeCases` | header rules (DMARC, Reply-To, display name) on hand-built Messages |
+| `TestReplyToMismatchAfterLongList` | an address on another domain after 5,000 on the sender's domain still gives `REPLY_TO_MISMATCH` |
+| `TestReplyToPaddingKeepsScore` | a Reply-To list padded with repeats, subdomains of the sender's domain, no-TLD domains, IP literals, a bare public suffix, other domains, or long addresses that quote the same scores the same, with the same DNS findings, as the whole list; fails if `ruleCapFactor` or `maxDNSDomains` changes without its copy in `internal/email` |
+| `TestHugeNameEvidenceIsSmall`, `TestHugePartEvidenceIsSmall`, `TestOrdinaryEvidenceUnchanged` | a 17 MB From name with many brands, and a 1 MB address, domain with no TLD, name or href, give under 100 KB of evidence in all rules, and the brand findings keep the address and brand (#46); a 191-byte name, a 246-byte address and a 1 KB URL are not cut |
 | `TestSenderDomainDNS`, `TestDNSFailureNeverRaisesVerdict`, `TestDNSTimeoutIsEnforcedPerLookup`, `TestDNSContextExpired` | each DNS answer and the findings it gives; a timeout, SERVFAIL or expired context gives only INFO `DNS_LOOKUP_FAILED` and scores 0 (CLEAN); a blackholed resolver is cut off by the per-lookup timeout |
 | `TestDNSInvalidNamesAreNotLookedUp`, `TestDNSQueriesIDNsAsPunycode`, `TestDNSWhichDomainsAreQueried`, `TestMaxDNSLookupsIsTheWorstCase` | names the resolver would reject are never sent (INFO, not NXDOMAIN); IDNs are queried as `xn--`; only From and Reply-To domains, at most 3 distinct, with an INFO note when one is dropped; `MaxDNSLookups` matches the real worst case |
 | `TestScore`, `TestDay3SampleScore` | the scoring table: INFO scores 0, the per-rule cap, mixed severities in one rule, 20 is SUSPICIOUS and 50 is LIKELY_PHISHING |
@@ -292,8 +296,7 @@ their current behavior. Not tested yet:
 
 - **Branches never run:** an unparseable URL in `URLs()`, a non-default port
   in URL dedupe, an attachment name with no extension, a bare
-  `0x` IPv4 part, evidence over 200 bytes anywhere but `LINK_TEXT_MISMATCH`
-  text, text or iframe links competing for room under the link cap.
+  `0x` IPv4 part, text or iframe links competing for room under the link cap.
 - **Not asserted in the nesting fallback:** `<style>` skipping, and an anchor
   closed by the next `<a>`.
 - **DNS in `make e2e`:** the e2e worker uses the real resolver, so its "no finding above INFO" check depends on live DNS for `example.org`.

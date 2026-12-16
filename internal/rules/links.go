@@ -34,15 +34,14 @@ func destinationOf(l email.Link) destination {
 	return destination{href: target, host: host, gateway: l.Host}
 }
 
-// maxTargetBytes is how much of an unwrapped URL evidence shows: half of the
-// report's evidence limit, so the gateway named after it is never cut off.
+// maxTargetBytes is how much of a URL evidence shows: half of the report's
+// evidence limit, so the gateway or note after it is never cut off. Rules
+// build evidence before analyze cuts it, so without this cut a 17 MB href
+// would be copied whole by every rule that fires on it (#46).
 const maxTargetBytes = 1024
 
 // shown is the URL as evidence spells it.
 func (d destination) shown() string {
-	if d.gateway == "" {
-		return d.href
-	}
 	return email.Clip(d.href, maxTargetBytes)
 }
 
@@ -99,7 +98,7 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 			}
 			// %q, as in fromEvidence, so a hidden character in the text shows
 			// as \u200b instead of hiding the trick. Clipped: text can be long.
-			evidence := fmt.Sprintf("text=%s href=%s", quoteClip(l.Text), l.Href)
+			evidence := fmt.Sprintf("text=%s href=%s", quoteClip(l.Text), email.Clip(l.Href, maxTargetBytes))
 			if wrapped {
 				// Show both: the gateway link as sent and where it really goes.
 				evidence += fmt.Sprintf(" (unwrapped: %s)", email.Clip(target, email.MaxURLBytes))
@@ -295,16 +294,34 @@ func (r urlCredentialsInURL) appendFinding(out []Finding, d destination) []Findi
 		// Username() is decoded, so user%40paypal.com shows as user@paypal.com.
 		// %q escapes anything hidden in it. The password, if any, stays in the
 		// URL rather than being repeated.
-		Evidence: fmt.Sprintf("%s (before @: %q, real host: %s)", d.shown(), u.User.Username(), d.host) + d.via(),
+		Evidence: fmt.Sprintf("%s (before @: %s, real host: %s)", d.shown(), quoteClip(u.User.Username()), d.host) + d.via(),
 	})
 }
 
 // quoteClip quotes s for evidence and cuts it at 200 bytes, so one huge
 // anchor can't swamp the report. %q also escapes any bytes the cut splits.
 func quoteClip(s string) string {
+	return fmt.Sprintf("%q", cut(s))
+}
+
+// cut is quoteClip's cut without the quoting, for evidence that quotes
+// another way (%+q). The caller must quote the result: the cut can split a
+// UTF-8 character.
+func cut(s string) string {
 	const limit = 200
 	if len(s) > limit {
 		s = s[:limit] + "..."
 	}
-	return fmt.Sprintf("%q", s)
+	return s
+}
+
+// maxAddressBytes is the longest address SMTP allows (RFC 5321 §4.5.3.1.3).
+// Evidence cuts an address or a domain here, which only changes a crafted
+// one. Rules build evidence before analyze cuts it to 2 KB, so without this
+// a 17 MB address would be copied once per finding (#46).
+const maxAddressBytes = 254
+
+// clipAddress cuts an address or domain for evidence.
+func clipAddress(s string) string {
+	return email.Clip(s, maxAddressBytes)
 }

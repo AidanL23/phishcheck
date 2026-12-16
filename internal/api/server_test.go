@@ -5,11 +5,14 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -19,9 +22,10 @@ import (
 	"github.com/AidanL23/phishcheck/internal/store"
 )
 
-// Every test here builds a Server with a nil store and producer. Each path
+// Most tests here build a Server with a nil store and producer. Each path
 // under test must return before it touches Redis; if one didn't, the nil
-// pointer would panic and fail the test, which is the point.
+// pointer would panic and fail the test, which is the point. The queue-full
+// test needs a backlog to count, so it uses miniredis.
 
 func TestIsTerminal(t *testing.T) {
 	want := map[pb.JobState]bool{
@@ -51,7 +55,7 @@ func TestToStatus(t *testing.T) {
 }
 
 func TestLookupJobRejectsNonUUID(t *testing.T) {
-	s := New(nil, nil, 1)
+	s := New(nil, nil, 1, 0)
 	for _, id := range []string{
 		"",
 		"not-a-uuid",
@@ -88,7 +92,7 @@ func TestNormalizeJobID(t *testing.T) {
 }
 
 func TestGetAndWatchRejectBadID(t *testing.T) {
-	s := New(nil, nil, 1)
+	s := New(nil, nil, 1, 0)
 	if _, err := s.GetReport(context.Background(), &pb.GetReportRequest{JobId: "nope"}); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("GetReport: %v", err)
 	}
@@ -138,7 +142,7 @@ func TestSubmitEmailRejections(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			ss := &fakeSubmitServer{reqs: tt.reqs, err: tt.recvErr}
-			err := New(nil, nil, max).SubmitEmail(ss)
+			err := New(nil, nil, max, 0).SubmitEmail(ss)
 			if status.Code(err) != tt.wantCode {
 				t.Fatalf("code %v (%v), want %v", status.Code(err), err, tt.wantCode)
 			}
@@ -148,7 +152,67 @@ func TestSubmitEmailRejections(t *testing.T) {
 			if ss.resp != nil {
 				t.Error("SendAndClose called on a rejected upload")
 			}
+			// Only "queue full" tells the client to retry; a retry can't
+			// make an email smaller.
+			if _, ok := retryDelay(err); ok {
+				t.Error("rejection carries RetryInfo; only queue full should")
+			}
 		})
+	}
+}
+
+// retryDelay returns the RetryInfo delay in err's status details, if any.
+func retryDelay(err error) (time.Duration, bool) {
+	for _, d := range status.Convert(err).Details() {
+		if ri, ok := d.(*errdetails.RetryInfo); ok {
+			return ri.GetRetryDelay().AsDuration(), true
+		}
+	}
+	return 0, false
+}
+
+// A full queue refuses the upload before anything is written, and says when
+// to retry. One below the limit is still accepted.
+func TestSubmitEmailQueueFull(t *testing.T) {
+	ctx := context.Background()
+	m := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: m.Addr()})
+	t.Cleanup(func() { rdb.Close() })
+	st, err := store.New(rdb, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := queue.NewProducer(rdb)
+	s := New(st, p, 10, 2)
+	upload := func() (*fakeSubmitServer, error) {
+		ss := &fakeSubmitServer{reqs: []*pb.SubmitEmailRequest{{Filename: "a.eml", Data: []byte("x")}}}
+		return ss, s.SubmitEmail(ss)
+	}
+
+	if _, err := p.Enqueue(ctx, "earlier-job"); err != nil {
+		t.Fatal(err)
+	}
+	if ss, err := upload(); err != nil || ss.resp == nil {
+		t.Fatalf("backlog 1 of 2: got %v, want accepted", err)
+	}
+
+	// Backlog is now 2 of 2.
+	keysBefore := m.Keys()
+	ss, err := upload()
+	if status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("got %v, want ResourceExhausted", err)
+	}
+	if d, ok := retryDelay(err); !ok || d != queueFullRetry {
+		t.Errorf("RetryInfo delay = %v, %v; want %v", d, ok, queueFullRetry)
+	}
+	if ss.resp != nil {
+		t.Error("SendAndClose called on a rejected upload")
+	}
+	if keys := m.Keys(); !slices.Equal(keys, keysBefore) {
+		t.Errorf("rejected upload wrote to Redis: keys %v, before %v", keys, keysBefore)
+	}
+	if n, _ := p.Backlog(ctx); n != 2 {
+		t.Errorf("backlog = %d, want 2", n)
 	}
 }
 
@@ -157,7 +221,7 @@ func TestSubmitEmailUploadTimeout(t *testing.T) {
 	// the stream's context ends, as it does in gRPC.
 	ctx, endRPC := context.WithCancel(context.Background())
 	ss := &stalledSubmitServer{ctx: ctx, returned: make(chan struct{})}
-	s := New(nil, nil, 10)
+	s := New(nil, nil, 10, 0)
 	s.uploadTimeout = 20 * time.Millisecond
 
 	start := time.Now()
@@ -200,7 +264,7 @@ func TestSubmitEmailClientCanceled(t *testing.T) {
 	defer slog.SetDefault(old)
 
 	ss := &fakeSubmitServer{ctx: ctx, reqs: []*pb.SubmitEmailRequest{{Filename: "a.eml", Data: []byte("x")}}}
-	err = New(st, queue.NewProducer(rdb), 10).SubmitEmail(ss)
+	err = New(st, queue.NewProducer(rdb), 10, 10).SubmitEmail(ss)
 	if status.Code(err) != codes.Canceled {
 		t.Errorf("got %v, want Canceled", err)
 	}

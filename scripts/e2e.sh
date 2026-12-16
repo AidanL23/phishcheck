@@ -82,6 +82,8 @@ rejected_with() { [ "$RC" -ne 0 ] && grep -q "$1" <<<"$ERR"; }
 # no_raw_controls: the last cli call failed and printed no raw ESC or CR.
 no_raw_controls() { [ "$RC" -ne 0 ] && [[ $OUT$ERR != *$'\e'* && $OUT$ERR != *$'\r'* ]] && grep -qF '\x1b[31mINVOICE' <<<"$ERR"; }
 no_pending() { [ "$(pending_count)" = "0" ]; }
+# empty_stream: acking deletes the entry too, so finished jobs leave the stream.
+empty_stream() { [ "$(rcli XLEN phishcheck:jobs)" = "0" ]; }
 all_json() { jq -e . "$1" >/dev/null; }
 # jqr FILTER: jq -e on report.json, quietly (exit status only).
 jqr() { jq -e "$@" "$WORK/report.json" >/dev/null; }
@@ -183,6 +185,7 @@ for kind in email job report; do
   check "$kind key has a TTL (got $ttl, want 1..3600)" [ "$ttl" -gt 0 -a "$ttl" -le 3600 ]
 done
 check "stream entry was acked (nothing pending)" no_pending
+check "and deleted (stream is empty)" empty_stream
 
 # ---- size cap and chunking ---------------------------------------------------
 
@@ -249,6 +252,7 @@ rcli XADD phishcheck:jobs '*' not_a_job_id x >/dev/null
 check "malformed entry is skipped with a WARN, not a read error" wait_for 10 log_has worker '"level":"WARN","msg":"skipped malformed stream entry"'
 check "and no read-error backoff was triggered" bash -c "! grep -q '\"msg\":\"read from stream\"' '$WORK/worker.log'"
 check "nothing left pending" wait_for 5 no_pending
+check "failed and malformed entries left the stream" empty_stream
 
 cli submit "$SAMPLE" --wait
 check "worker still processes jobs afterwards" [ "$RC" -eq 0 ]
@@ -266,6 +270,7 @@ check "says 1 of 6 failed" grep -q "1 of 6 files failed" <<<"$ERR"
 check "5 CLEAN rows in the table" [ "$(grep -c '^sample-[1-5]\.eml  *CLEAN' <<<"$OUT")" = 5 ]
 check "the empty file is an ERROR row" grep -Eq '^zz-empty\.eml +ERROR' <<<"$OUT"
 check "nothing left pending" no_pending
+check "stream is empty" empty_stream
 
 # ---- logs --------------------------------------------------------------------
 
