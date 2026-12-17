@@ -225,10 +225,17 @@ func TestAnchorTextAtBlockTags(t *testing.T) {
 		`<a href="http://example.com/6"><div>portal.acme-corp</div><div>.com</div></a>` +
 		`<a href="http://example.com/7"><div>portal.acme-</div><div>corp</div><div>-x.com</div></a>` +
 		`<a href="http://example.com/8"><div>Your order has shipped.</div><div>UPS tracking</div></a>` +
-		"<a href=\"http://example.com/9\"><table><tr><td> paypal\n</td>\n <td>\n.com</td></tr></table></a>"
+		"<a href=\"http://example.com/9\"><table><tr><td> paypal\n</td>\n <td>\n.com</td></tr></table></a>" +
+		// After a dot, one lowercase word joins; more words or a capital
+		// is the next sentence.
+		`<a href="http://example.com/10">www.paypal.<div>com/login</div></a>` +
+		`<a href="http://example.com/11"><p>Valable 48 heures.</p><p>se connecter</p></a>` +
+		`<a href="http://example.com/12">paypal.<div>COM</div></a>`
 	want := []string{"this month. Read more", "Rated 3. 9 stars", "line one. Read", "paypal.com/login", "paypal.com",
-		"portal.acme-corp .com", "portal.acme- corp -x.com", "Your order has shipped. UPS tracking", "paypal .com"}
-	wantJoined := []string{"", "", "", "", "", "portal.acme-corp.com", "portal.acme-corp-x.com", "", "paypal.com"}
+		"portal.acme-corp .com", "portal.acme- corp -x.com", "Your order has shipped. UPS tracking", "paypal .com",
+		"www.paypal. com/login", "Valable 48 heures. se connecter", "paypal. COM"}
+	wantJoined := []string{"", "", "", "", "", "portal.acme-corp.com", "portal.acme-corp-x.com", "", "paypal.com",
+		"www.paypal.com/login", "", ""}
 	for name, html := range map[string]string{
 		"parsed":    body,
 		"tokenized": strings.Repeat("<div>", 600) + body,

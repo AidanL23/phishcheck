@@ -494,7 +494,12 @@ func readings(raw string) (text, joined string) {
 		if gap {
 			last, _ := utf8.DecodeLastRuneInString(b.String())
 			first, _ := utf8.DecodeRuneInString(piece)
-			if first != '.' && first != '-' && last != '-' {
+			// After a dot, one lowercase word is the rest of the domain
+			// ("www.paypal.</div><div>com"); a sentence goes on with more
+			// words ("heures.</p><p>se connecter") or a capital ("month.
+			// </div><div>Read"), so it stays apart (review of PR #53).
+			tld := last == '.' && unicode.IsLower(first) && !strings.ContainsFunc(piece, unicode.IsSpace)
+			if first != '.' && first != '-' && last != '-' && !tld {
 				b.WriteByte(' ')
 			}
 		}
