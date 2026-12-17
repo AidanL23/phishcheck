@@ -76,9 +76,9 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 	// Marketing mail goes through the sender's own click tracker, with text
 	// naming a related site: a rewards site, the card's issuing bank. When
 	// the click lands on the From domain and DMARC proves the sender owns
-	// it, the mismatch is reported as INFO, unless the text names a listed
+	// it, the mismatch is reported as LOW, unless the text names a listed
 	// brand. Attackers pass DMARC for their own domains too, so a brand
-	// lure stays HIGH (#52).
+	// lure stays HIGH, and LOW still adds to other findings (#52).
 	senderSite := ""
 	if m.From != nil && trustedDMARCPass(m) {
 		senderSite = m.From.RegisteredDomain // "" when unknown, so it never matches
@@ -98,31 +98,17 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 		if wrapped {
 			sites = append(sites, siteOf(targetHost))
 		}
-		// visible() first, so "ｐａｙｐａｌ．ｃｏｍ" (fullwidth) and
-		// "pay\u200bpal.com" (zero-width space) read as the reader sees them.
-		text := strings.ToLower(visible(l.Text))
-		if strings.ContainsAny(l.Text, fillers) {
-			// Also with fillers as the gaps they draw: "paypal.com\u3164Login"
-			// is otherwise one word that ends in no real suffix (#44).
-			text += " " + strings.ToLower(visible(fillerSpaces.Replace(l.Text)))
-		}
 		// The last site is where the click lands: the destination when wrapped.
-		ownSite := senderSite != "" && sites[len(sites)-1] == senderSite
-		mismatch, brand := false, false
-		for _, word := range domainInText.FindAllString(text, maxTextDomains) {
-			claimed, ok := claimedSite(word)
-			// Same site is legitimate: "www.paypal.com" linking to click.paypal.com.
-			if !ok || slices.Contains(sites, claimed) {
-				continue
-			}
-			mismatch = true
-			if !ownSite {
-				break // one finding per link; a second domain wouldn't change the verdict
-			}
-			// On the sender's own site, any brand in the text keeps it HIGH.
-			if namesAnyBrand(strings.TrimSuffix(word, "."), claimed) {
-				brand = true
-				break
+		ownSite := senderSite != "" && sameDomain(sites[len(sites)-1], senderSite)
+		shown := l.Text
+		mismatch, brand := claimsOtherSite(l.Text, sites, ownSite)
+		if !mismatch && l.Joined != "" {
+			// Text across block tags is spaced, as a client usually draws it,
+			// but CSS can draw "www.paypal</div><div>.com" on one line. Read
+			// joined, only a listed brand counts: joined, "month.</div><div>Read"
+			// would claim month.read on honest mail (#50).
+			if jm, jb := claimsOtherSite(l.Joined, sites, true); jm && jb {
+				mismatch, brand, shown = true, true, l.Joined
 			}
 		}
 		if !mismatch {
@@ -130,7 +116,7 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 		}
 		// %q, as in fromEvidence, so a hidden character in the text shows
 		// as \u200b instead of hiding the trick. Clipped: text can be long.
-		evidence := fmt.Sprintf("text=%s href=%s", quoteClip(l.Text), email.Clip(l.Href, maxTargetBytes))
+		evidence := fmt.Sprintf("text=%s href=%s", quoteClip(shown), email.Clip(l.Href, maxTargetBytes))
 		if wrapped {
 			// Show both: the gateway link as sent and where it really goes.
 			evidence += fmt.Sprintf(" (unwrapped: %s)", email.Clip(target, email.MaxURLBytes))
@@ -142,12 +128,42 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 			Evidence:    evidence,
 		}
 		if ownSite && !brand {
-			f.Severity = pb.Severity_SEVERITY_INFO
+			f.Severity = pb.Severity_SEVERITY_LOW
 			f.Description = "Link text shows another site, but the link goes to the sender's own DMARC-verified domain"
 		}
 		out = append(out, f)
 	}
 	return out
+}
+
+// claimsOtherSite reports whether text names a site other than sites, and,
+// with checkBrand, whether any such site names a listed brand. Without
+// checkBrand it stops at the first: one finding per link, and a second domain
+// wouldn't change the verdict.
+func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, brand bool) {
+	// visible() first, so "ｐａｙｐａｌ．ｃｏｍ" (fullwidth) and
+	// "pay\u200bpal.com" (zero-width space) read as the reader sees them.
+	read := strings.ToLower(visible(text))
+	if strings.ContainsAny(text, fillers) {
+		// Also with fillers as the gaps they draw: "paypal.com\u3164Login"
+		// is otherwise one word that ends in no real suffix (#44).
+		read += " " + strings.ToLower(visible(fillerSpaces.Replace(text)))
+	}
+	for _, word := range domainInText.FindAllString(read, maxTextDomains) {
+		claimed, ok := claimedSite(word)
+		// Same site is legitimate: "www.paypal.com" linking to click.paypal.com.
+		if !ok || slices.Contains(sites, claimed) {
+			continue
+		}
+		mismatch = true
+		if !checkBrand {
+			return true, false
+		}
+		if namesAnyBrand(strings.TrimSuffix(word, "."), claimed) {
+			return true, true
+		}
+	}
+	return mismatch, false
 }
 
 // namesAnyBrand reports whether a domain in link text, whose registered domain

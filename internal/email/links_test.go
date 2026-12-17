@@ -217,18 +217,24 @@ func TestAnchorTextAtBlockTags(t *testing.T) {
 		`<a href="http://example.com/2"><table><tr><td>Rated 3.</td><td>9 stars</td></tr></table></a>` +
 		`<a href="http://example.com/3">line one.<br>Read</a>` +
 		`<a href="http://example.com/4">pay<b>pal</b><span>.com</span><font>/login</font></a>`
-	want := []string{"this month. Read more", "Rated 3. 9 stars", "line one. Read", "paypal.com/login"}
+	// Joined is the reading with no gap at block tags, which CSS can draw
+	// inline; "" when it is the same as Text. A NUL in the text, which the
+	// tokenizer passes through, can't fake a block edge.
+	body += `<a href="http://example.com/5">pay` + "\x00" + `pal.com</a>`
+	want := []string{"this month. Read more", "Rated 3. 9 stars", "line one. Read", "paypal.com/login", "paypal.com"}
+	wantJoined := []string{"this month.Read more", "Rated 3.9 stars", "line one.Read", "", ""}
 	for name, html := range map[string]string{
 		"parsed":    body,
 		"tokenized": strings.Repeat("<div>", 600) + body,
 	} {
 		t.Run(name, func(t *testing.T) {
-			var got []string
+			var got, joined []string
 			for _, l := range parseHTML(t, html).Links {
 				got = append(got, l.Text)
+				joined = append(joined, l.Joined)
 			}
-			if !slices.Equal(got, want) {
-				t.Errorf("texts = %q, want %q", got, want)
+			if !slices.Equal(got, want) || !slices.Equal(joined, wantJoined) {
+				t.Errorf("texts = %q, want %q\njoined = %q, want %q", got, want, joined, wantJoined)
 			}
 		})
 	}

@@ -344,7 +344,7 @@ func extractHTMLLinks(body string) (links []Link, text string, err error) {
 			continue
 		}
 		if l.Source == SourceHTMLAnchor {
-			l.Text = visibleText(n)
+			l.Text, l.Joined = visibleText(n)
 		}
 		links = append(links, l)
 	}
@@ -397,7 +397,7 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 
 	closeAnchor := func() {
 		if open >= 0 {
-			links[open].Text = strings.Join(strings.Fields(inside.String()), " ")
+			links[open].Text, links[open].Joined = readings(inside.String())
 			open = -1
 			inside.Reset()
 		}
@@ -415,7 +415,7 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 				skip = t.DataAtom
 			}
 			if open >= 0 && blockTags[t.DataAtom] {
-				inside.WriteByte(' ') // as in appendText
+				inside.WriteByte(blockGap) // as in appendText
 			}
 			if t.DataAtom == atom.A {
 				closeAnchor() // anchors don't nest
@@ -429,7 +429,7 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 		case html.EndTagToken:
 			t := z.Token()
 			if open >= 0 && blockTags[t.DataAtom] {
-				inside.WriteByte(' ') // as in appendText
+				inside.WriteByte(blockGap) // as in appendText
 			}
 			switch t.DataAtom {
 			case atom.A:
@@ -441,7 +441,7 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 			switch {
 			case skip != 0:
 			case open >= 0:
-				inside.Write(z.Text())
+				inside.WriteString(strings.ReplaceAll(string(z.Text()), string(blockGap), ""))
 			default:
 				outside.Write(z.Text())
 				outside.WriteByte(' ')
@@ -454,13 +454,33 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 // inside inline tags are joined with no separator, because kits split a
 // domain across tags (pay<b>pal</b><span>.com</span>) to dodge text matching,
 // and a space would break it apart again. A block element such as <div>, <td>
-// or <br> starts a new line or cell on screen, so it gets a space: otherwise
-// "month.</div><div>Read" reads as the domain month.read (issue #50). A link
-// nested inside n keeps its own text.
-func visibleText(n *html.Node) string {
+// or <br> usually starts a new line or cell on screen, so text gets a space
+// there: otherwise "month.</div><div>Read" reads as the domain month.read
+// (issue #50). But CSS can draw blocks inline, and table cells touch, so
+// joined is the reading without those spaces, or "" if it is the same. A
+// link nested inside n keeps its own text.
+func visibleText(n *html.Node) (text, joined string) {
 	var b strings.Builder
 	appendText(&b, n, false)
-	return strings.Join(strings.Fields(b.String()), " ")
+	return readings(b.String())
+}
+
+// blockGap marks a block tag's edge in anchor text. The parser drops NUL from
+// text, and the tokenizer path removes it, so an email can't write one.
+const blockGap = '\x00'
+
+// readings returns raw with whitespace collapsed, once with a space at each
+// blockGap and once without, or "" for the second if they are the same.
+func readings(raw string) (text, joined string) {
+	text = strings.Join(strings.Fields(strings.ReplaceAll(raw, string(blockGap), " ")), " ")
+	if !strings.ContainsRune(raw, blockGap) {
+		return text, ""
+	}
+	joined = strings.Join(strings.Fields(strings.ReplaceAll(raw, string(blockGap), "")), " ")
+	if joined == text {
+		joined = ""
+	}
+	return text, joined
 }
 
 // appendText writes the text under n to b, skipping <script> and <style>,
@@ -473,6 +493,8 @@ func visibleText(n *html.Node) string {
 func appendText(b *strings.Builder, n *html.Node, bodyScan bool) {
 	for c := range n.ChildNodes() {
 		switch {
+		case c.Type == html.TextNode && !bodyScan:
+			b.WriteString(strings.ReplaceAll(c.Data, string(blockGap), ""))
 		case c.Type == html.TextNode:
 			b.WriteString(c.Data)
 			if bodyScan {
@@ -483,9 +505,13 @@ func appendText(b *strings.Builder, n *html.Node, bodyScan bool) {
 		case c.Type == html.ElementNode && c.DataAtom == atom.A && (bodyScan || attr(c.Attr, "href") != ""):
 			// anchor text: handled by that anchor's visibleText
 		case c.Type == html.ElementNode && blockTags[c.DataAtom]:
-			b.WriteByte(' ')
+			gap := byte(blockGap)
+			if bodyScan {
+				gap = ' '
+			}
+			b.WriteByte(gap)
 			appendText(b, c, bodyScan)
-			b.WriteByte(' ')
+			b.WriteByte(gap)
 		default:
 			appendText(b, c, bodyScan)
 		}

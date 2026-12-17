@@ -129,19 +129,32 @@ func (r senderDomain) checkDomain(ctx context.Context, s sender, dmarcPass bool)
 }
 
 // trustedDMARCPass reports whether there is a trusted Authentication-Results
-// header and every trusted one says dmarc=pass.
+// header and every trusted one says dmarc=pass for the From address's
+// registered domain. A pass checked against another From header (a message
+// can carry two) proves nothing about this one, nor does a pass with no
+// header.from.
 func trustedDMARCPass(m *email.Message) bool {
+	if m.From == nil || m.From.RegisteredDomain == "" {
+		return false
+	}
 	pass := false
 	for _, ar := range m.AuthResults {
 		if !ar.Trusted {
 			continue
 		}
-		if ar.DMARC != "pass" {
+		if ar.DMARC != "pass" || !dmarcFromIs(ar.DMARCFrom, m.From.RegisteredDomain) {
 			return false
 		}
 		pass = true
 	}
 	return pass
+}
+
+// dmarcFromIs reports whether header.from is under the registered domain
+// own, as DMARC's relaxed alignment counts it.
+func dmarcFromIs(headerFrom, own string) bool {
+	rd, err := email.RegisteredDomain(headerFrom)
+	return err == nil && sameDomain(rd, own)
 }
 
 // noMailServer matches the findings that say the domain can't receive mail.

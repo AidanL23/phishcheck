@@ -322,7 +322,7 @@ func TestDNSWhichDomainsAreQueried(t *testing.T) {
 func subMsg(domain, registered, dmarc string) *email.Message {
 	m := &email.Message{From: &email.Address{Address: "x@" + domain, Domain: domain, RegisteredDomain: registered}}
 	if dmarc != "" {
-		m.AuthResults = []email.AuthResult{{AuthservID: "mx.example", DMARC: dmarc, Trusted: true}}
+		m.AuthResults = []email.AuthResult{{AuthservID: "mx.example", DMARC: dmarc, DMARCFrom: domain, Trusted: true}}
 	}
 	return m
 }
@@ -401,12 +401,19 @@ func TestDNSSubdomainWithoutDMARCPass(t *testing.T) {
 	untrusted.AuthResults[0].Trusted = false
 	mixed := subMsg(sub, org, "pass")
 	mixed.AuthResults = append(mixed.AuthResults, email.AuthResult{DMARC: "fail", Trusted: true})
+	// DMARC judged another From header: a message can carry two (review).
+	otherFrom := subMsg(sub, org, "pass")
+	otherFrom.AuthResults[0].DMARCFrom = "attacker.test"
+	noHeaderFrom := subMsg(sub, org, "pass")
+	noHeaderFrom.AuthResults[0].DMARCFrom = ""
 	for name, m := range map[string]*email.Message{
 		"no Authentication-Results":          subMsg(sub, org, ""),
 		"untrusted pass":                     untrusted,
 		"trusted fail":                       subMsg(sub, org, "fail"),
 		"trusted none":                       subMsg(sub, org, "none"),
 		"one trusted pass, one trusted fail": mixed,
+		"pass for another From domain":       otherFrom,
+		"pass without header.from":           noHeaderFrom,
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &recording{Resolver: r}
@@ -424,7 +431,7 @@ func TestDNSSubdomainWithoutDMARCPass(t *testing.T) {
 	t.Run("Reply-To subdomain", func(t *testing.T) {
 		m := dnsMsg("other.test")
 		m.ReplyTo = []*email.Address{subMsg(sub, org, "").From}
-		m.AuthResults = []email.AuthResult{{DMARC: "pass", Trusted: true}}
+		m.AuthResults = []email.AuthResult{{DMARC: "pass", DMARCFrom: "other.test", Trusted: true}}
 		rec := &recording{Resolver: &dnstest.Resolver{
 			MX:  map[string][]*net.MX{org: {{Host: "m."}}, "other.test": {{Host: "m."}}},
 			TXT: spf("other.test"),
@@ -447,7 +454,7 @@ func TestMaxDNSLookupsIsTheWorstCase(t *testing.T) {
 	// Distinct subdomains that all resolve to "not found", so every lookup
 	// type runs. Only From gets the registered domain's MX.
 	m := &email.Message{From: &email.Address{Domain: "x.a.test", RegisteredDomain: "a.test"}}
-	m.AuthResults = []email.AuthResult{{DMARC: "pass", Trusted: true}}
+	m.AuthResults = []email.AuthResult{{DMARC: "pass", DMARCFrom: "x.a.test", Trusted: true}}
 	for _, d := range []string{"b", "c", "d", "e"} {
 		m.ReplyTo = append(m.ReplyTo, &email.Address{Domain: "x." + d + ".test", RegisteredDomain: d + ".test"})
 	}

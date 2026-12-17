@@ -18,6 +18,8 @@ var severityWeights = map[pb.Severity]int32{
 }
 
 // ruleWeights overrides the default where severity undersells the signal.
+// Only for a rule's HIGH findings: LINK_TEXT_MISMATCH is LOW when the link
+// goes to the sender's own DMARC-verified domain (#52), and worth 5 then.
 var ruleWeights = map[string]int32{
 	"ATTACHMENT_DOUBLE_EXTENSION":   30,
 	"SENDER_DOMAIN_NXDOMAIN":        30,
@@ -50,7 +52,7 @@ func weight(f Finding) int32 {
 	if f.Severity == pb.Severity_SEVERITY_INFO {
 		return 0
 	}
-	if w, ok := ruleWeights[f.RuleID]; ok {
+	if w, ok := ruleWeights[f.RuleID]; ok && f.Severity == pb.Severity_SEVERITY_HIGH {
 		return w
 	}
 	return severityWeights[f.Severity]

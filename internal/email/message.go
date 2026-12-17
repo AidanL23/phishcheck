@@ -53,6 +53,7 @@ type Attachment struct {
 type Link struct {
 	Href   string // as written in the email, entities decoded, spaces trimmed; kept for evidence
 	Text   string // visible text of an <a>, whitespace collapsed; empty for other sources
+	Joined string // Text with no gap at block tags, which CSS can draw inline; "" when it is Text
 	Host   string // lowercased hostname, no port, brackets or trailing dot; empty for mailto:, cid:, relative or unparseable
 	Source string // where it came from: one of the Source constants
 }
@@ -130,5 +131,5 @@ func (at *Attachment) stringFields() []*string {
 // Source is always one of our constants, but the coverage test counts every
 // string field, and cleaning it costs nothing.
 func (l *Link) stringFields() []*string {
-	return []*string{&l.Href, &l.Text, &l.Host, &l.Source}
+	return []*string{&l.Href, &l.Text, &l.Joined, &l.Host, &l.Source}
 }

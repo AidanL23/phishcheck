@@ -213,7 +213,7 @@ func TestLinkRules(t *testing.T) {
 }
 
 // TestLinkTextSenderSite covers the #52 exception: a link to the sender's own
-// DMARC-verified domain, whose text names another site, is INFO unless the
+// DMARC-verified domain, whose text names another site, is LOW unless the
 // text names a listed brand. Every case is HIGH without the exception.
 func TestLinkTextSenderSite(t *testing.T) {
 	if !ownedByAnyBrand("paypal.com") {
@@ -226,6 +226,7 @@ func TestLinkTextSenderSite(t *testing.T) {
 	safeLinks := "https://nam02.safelinks.protection.outlook.com/?url=" + url.QueryEscape(tracker) + "&data=05"
 	evidence := func(text string) string { return `text="` + text + `" href=` + tracker }
 	sender := addr("Shop", "news@mail.acmeshop.com", "acmeshop.com")
+	pass := []email.AuthResult{{AuthservID: "mx.example.com", DMARC: "pass", DMARCFrom: "mail.acmeshop.com", Trusted: true}}
 
 	tests := []struct {
 		name string
@@ -234,22 +235,26 @@ func TestLinkTextSenderSite(t *testing.T) {
 		link email.Link
 		want pb.Severity
 	}{
-		{"own tracker, related site", sender, trustedAR("pass"), tracked("acmerewards.com"), pb.Severity_SEVERITY_INFO},
-		{"own tracker, two related sites", sender, trustedAR("pass"), tracked("acmerewards.com and cardbank.net"), pb.Severity_SEVERITY_INFO},
-		{"wrapped, destination is own site", sender, trustedAR("pass"),
+		{"own tracker, related site", sender, pass, tracked("acmerewards.com"), low},
+		{"own tracker, two related sites", sender, pass, tracked("acmerewards.com and cardbank.net"), low},
+		{"wrapped, destination is own site", sender, pass,
 			email.Link{Href: safeLinks, Host: "nam02.safelinks.protection.outlook.com", Text: "acmerewards.com", Source: email.SourceHTMLAnchor},
-			pb.Severity_SEVERITY_INFO},
+			low},
 		{"no Authentication-Results", sender, nil, tracked("acmerewards.com"), high},
-		{"untrusted dmarc=pass", sender, []email.AuthResult{{AuthservID: "mx.evil.net", DMARC: "pass"}}, tracked("acmerewards.com"), high},
-		{"trusted dmarc=fail", sender, trustedAR("fail"), tracked("acmerewards.com"), high},
-		{"no From", nil, trustedAR("pass"), tracked("acmerewards.com"), high},
-		{"From domain unknown", addr("", "news@[192.0.2.1]", ""), trustedAR("pass"), tracked("acmerewards.com"), high},
-		{"link goes to another site", addr("", "news@other.com", "other.com"), trustedAR("pass"), tracked("acmerewards.com"), high},
-		{"brand's own domain", sender, trustedAR("pass"), tracked("paypal.com"), high},
-		{"one edit from a brand", sender, trustedAR("pass"), tracked("paypa1.com"), high},
-		{"brand in lookalike letters", sender, trustedAR("pass"), tracked("p\u0430yp\u0430l.com"), high},
-		{"brand name in the host", sender, trustedAR("pass"), tracked("paypal-secure.net"), high},
-		{"brand after a related site", sender, trustedAR("pass"), tracked("acmerewards.com or paypal.com"), high},
+		{"untrusted dmarc=pass", sender, []email.AuthResult{{AuthservID: "mx.evil.net", DMARC: "pass", DMARCFrom: "mail.acmeshop.com"}}, tracked("acmerewards.com"), high},
+		// The pass must be for this From: a message can carry two, and DMARC
+		// may have judged the other one (review).
+		{"pass for another From domain", sender, []email.AuthResult{{DMARC: "pass", DMARCFrom: "evil.net", Trusted: true}}, tracked("acmerewards.com"), high},
+		{"pass without header.from", sender, []email.AuthResult{{DMARC: "pass", Trusted: true}}, tracked("acmerewards.com"), high},
+		{"trusted dmarc=fail", sender, []email.AuthResult{{DMARC: "fail", DMARCFrom: "mail.acmeshop.com", Trusted: true}}, tracked("acmerewards.com"), high},
+		{"no From", nil, pass, tracked("acmerewards.com"), high},
+		{"From domain unknown", addr("", "news@[192.0.2.1]", ""), pass, tracked("acmerewards.com"), high},
+		{"link goes to another site", addr("", "news@other.com", "other.com"), pass, tracked("acmerewards.com"), high},
+		{"brand's own domain", sender, pass, tracked("paypal.com"), high},
+		{"one edit from a brand", sender, pass, tracked("paypa1.com"), high},
+		{"brand in lookalike letters", sender, pass, tracked("p\u0430yp\u0430l.com"), high},
+		{"brand name in the host", sender, pass, tracked("paypal-secure.net"), high},
+		{"brand after a related site", sender, pass, tracked("acmerewards.com or paypal.com"), high},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -261,6 +266,50 @@ func TestLinkTextSenderSite(t *testing.T) {
 			// Only the severity changes: the evidence is the same either way.
 			if tc.link.Href == tracker && got[0].Evidence != evidence(tc.link.Text) {
 				t.Errorf("evidence %q, want %q", got[0].Evidence, evidence(tc.link.Text))
+			}
+		})
+	}
+}
+
+// TestLinkTextJoinedAtBlockTags: text split across block tags reads spaced,
+// but CSS can draw the blocks on one line, so the joined reading still fires
+// when it names a listed brand (review of #50). Joined, an honest
+// "month.</div><div>Read" names month.read, so other domains don't count.
+func TestLinkTextJoinedAtBlockTags(t *testing.T) {
+	const inline = `<div style="display:inline">`
+	for _, tt := range []struct {
+		name, from, auth, body string
+		want                   []found
+	}{
+		{"brand split across inline divs", "a@evil.net", "",
+			`<a href="https://evil.net/x">` + inline + `www.paypal</div>` + inline + `.com</div></a>`,
+			[]found{{high, `text="www.paypal.com" href=https://evil.net/x`}}},
+		{"brand split across table cells", "a@evil.net", "",
+			`<a href="https://evil.net/x"><table><tr><td>paypal</td><td>.com/login</td></tr></table></a>`,
+			[]found{{high, `text="paypal.com/login" href=https://evil.net/x`}}},
+		{"brand split on the sender's own verified site", "a@acmeshop.com", "mx.example.com; dmarc=pass header.from=acmeshop.com",
+			`<a href="https://click.acmeshop.com/x">` + inline + `www.paypal</div>` + inline + `.com</div></a>`,
+			[]found{{high, `text="www.paypal.com" href=https://click.acmeshop.com/x`}}},
+		{"sentences across divs", "a@example.org", "",
+			`<a href="https://example.org/x"><div>this month.</div><div>Read more</div></a>`, nil},
+		{"other domain split across divs", "a@evil.net", "",
+			`<a href="https://evil.net/x">` + inline + `www.acmebank</div>` + inline + `.com</div></a>`, nil},
+		{"spaced reading fires first", "a@evil.net", "",
+			`<a href="https://evil.net/x"><div>acmebank.com</div><div>paypal</div><div>.com</div></a>`,
+			[]found{{high, `text="acmebank.com paypal .com" href=https://evil.net/x`}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			headers := "From: " + tt.from + "\n"
+			if tt.auth != "" {
+				headers += "Authentication-Results: " + tt.auth + "\n"
+			}
+			raw := headers + "Content-Type: text/html; charset=utf-8\n\n" + tt.body
+			m, err := email.Parse([]byte(raw), email.Options{TrustedAuthserv: "mx.example.com"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := check(linkTextMismatch{}, m); !slices.Equal(got, tt.want) {
+				t.Errorf("got  %q\nwant %q", got, tt.want)
 			}
 		})
 	}
