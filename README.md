@@ -145,6 +145,7 @@ Settings are environment variables (see `internal/config`). The one to know is `
 | `DISPLAY_NAME_BRAND_MISMATCH` | Medium | The display name names one of 16 brands and the address isn't on that brand's domain |
 | `DISPLAY_NAME_OBFUSCATED` | Medium | The display name hides invisible characters inside a word, or mixes in lookalike letters, as in `PаyPal` with a Cyrillic `а` |
 | `SENDER_DOMAIN_NO_TLD` | Low | The From or Reply-To domain is a single label, as in `no-reply@mailer` |
+| `SENDER_DEFAULT_TENANT_DOMAIN` | High | From is on `*.onmicrosoft.com`, the default domain of a new Microsoft 365 tenant. Organizations send from their own domain |
 | `AUTH_DMARC_FAIL` | High | A trusted Authentication-Results header says `dmarc=fail` |
 | `AUTH_SPF_FAIL` | Medium | A trusted header says `spf=fail` or `softfail` |
 | `AUTH_DKIM_FAIL` | Medium | A trusted header says `dkim=fail` |
