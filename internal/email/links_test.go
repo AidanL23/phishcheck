@@ -224,10 +224,11 @@ func TestAnchorTextAtBlockTags(t *testing.T) {
 	body += `<a href="http://example.com/5">pay` + "\x00" + `pal.com</a>` +
 		`<a href="http://example.com/6"><div>portal.acme-corp</div><div>.com</div></a>` +
 		`<a href="http://example.com/7"><div>portal.acme-</div><div>corp</div><div>-x.com</div></a>` +
-		`<a href="http://example.com/8"><div>Your order has shipped.</div><div>UPS tracking</div></a>`
+		`<a href="http://example.com/8"><div>Your order has shipped.</div><div>UPS tracking</div></a>` +
+		"<a href=\"http://example.com/9\"><table><tr><td> paypal\n</td>\n <td>\n.com</td></tr></table></a>"
 	want := []string{"this month. Read more", "Rated 3. 9 stars", "line one. Read", "paypal.com/login", "paypal.com",
-		"portal.acme-corp .com", "portal.acme- corp -x.com", "Your order has shipped. UPS tracking"}
-	wantJoined := []string{"", "", "", "", "", "portal.acme-corp.com", "portal.acme-corp-x.com", ""}
+		"portal.acme-corp .com", "portal.acme- corp -x.com", "Your order has shipped. UPS tracking", "paypal .com"}
+	wantJoined := []string{"", "", "", "", "", "portal.acme-corp.com", "portal.acme-corp-x.com", "", "paypal.com"}
 	for name, html := range map[string]string{
 		"parsed":    body,
 		"tokenized": strings.Repeat("<div>", 600) + body,

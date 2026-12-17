@@ -281,6 +281,14 @@ func TestLinkTextSenderSite(t *testing.T) {
 		{"brand after many own-site words", sender, pass,
 			email.Link{Href: "https://click.acmeshop.com/t/2", Host: "click.acmeshop.com", Source: email.SourceHTMLAnchor,
 				Text: strings.Repeat("a.acmeshop.com b.acmeshop.com ", maxTextDomains) + "www.paypal.com"}, high},
+		// Other sites past the cap are High, so they can't push a brand out
+		// of reach either (review of PR #53).
+		{"brand after the cap of other sites", sender, pass,
+			email.Link{Href: "https://click.acmeshop.com/t/2", Host: "click.acmeshop.com", Source: email.SourceHTMLAnchor,
+				Text: strings.Repeat("acmerewards.com ", maxTextDomains) + "www.paypal.com"}, high},
+		{"other sites up to the cap", sender, pass,
+			email.Link{Href: "https://click.acmeshop.com/t/2", Host: "click.acmeshop.com", Source: email.SourceHTMLAnchor,
+				Text: strings.TrimSpace(strings.Repeat("acmerewards.com ", maxTextDomains))}, low},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -329,6 +337,10 @@ func TestLinkTextJoinedAtBlockTags(t *testing.T) {
 		{"other domain split across divs", "a@evil.net", "",
 			`<a href="https://evil.net/x">` + inline + `www.acmebank</div>` + inline + `.com</div></a>`,
 			[]found{{high, `text="www.acmebank.com" href=https://evil.net/x`}}},
+		// Whitespace between cells or blocks is no text: cells draw touching.
+		{"brand split across cells with a newline", "a@evil.net", "",
+			"<a href=\"https://evil.net/x\"><table><tr><td>paypal</td>\n  <td>.com</td></tr></table></a>",
+			[]found{{high, `text="paypal.com" href=https://evil.net/x`}}},
 		{"sentence, then a brand with its own TLD", "a@example.org", "",
 			`<a href="https://example.org/x"><div>Your order has shipped.</div><div>UPS tracking number</div></a>`, nil},
 		{"sentence, then Microsoft", "a@example.org", "",

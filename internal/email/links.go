@@ -484,6 +484,9 @@ func readings(raw string) (text, joined string) {
 	var b strings.Builder
 	gap := false // a blockGap since the last text written
 	for piece := range strings.SplitSeq(raw, string(blockGap)) {
+		// Whitespace at a block's edge or between blocks draws nothing, so
+		// "paypal</td>\n<td>.com" joins as "paypal</td><td>.com" does.
+		piece = strings.TrimSpace(piece)
 		if piece == "" {
 			gap = true
 			continue

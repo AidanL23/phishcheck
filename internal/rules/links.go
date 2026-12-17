@@ -112,6 +112,8 @@ func domainWords(s string) iter.Seq[string] {
 // the slow ones to check. Real anchor text names one or two domains; a wall of
 // them is an attempt to slow the rules down. Words naming the link's own site
 // don't count, or 20 of them, hidden with CSS, would hide the one that matters.
+// More than 20 other sites is High even on a verified sender's own link, as on
+// main, so that padding can't hide a brand behind the cap either.
 const maxTextDomains = 20
 
 func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
@@ -202,7 +204,7 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 			continue
 		}
 		if others == maxTextDomains {
-			break
+			return true, checkBrand
 		}
 		others++
 		mismatch = true
