@@ -62,6 +62,17 @@ func TestLinkRules(t *testing.T) {
 		{"mismatch: long text clipped at 200 bytes", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", longText),
 			one(high, `text="`+longText[:200]+`..." href=http://evil.net/x`)},
 		{"mismatch: file name is not a domain", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "invoice.pdf"), nil},
+		{"mismatch: upper-case domain", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "PAYPAL.COM"),
+			one(high, `text="PAYPAL.COM" href=http://evil.net/x`)},
+		// #50: a browser reads "3.9" as 3.0.0.9 in the address bar, but in text
+		// it is a number. Only a four-part address names an IP.
+		{"mismatch: decimal numbers are not IPs", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "Rated 3.9 - $15.50 an hour, course 2.05"), nil},
+		{"mismatch: three-part version is not an IP", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "Release 1.2.3"), nil},
+		{"mismatch: dotted-quad IP in text", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "185.220.101.4"),
+			one(high, `text="185.220.101.4" href=http://evil.net/x`)},
+		{"mismatch: four-part hex IP in text", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "0xb9.0xdc.0x65.04"),
+			one(high, `text="0xb9.0xdc.0x65.04" href=http://evil.net/x`)},
+		{"mismatch: text IP is the href IP", linkTextMismatch{}, anchor("http://185.220.101.4/x", "185.220.101.4", "185.220.101.4"), nil},
 		{"mismatch: safe links, text names the real destination", linkTextMismatch{},
 			anchor("https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fwww.paypal.com%2Flogin&data=05",
 				"nam02.safelinks.protection.outlook.com", "https://www.paypal.com/login"), nil},

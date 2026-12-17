@@ -132,9 +132,15 @@ func siteOf(host string) string {
 // the word must end in a real public suffix. Without it, "invoice.pdf" and
 // "v1.2" look like domains (the library treats any unknown TLD as valid),
 // and every attachment-style link text would fire. ok is false for those.
+//
+// An IP counts only in full four-part form. A browser's address bar takes
+// "3.9" as 3.0.0.9, but a reader sees a number: "Rated 3.9", "$15.50" (#50).
 func claimedSite(word string) (site string, ok bool) {
 	word = strings.TrimSuffix(word, ".")
 	if ip, ok := ipHost(word); ok {
+		if strings.Count(word, ".") != 3 {
+			return "", false
+		}
 		return ip.String(), true
 	}
 	// icann is false for both private suffixes (github.io) and made-up TLDs
