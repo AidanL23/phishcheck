@@ -80,6 +80,53 @@ func TestDisplayNameObfuscated(t *testing.T) {
 	}
 }
 
+// TestAddedBrands: each brand added for #42 fires on an impersonation and stays
+// quiet on its own domains.
+func TestAddedBrands(t *testing.T) {
+	for _, tt := range []struct {
+		name, from, domain, brand string // brand "" means no finding
+	}{
+		{"correios", "Correios Aduana", "encomenda.online", "correios"},
+		{"correios itself", "Correios", "correios.com.br", ""},
+		{"bradesco", "Bradesco Prime", "outlook.com", "bradesco"},
+		{"bradesco in a dotted name", "banco.bradesco", "evil.net", "bradesco"},
+		{"bradesco itself", "Bradesco", "bradesco.com.br", ""},
+		{"bradesco under its own TLD", "Banco Bradesco", "banco.bradesco", ""},
+		{"ledger phrase", "Ledger Support", "info.com", "ledger"},
+		{"ledger phrase with a sign", "Ledger Live™", "evil.net", "ledger"},
+		{"ledger itself", "Ledger Live", "ledger.com", ""},
+		{"ledger's French domain", "Ledger Support", "ledger.fr", ""},
+		{"ledger's old domain", "Ledger Wallet", "ledgerwallet.com", ""},
+		{"ledger alone is a word", "Ledger", "evil.net", ""},
+		{"accounting ledger", "General Ledger Team", "example.org", ""},
+		{"trust wallet", "Trust Wallet", "trust-wallet.com", "trustwallet"},
+		{"trustwallet run together", "TrustWallet App", "evil.net", "trustwallet"},
+		{"trust wallet itself", "Trust Wallet", "trustwallet.com", ""},
+		{"metamask", "MetaMask Support", "wonolo.com", "metamask"},
+		{"metamask itself", "MetaMask", "metamask.io", ""},
+		{"metamask's .com", "MetaMask", "metamask.com", ""},
+		{"mercado pago", "Mercado Pago", "hotmail.com", "mercadopago"},
+		{"mercadopago run together", "MercadoPago", "evil.net", "mercadopago"},
+		{"mercado pago itself", "Mercado Pago", "mercadopago.com.br", ""},
+		{"mercado pago in Argentina", "Mercado Pago", "mercadopago.com.ar", ""},
+		{"mercado pago from mercado livre", "Mercado Pago", "mercadolivre.com.br", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &email.Message{From: addr(tt.from, "a@"+tt.domain, tt.domain)}
+			got := check(displayNameBrandMismatch{}, m)
+			if tt.brand == "" {
+				if len(got) != 0 {
+					t.Errorf("got %+v, want none", got)
+				}
+				return
+			}
+			if len(got) != 1 || !strings.Contains(got[0].Evidence, "(brand: "+tt.brand+")") {
+				t.Errorf("got %+v, want one finding for %s", got, tt.brand)
+			}
+		})
+	}
+}
+
 // TestBrandInDisguisedName: the brand rule reads a disguised name as a person would.
 func TestBrandInDisguisedName(t *testing.T) {
 	for _, tt := range []struct {

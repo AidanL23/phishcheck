@@ -45,6 +45,21 @@ var brands = []Brand{
 	// Name keeps its dot so it never equals a host label: bare "crypto" is an
 	// ordinary word in hosts and display names.
 	{Name: "crypto.com", Phrases: []string{"crypto.com"}, Domains: []string{"crypto.com"}},
+	{Name: "correios", Phrases: []string{"correios"}, Domains: []string{"correios.com.br"}},
+	// banco.bradesco is under its own TLD, which ownsDomain already covers.
+	{Name: "bradesco", Phrases: []string{"bradesco"}, Domains: []string{"bradesco.com.br"}},
+	// Not bare "ledger": it's an accounting word ("General Ledger"). The
+	// zendesk.com Ledger also mails from is shared, like gmail.com.
+	{Name: "ledger", Phrases: []string{"ledger live", "ledger wallet", "ledger nano", "ledger support", "ledger security", "ledger recovery"},
+		Domains: []string{"ledger.com", "ledger.fr", "ledgerwallet.com"}},
+	{Name: "trustwallet", Phrases: []string{"trust wallet", "trustwallet"}, Domains: []string{"trustwallet.com"}},
+	{Name: "metamask", Phrases: []string{"metamask"}, Domains: []string{"metamask.io", "metamask.com"}},
+	// Every country site: mercadopago.com.ar is one edit from
+	// mercadopago.com.br, so leaving it out would make it a lookalike.
+	{Name: "mercadopago", Phrases: []string{"mercado pago", "mercadopago"}, Domains: []string{
+		"mercadopago.com", "mercadopago.com.ar", "mercadopago.com.br", "mercadopago.com.mx", "mercadopago.com.co",
+		"mercadopago.cl", "mercadopago.com.pe", "mercadopago.com.uy", "mercadopago.com.ec", "mercadolivre.com.br",
+	}},
 }
 
 // ownsDomain reports whether registered is one of b's real domains, or sits

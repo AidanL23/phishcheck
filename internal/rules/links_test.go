@@ -125,6 +125,10 @@ func TestLinkRules(t *testing.T) {
 		{"lookalike: brand's own domain", urlLookalikeDomain{}, link("http://paypal.com/", "paypal.com"), nil},
 		{"lookalike: short brand", urlLookalikeDomain{}, link("http://ubs.com/", "ubs.com"), nil},
 		{"lookalike: one letter from crypto.com", urlLookalikeDomain{}, link("http://cryptos.com/", "cryptos.com"), nil},
+		{"lookalike: ledger", urlLookalikeDomain{}, link("http://leyger.com/", "leyger.com"), one(high, "leyger.com ~ ledger.com")},
+		{"lookalike: mercado pago squat", urlLookalikeDomain{}, link("http://mercadopago.co/", "mercadopago.co"),
+			one(high, "mercadopago.co ~ mercadopago.com")},
+		{"lookalike: mercado pago's other country", urlLookalikeDomain{}, link("http://www.mercadopago.com.ar/", "www.mercadopago.com.ar"), nil},
 
 		{"brand", urlBrandInUnrelatedDomain{}, link("http://paypal-secure.net/", "paypal-secure.net"),
 			one(medium, "paypal-secure.net (brand: paypal, registered domain: paypal-secure.net)")},
@@ -145,6 +149,10 @@ func TestLinkRules(t *testing.T) {
 		{"brand: ends in crypto.com, under another domain", urlBrandInUnrelatedDomain{},
 			link("http://learn-crypto.com.pages.dev/", "learn-crypto.com.pages.dev"), nil},
 		{"brand: the word crypto", urlBrandInUnrelatedDomain{}, link("http://crypto.example.com/", "crypto.example.com"), nil},
+		{"brand: correios", urlBrandInUnrelatedDomain{}, link("http://rastreio.correios-encomendas.com/", "rastreio.correios-encomendas.com"),
+			one(medium, "rastreio.correios-encomendas.com (brand: correios, registered domain: correios-encomendas.com)")},
+		{"brand: correios itself", urlBrandInUnrelatedDomain{}, link("https://rastreamento.correios.com.br/", "rastreamento.correios.com.br"), nil},
+		{"brand: bradesco's own TLD", urlBrandInUnrelatedDomain{}, link("https://banco.bradesco/", "banco.bradesco"), nil},
 
 		{"shortener", urlShortener{}, link("https://www.bit.ly/abc", "www.bit.ly"), one(low, "https://www.bit.ly/abc")},
 		{"shortener: other host", urlShortener{}, link("https://example.com/abc", "example.com"), nil},
