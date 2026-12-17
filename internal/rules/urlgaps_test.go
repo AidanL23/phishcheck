@@ -96,6 +96,33 @@ func TestSenderDefaultTenantDomain(t *testing.T) {
 	}
 }
 
+// TestReturnPathMismatch: LOW when From and Return-Path are on different
+// registered domains; quiet when either is missing or unknown (#18).
+func TestReturnPathMismatch(t *testing.T) {
+	for _, tt := range []struct {
+		headers string
+		want    []found
+	}{
+		{"From: a@paypal.com\nReturn-Path: <b@amazonses.com>", []found{{low, `From domain "paypal.com", Return-Path domain "amazonses.com"`}}},
+		{"From: a@mail.paypal.com\nReturn-Path: <b@bounce.paypal.com>", nil}, // same registered domain
+		{"From: a@PayPal.com\nReturn-Path: <b@paypal.COM>", nil},
+		{"From: a@example.co.uk\nReturn-Path: <b@other.co.uk>", []found{{low, `From domain "example.co.uk", Return-Path domain "other.co.uk"`}}},
+		{"From: a@paypal.com", nil},                                // no Return-Path
+		{"From: a@paypal.com\nReturn-Path: <>", nil},               // null sender
+		{"From: a@paypal.com\nReturn-Path: <root@localhost>", nil}, // unknown domain
+		{"From: a@localhost\nReturn-Path: <b@evil.net>", nil},
+		{"Return-Path: <b@evil.net>", nil}, // no From
+	} {
+		m, err := email.Parse([]byte(tt.headers+"\n\nhi"), email.Options{})
+		if err != nil {
+			t.Fatalf("%q: Parse: %v", tt.headers, err)
+		}
+		if got := check(returnPathMismatch{}, m); !slices.Equal(got, tt.want) {
+			t.Errorf("%q: got %+v, want %+v", tt.headers, got, tt.want)
+		}
+	}
+}
+
 // TestFoldedLinkHost: the domain rules compare the host a browser opens, not
 // the fullwidth or ideographic-dot spelling in the href.
 func TestFoldedLinkHost(t *testing.T) {

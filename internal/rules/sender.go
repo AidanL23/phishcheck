@@ -310,6 +310,29 @@ func (r senderDefaultTenant) Check(_ context.Context, m *email.Message) []Findin
 	}}
 }
 
+// returnPathMismatch fires when the envelope sender (Return-Path) is on a
+// different registered domain than From (#18). Bulk mail services do this on
+// purpose with bounce domains (amazonses.com, sendgrid.net), and so do
+// phishing kits sending through them, so it is LOW: evidence that adds up
+// with other findings, not a verdict on its own.
+type returnPathMismatch struct{}
+
+func (returnPathMismatch) ID() string { return "RETURN_PATH_MISMATCH" }
+
+func (r returnPathMismatch) Check(_ context.Context, m *email.Message) []Finding {
+	// Empty RegisteredDomain means unknown, never a match or a mismatch.
+	if m.From == nil || m.ReturnPath == nil || m.From.RegisteredDomain == "" ||
+		m.ReturnPath.RegisteredDomain == "" || m.From.RegisteredDomain == m.ReturnPath.RegisteredDomain {
+		return nil
+	}
+	return []Finding{{
+		RuleID:      r.ID(),
+		Severity:    pb.Severity_SEVERITY_LOW,
+		Description: "Return-Path, where bounces go, is on a different domain than From",
+		Evidence:    fmt.Sprintf("From domain %q, Return-Path domain %q", clipAddress(m.From.Domain), clipAddress(m.ReturnPath.Domain)),
+	}}
+}
+
 // fromEvidence shows a reading of From as `"Name" <address>`. %q escapes control and
 // invisible characters, so a zero-width space shows up as \u200b instead of
 // hiding the trick from the analyst. Both are cut first: the brand rule calls

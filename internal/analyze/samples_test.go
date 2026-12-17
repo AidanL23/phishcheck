@@ -132,6 +132,10 @@ func TestRulesOnSamples(t *testing.T) {
 		{"tenant", "", strings.Replace(noAuthResults, "dana.whitfield@northwind-supply.com", "bonus@win4892.onmicrosoft.com", 1), trusted,
 			[]string{"SENDER_DEFAULT_TENANT_DOMAIN", "AUTH_RESULTS_MISSING"}},
 
+		// A Return-Path on another registered domain than From (#18).
+		{"return-path", "", "Return-Path: <bounce@mailer.example.net>\n" + noAuthResults, trusted,
+			[]string{"RETURN_PATH_MISMATCH", "AUTH_RESULTS_MISSING"}},
+
 		// Inline cases for a missing A-R header and an unparseable From.
 		{"missing", "", noAuthResults, trusted, []string{"AUTH_RESULTS_MISSING"}},
 		{"badfrom", "", badFrom, trusted, []string{"PARSE_ERROR", "AUTH_RESULTS_MISSING"}},
