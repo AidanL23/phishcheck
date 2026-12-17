@@ -255,6 +255,15 @@ func TestLinkTextSenderSite(t *testing.T) {
 		{"brand in lookalike letters", sender, pass, tracked("p\u0430yp\u0430l.com"), high},
 		{"brand name in the host", sender, pass, tracked("paypal-secure.net"), high},
 		{"brand after a related site", sender, pass, tracked("acmerewards.com or paypal.com"), high},
+		// Review of PR #53: punycode is the form claimedSite returns, and a
+		// brand's other domain is the brand's own mail.
+		{"brand lookalike in punycode", sender, pass, tracked("xn--pypal-4ve.com"), high},
+		{"brand's other domain, from the brand", addr("DHL", "news@dhl.de", "dhl.de"),
+			[]email.AuthResult{{DMARC: "pass", DMARCFrom: "dhl.de", Trusted: true}},
+			email.Link{Href: "https://click.dhl.de/t", Host: "click.dhl.de", Text: "dhl.com", Source: email.SourceHTMLAnchor}, low},
+		{"another brand, from a brand", addr("DHL", "news@dhl.de", "dhl.de"),
+			[]email.AuthResult{{DMARC: "pass", DMARCFrom: "dhl.de", Trusted: true}},
+			email.Link{Href: "https://click.dhl.de/t", Host: "click.dhl.de", Text: "paypal.com", Source: email.SourceHTMLAnchor}, high},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -290,6 +299,11 @@ func TestLinkTextJoinedAtBlockTags(t *testing.T) {
 		{"brand split on the sender's own verified site", "a@acmeshop.com", "mx.example.com; dmarc=pass header.from=acmeshop.com",
 			`<a href="https://click.acmeshop.com/x">` + inline + `www.paypal</div>` + inline + `.com</div></a>`,
 			[]found{{high, `text="www.paypal.com" href=https://click.acmeshop.com/x`}}},
+		// Review of PR #53: another site in the spaced reading would make it
+		// LOW, so the joined reading is checked for a brand too.
+		{"brand split after another site, on the sender's own verified site", "a@acmeshop.com", "mx.example.com; dmarc=pass header.from=acmeshop.com",
+			`<a href="https://click.acmeshop.com/x">acmerewards.com ` + inline + `www.paypal</div>` + inline + `.com</div></a>`,
+			[]found{{high, `text="acmerewards.com www.paypal.com" href=https://click.acmeshop.com/x`}}},
 		{"sentences across divs", "a@example.org", "",
 			`<a href="https://example.org/x"><div>this month.</div><div>Read more</div></a>`, nil},
 		{"other domain split across divs", "a@evil.net", "",

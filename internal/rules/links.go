@@ -102,11 +102,12 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 		ownSite := senderSite != "" && sameDomain(sites[len(sites)-1], senderSite)
 		shown := l.Text
 		mismatch, brand := claimsOtherSite(l.Text, sites, ownSite)
-		if !mismatch && l.Joined != "" {
+		if l.Joined != "" && (!mismatch || ownSite && !brand) {
 			// Text across block tags is spaced, as a client usually draws it,
 			// but CSS can draw "www.paypal</div><div>.com" on one line. Read
 			// joined, only a listed brand counts: joined, "month.</div><div>Read"
-			// would claim month.read on honest mail (#50).
+			// would claim month.read on honest mail (#50). Also when the spaced
+			// text names another site, which would otherwise make it LOW.
 			if jm, jb := claimsOtherSite(l.Joined, sites, true); jm && jb {
 				mismatch, brand, shown = true, true, l.Joined
 			}
@@ -137,7 +138,8 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 }
 
 // claimsOtherSite reports whether text names a site other than sites, and,
-// with checkBrand, whether any such site names a listed brand. Without
+// with checkBrand, whether any such site names a listed brand other than
+// the one that owns the last site, where the click lands. Without
 // checkBrand it stops at the first: one finding per link, and a second domain
 // wouldn't change the verdict.
 func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, brand bool) {
@@ -159,6 +161,11 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 		if !checkBrand {
 			return true, false
 		}
+		// Another domain of the brand that owns the sender's site is the
+		// sender itself: mercadolivre.com.br in mail from mercadopago.com.
+		if sameBrand(claimed, sites[len(sites)-1]) {
+			continue
+		}
 		if namesAnyBrand(strings.TrimSuffix(word, "."), claimed) {
 			return true, true
 		}
@@ -172,7 +179,13 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 // The same tests URL_LOOKALIKE_DOMAIN and URL_BRAND_IN_UNRELATED_DOMAIN apply
 // to a link's host.
 func namesAnyBrand(host, rd string) bool {
-	if ownedByAnyBrand(rd) || oneEditTarget(rd) != "" {
+	if ownedByAnyBrand(rd) {
+		return true
+	}
+	// The Unicode form, as URL_LOOKALIKE_DOMAIN compares: text can spell
+	// "xn--pypal-4ve.com", and claimedSite returns that form for "pаypal.com".
+	host, rd = idnHost(host).unicode, idnHost(rd).unicode
+	if oneEditTarget(rd) != "" {
 		return true
 	}
 	if folded := foldLookalikes(rd); folded != rd && ownedByAnyBrand(folded) {
@@ -184,6 +197,11 @@ func namesAnyBrand(host, rd string) bool {
 		}
 	}
 	return false
+}
+
+// sameBrand reports whether one listed brand owns both registered domains.
+func sameBrand(a, b string) bool {
+	return slices.ContainsFunc(brands, func(br Brand) bool { return br.ownsDomain(a) && br.ownsDomain(b) })
 }
 
 // siteOf returns what to compare a link's host on: the IP for an IP host
