@@ -237,6 +237,7 @@ go tool cover -func=/tmp/cover.out
 | `TestParseLongReplyToIsFast`, `TestParseReplyToLimit`, `TestParseReplyToLimitAcrossHeaders`, `TestParseReplyToDroppedNoteComesFirst` | 40,000 Reply-To addresses parse in under a second (#45); past 50 addresses only those a rule could still score are kept, across every Reply-To header, whatever pads the list; the "addresses dropped" parse error comes first, so the PARSE_ERROR cap of 20 can't hide it |
 | `TestParseDecodesQuotedName` | an encoded-word inside quotes is decoded in From and Reply-To, and a decoded comma doesn't split the address |
 | `TestParseNameReadings`, `TestParseKeepsQuotedLocalPart` | the two readings of quoted, unquoted, mixed, split and doubly encoded names; an unknown charset outside quotes doesn't undo the words that decode, and the address is never decoded |
+| `TestParseMalformedEncodedWords` | quoted or not, a word with an unknown charset or invalid base64 stays as written while the words around it decode, and base64 without its padding decodes without the incomplete last group, as Thunderbird shows them (#43) |
 | `TestParseSkipsPlainTextFromHTML`, `TestDedupe` | enmime's HTML-only warning is dropped; ParseErrors are deduped |
 | `FuzzParse` | no panic and valid UTF-8 on mutated input; seeded from the synthetic samples |
 | `TestParseCorpus` (`-tags real`) | under 5% of real mail fails to parse |
