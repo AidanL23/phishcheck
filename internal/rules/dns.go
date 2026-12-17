@@ -24,9 +24,10 @@ import (
 const maxDNSDomains = 3
 
 // MaxDNSLookups is the most queries one email can cause: MX, TXT and an
-// address lookup for each domain. The worker checks that this many lookups at
-// the configured timeout fit inside the job timeout.
-const MaxDNSLookups = maxDNSDomains * 3
+// address lookup for each domain, plus the registered domain's MX when From
+// is a subdomain. The worker checks that this many lookups at the configured
+// timeout fit inside the job timeout.
+const MaxDNSLookups = maxDNSDomains*3 + 1
 
 // DNS returns the rules that need the network. They are kept out of All() so
 // that All() stays offline. timeout applies to each lookup separately.
@@ -47,8 +48,9 @@ func (senderDomain) ID() string { return "SENDER_DOMAIN" }
 func (r senderDomain) Check(ctx context.Context, m *email.Message) []Finding {
 	var out []Finding
 	domains, dropped := senderDomains(m)
+	dmarcPass := trustedDMARCPass(m)
 	for _, d := range domains {
-		out = append(out, r.checkDomain(ctx, d)...)
+		out = append(out, r.checkDomain(ctx, d, dmarcPass)...)
 	}
 	if dropped {
 		// Silent skipping would let a bad Reply-To hide behind two harmless ones.
@@ -64,8 +66,9 @@ func (r senderDomain) Check(ctx context.Context, m *email.Message) []Finding {
 
 // sender is one domain to look up and the header it came from.
 type sender struct {
-	header string // "From" or "Reply-To", for the evidence
-	domain string // ASCII form, no trailing dot
+	header     string // "From" or "Reply-To", for the evidence
+	domain     string // ASCII form, no trailing dot
+	registered string // the registered domain of domain, in the same form
 }
 
 // senderDomains lists the distinct domains to query, From first. It reads only
@@ -88,7 +91,7 @@ func senderDomains(m *email.Message) (out []sender, dropped bool) {
 			dropped = true
 			return
 		}
-		out = append(out, sender{header: header, domain: d})
+		out = append(out, sender{header: header, domain: d, registered: idnHost(a.RegisteredDomain).ascii})
 	}
 	add("From", m.From)
 	for _, a := range m.ReplyTo {
@@ -97,9 +100,58 @@ func senderDomains(m *email.Message) (out []sender, dropped bool) {
 	return out, dropped
 }
 
-// checkDomain looks up one domain. Only a definite "not found" counts against
+// checkDomain checks one sender domain. Large senders mail from subdomains
+// such as marketing.example.com that have no records of their own, while the
+// organization receives mail at example.com (issue #49). Attackers do the
+// same with random subdomains of a domain they own, and DNS can't tell the
+// two apart. A trusted DMARC pass can: the From domain's owner authorized
+// this mail. So for a From subdomain with a DMARC pass, the registered
+// domain's MX is asked too, and if it has one, NO_MX and NXDOMAIN are
+// dropped. This only removes findings: checkName runs unchanged.
+func (r senderDomain) checkDomain(ctx context.Context, s sender, dmarcPass bool) []Finding {
+	out := r.checkName(ctx, s)
+	// DMARC covers only the From domain. Reply-To shares it only when it
+	// names the same domain, and then senderDomains has kept just the From.
+	if s.header != "From" || !dmarcPass || s.registered == s.domain || !slices.ContainsFunc(out, noMailServer) {
+		return out
+	}
+	mx, err := lookupWithTimeout(ctx, r.timeout, s.registered+".", r.resolver.LookupMX)
+	if !definitive(err) {
+		// Unknown, so the exact name's findings stand, as they did before.
+		return append(out, s.finding("DNS_LOOKUP_FAILED", pb.Severity_SEVERITY_INFO,
+			"A DNS lookup failed, so this domain was not fully checked",
+			fmt.Sprintf("MX lookup for %q: %s", clipAddress(s.registered), dnsReason(err))))
+	}
+	if len(mx) == 0 {
+		return out
+	}
+	return slices.DeleteFunc(out, noMailServer)
+}
+
+// trustedDMARCPass reports whether there is a trusted Authentication-Results
+// header and every trusted one says dmarc=pass.
+func trustedDMARCPass(m *email.Message) bool {
+	pass := false
+	for _, ar := range m.AuthResults {
+		if !ar.Trusted {
+			continue
+		}
+		if ar.DMARC != "pass" {
+			return false
+		}
+		pass = true
+	}
+	return pass
+}
+
+// noMailServer matches the findings that say the domain can't receive mail.
+func noMailServer(f Finding) bool {
+	return f.RuleID == "SENDER_DOMAIN_NXDOMAIN" || f.RuleID == "SENDER_DOMAIN_NO_MX"
+}
+
+// checkName looks up the exact name. Only a definite "not found" counts against
 // it; a timeout or server failure is reported but never treated as evidence.
-func (r senderDomain) checkDomain(ctx context.Context, s sender) []Finding {
+func (r senderDomain) checkName(ctx context.Context, s sender) []Finding {
 	// Go's resolver answers "not found" for a name it rejects without sending
 	// a query, which would read as a real NXDOMAIN. Never ask about such names.
 	if !validDNSName(s.domain) {
@@ -135,10 +187,12 @@ func (r senderDomain) checkDomain(ctx context.Context, s sender) []Finding {
 	}
 
 	// All three came back not found. One alone proves nothing: a real domain
-	// with no MX record gets the same answer for MX.
+	// with no MX record gets the same answer for MX. Go reports a name that
+	// doesn't exist and one with no records the same way, so the description
+	// claims only the missing records.
 	if noMX && len(hosts) == 0 && definitive(hostErr) && len(txt) == 0 && definitive(txtErr) {
 		return append(out, s.finding("SENDER_DOMAIN_NXDOMAIN", pb.Severity_SEVERITY_HIGH,
-			"Sender domain does not appear to exist in DNS",
+			"Sender domain has no MX, address or TXT records, so it may not exist",
 			"no MX, address or TXT records"))
 	}
 
