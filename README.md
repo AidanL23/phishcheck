@@ -142,7 +142,7 @@ Settings are environment variables (see `internal/config`). The one to know is `
 |---|---|---|
 | `REPLY_TO_MISMATCH` | Medium | Reply-To's registered domain differs from From's |
 | `DISPLAY_NAME_EMBEDDED_ADDRESS` | High | The display name holds an address from another domain |
-| `DISPLAY_NAME_BRAND_MISMATCH` | Medium | The display name names one of 22 brands and the address isn't on that brand's domain |
+| `DISPLAY_NAME_BRAND_MISMATCH` | Medium | The display name names one of 24 brands and the address isn't on that brand's domain |
 | `DISPLAY_NAME_OBFUSCATED` | Medium | The display name hides invisible characters inside a word, or mixes in lookalike letters, as in `PаyPal` with a Cyrillic `а` |
 | `SENDER_DOMAIN_NO_TLD` | Low | The From or Reply-To domain is a single label, as in `no-reply@mailer` |
 | `SENDER_DEFAULT_TENANT_DOMAIN` | High | From is on `*.onmicrosoft.com`, the default domain of a new Microsoft 365 tenant. Organizations send from their own domain |
@@ -260,7 +260,7 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer covers.
 
 - **Some links get past the rules.** 1000 different links placed first push later ones past the cap. `<base>` and meta refresh links aren't extracted, and a domain split across two nested links isn't compared.
 - **Some rules over-report.** Links rewritten by Proofpoint URL Defense still trigger `LINK_TEXT_MISMATCH`; Outlook Safe Links and Symantec ClickTime links are unwrapped first. Details on the link and rule gaps are in the [Day 4 review](docs/review/2026-12-04-day4.md).
-- **Many phishing emails score `CLEAN`.** 55% of the phishing-only corpus did (see Testing). Known gaps include brands outside the list of 22, senders with no TLD (`SENDER_DOMAIN_NO_TLD` is Low, so alone it still scores `CLEAN`), `*.onmicrosoft.com` senders and a Return-Path that differs from From; see the open GitHub issues. There is no legitimate-mail corpus yet, so false positives are not measured.
+- **Many phishing emails score `CLEAN`.** 55% of the phishing-only corpus did (see Testing). Known gaps include brands outside the list of 24, senders with no TLD (`SENDER_DOMAIN_NO_TLD` is Low, so alone it still scores `CLEAN`), `*.onmicrosoft.com` senders and a Return-Path that differs from From; see the open GitHub issues. There is no legitimate-mail corpus yet, so false positives are not measured.
 - **Message wording is not analyzed.** A text-only scam such as invoice or payroll fraud can score `CLEAN`.
 - **Health checks are shallow.** The API reports healthy even if Redis goes away after startup, and the workers have no health check.
 - **The DNS rules trust the resolver.** If the worker's resolver answers "not found" for every name, every email gets `SENDER_DOMAIN_NXDOMAIN`. A legitimate sender whose domain has no MX or address record scores 20 on its own, which is `SUSPICIOUS`, unless the exception for subdomains above applies. A domain whose name servers drop queries gets only an Info note, so it avoids these findings. The lookups hit real DNS, so `make e2e` needs network access.
