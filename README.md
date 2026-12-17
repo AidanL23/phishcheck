@@ -159,7 +159,7 @@ A Safe Links or ClickTime link is judged by where it sends the click, not by the
 
 | Rule | Severity | Fires when |
 |---|---|---|
-| `LINK_TEXT_MISMATCH` | High | The link text names one site and the link goes to another |
+| `LINK_TEXT_MISMATCH` | High | The link text names one site and the link goes to another. It is Info instead when the link goes to the From domain, a trusted header says `dmarc=pass`, and the text names no listed brand: marketing mail sends clicks through its own tracker while the text names a related site |
 | `URL_IP_HOST` | High | The host is an IP address, including decimal, hex, octal and short forms |
 | `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's, as in `paypa1.com`, or spells a brand's domain with letters from another alphabet, as in `pаypаl.com`. Short names and crypto.com are skipped in the one-character comparison: they have too many honest neighbors |
 | `URL_CREDENTIALS_IN_URL` | Medium | There is a username before `@` |
