@@ -148,6 +148,7 @@ func joinedBrands(name string) []Brand {
 	}, lunateSigma.Replace(name))
 	var letters strings.Builder // the name's letters and digits, nothing else
 	isBreak := map[int]bool{0: true}
+	dots := map[int]bool{} // offsets in letters where a dot was
 	var joins []int // offsets in letters where a filler or control was
 	for _, r := range strings.ToLower(foldLookalikes(noHidden(marked))) {
 		if letterOrDigit(r) {
@@ -155,6 +156,9 @@ func joinedBrands(name string) []Brand {
 			continue
 		}
 		isBreak[letters.Len()] = true
+		if r == '.' {
+			dots[letters.Len()] = true
+		}
 		if r == 0 && (len(joins) == 0 || joins[len(joins)-1] != letters.Len()) {
 			joins = append(joins, letters.Len())
 		}
@@ -163,7 +167,7 @@ func joinedBrands(name string) []Brand {
 	isBreak[len(all)] = true
 	var out []Brand
 	for _, b := range brands {
-		if slices.ContainsFunc(b.Phrases, func(p string) bool { return joinedPhrase(all, strings.ReplaceAll(p, " ", ""), isBreak, joins) }) {
+		if slices.ContainsFunc(b.Phrases, func(p string) bool { return joinedPhrase(all, strings.ReplaceAll(p, " ", ""), isBreak, dots, joins) }) {
 			out = append(out, b)
 		}
 	}
@@ -172,21 +176,38 @@ func joinedBrands(name string) []Brand {
 
 // joinedPhrase reports whether p is in all from one break to another with a
 // join inside: a filler or control between two of its letters. joins is in
-// order.
-func joinedPhrase(all, p string, isBreak map[int]bool, joins []int) bool {
+// order. A dot in p, as in crypto.com, must be a dot in the name too: all has
+// letters and digits only, and "crypto com" is ordinary Portuguese.
+func joinedPhrase(all, p string, isBreak, dots map[int]bool, joins []int) bool {
+	bare := strings.ReplaceAll(p, ".", "")
 	for from := 0; ; {
-		i := strings.Index(all[from:], p)
+		i := strings.Index(all[from:], bare)
 		if i < 0 {
 			return false
 		}
-		start, end := from+i, from+i+len(p)
-		if isBreak[start] && isBreak[end] {
+		start, end := from+i, from+i+len(bare)
+		if isBreak[start] && isBreak[end] && dotsAt(p, start, dots) {
 			if j, _ := slices.BinarySearch(joins, start+1); j < len(joins) && joins[j] < end {
 				return true
 			}
 		}
 		from = start + 1
 	}
+}
+
+// dotsAt reports whether each dot in p is in dots, with p starting at start.
+func dotsAt(p string, start int, dots map[int]bool) bool {
+	n := start
+	for _, r := range p {
+		if r == '.' {
+			if !dots[n] {
+				return false
+			}
+			continue
+		}
+		n += utf8.RuneLen(r)
+	}
+	return true
 }
 
 // brandsIn returns every brand with a phrase in words, which nameWords wrote.

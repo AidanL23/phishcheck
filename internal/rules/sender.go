@@ -121,12 +121,16 @@ func gluedToOwn(domain, own string) bool {
 }
 
 // nameReadings returns a's name as the disguise checks read it: one reading, or
-// two if the encoding is malformed, since clients then show different names.
+// more if the encoding is malformed, since clients then show different names.
 func nameReadings(a *email.Address) []string {
-	if a.StdName == a.Name {
-		return []string{shortened(a.Name)}
+	out := []string{shortened(a.Name)}
+	if a.StdName != a.Name {
+		out = append(out, shortened(a.StdName))
 	}
-	return []string{shortened(a.Name), shortened(a.StdName)}
+	if a.CutName != "" {
+		out = append(out, shortened(a.CutName))
+	}
+	return out
 }
 
 // maxNameBytes is how much of a name the disguise checks read. No client shows
@@ -236,6 +240,9 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 		// The decoded name too: in quotes, StdName is still encoded, and an
 		// unassigned character such as U+2065 is a word gap only here (#44).
 		add(m.From.Name, brandsInName(m.From.Name))
+	}
+	if m.From.CutName != "" {
+		add(m.From.CutName, brandsInName(m.From.CutName))
 	}
 	for _, name := range nameReadings(m.From) {
 		add(name, disguisedBrands(name))

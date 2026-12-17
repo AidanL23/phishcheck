@@ -23,6 +23,7 @@ type Message struct {
 type Address struct {
 	Name             string // display name with each encoded-word decoded on its own, as Thunderbird shows it; a word that can't be decoded stays as written; empty if none
 	StdName          string // the name as net/mail decodes it; differs only if the encoding is malformed
+	CutName          string // Name with base64 that lost its padding cut to whole groups, as Thunderbird shows it; "" when it is Name
 	Address          string // local@domain; empty if the header failed to parse
 	Domain           string // lowercased part after the last '@'; the DNS rules look this up
 	RegisteredDomain string // eTLD+1 of Domain; empty means unknown, so never treat two empties as a match
@@ -114,7 +115,7 @@ func (m *Message) stringFields() []*string {
 }
 
 func (a *Address) stringFields() []*string {
-	return []*string{&a.Name, &a.StdName, &a.Address, &a.Domain, &a.RegisteredDomain, &a.Raw}
+	return []*string{&a.Name, &a.StdName, &a.CutName, &a.Address, &a.Domain, &a.RegisteredDomain, &a.Raw}
 }
 
 // Index is an int, so it is not listed.

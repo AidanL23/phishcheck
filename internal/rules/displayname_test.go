@@ -447,6 +447,14 @@ func TestNameGapsAndJoins(t *testing.T) {
 		{"unassigned character before a disguised brand", "=?UTF-8?Q?=D0=9C=D0=A2=D0=A1=C2=81P=D0=B0yPal?= <a@acmeshop.com>", []string{brand, obfuscated}},
 		{"circled letter between Cyrillic and Latin", "\u0430\u24c1PayPal <a@evil.net>", []string{obfuscated}},
 		{"circled R between Cyrillic and a brand", "\u0443\u24c7Detran <a@evil.net>", []string{brand}},
+		// crypto.com has a dot, which the joined reading must find too; without
+		// it, "crypto com" is ordinary Portuguese (review of PR #53).
+		// Unpadded base64: one client shows every letter, Thunderbird drops
+		// the incomplete last group. Either can be the brand (review of #43).
+		{"brand in the last base64 group", "=?utf-8?B?U2VjdXJlIFBheVBhbA?= <a@evil.net>", []string{brand}},
+		{"brand once Thunderbird cuts the last group", "=?utf-8?B?REhMdG8?= <a@evil.net>", []string{brand}},
+		{"crypto.com split by a filler", "Cryp\u3164to.com\u3164Support <a@evil.net>", []string{brand, obfuscated}},
+		{"crypto com split by a filler, no dot", "Cryp\u3164to com\u3164Suporte <a@evil.net>", []string{obfuscated}},
 		// A label after the sender's own domain is another domain, not a join.
 		{"own address, then another domain's labels", "\"=?UTF-8?Q?a=40x.com?= =?UTF-8?Q?.paypal.com?=\" <a@x.com>", []string{brand, embedded}},
 	} {
