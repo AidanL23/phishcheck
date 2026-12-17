@@ -94,6 +94,10 @@ func TestParseMalformedEncodedWords(t *testing.T) {
 		{"unknown charset after a good word, quoted", `"=?UTF-8?B?UGF5UGFs?= =?bogus?Q?x?="`, "PayPal=?bogus?Q?x?=", ""},
 		{"unknown charset between words", "Support =?bogus?Q?x?= =?UTF-8?B?UGF5UGFs?= Team", "Support =?bogus?Q?x?=PayPal Team", ""},
 		{"not an encoded-word", `"=?UTF-8?X?UGF5UGFs?= =?UTF-8?B?UGF5UGFs?="`, "=?UTF-8?X?UGF5UGFs?= PayPal", ""},
+		// net/mail decodes the first word and leaves the unpadded one, so
+		// Name keeps the space between them, but Thunderbird's reading,
+		// from the header as written, doesn't (review of PR #53).
+		{"good word, then unpadded base64", "=?utf-8?Q?Pay?= =?utf-8?B?UGFsIFN1cHBvcnQ?=", "Pay Pal Support", "PayPal Suppo"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m, err := Parse([]byte("From: "+tt.from+" <a@b.com>\r\n\r\nbody\r\n"), Options{})

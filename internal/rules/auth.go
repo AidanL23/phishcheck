@@ -44,12 +44,19 @@ func (r authFail) Check(_ context.Context, m *email.Message) []Finding {
 
 // DMARC fail is HIGH: the From domain's owner published a policy and this
 // mail broke it. temperror/permerror are not fails, since they say nothing about the sender.
+// A fail counts beside a pass in the same header: with two From headers, a
+// pass for one doesn't excuse a fail for the other (review of PR #53).
 var authDMARCFail = authFail{
-	id:     "AUTH_DMARC_FAIL",
-	sev:    pb.Severity_SEVERITY_HIGH,
-	desc:   "Trusted Authentication-Results reports DMARC fail: the From domain did not authorize this mail",
-	result: func(ar email.AuthResult) string { return ar.DMARC },
-	fails:  []string{"fail"},
+	id:   "AUTH_DMARC_FAIL",
+	sev:  pb.Severity_SEVERITY_HIGH,
+	desc: "Trusted Authentication-Results reports DMARC fail: the From domain did not authorize this mail",
+	result: func(ar email.AuthResult) string {
+		if ar.DMARCFailed {
+			return "fail"
+		}
+		return ar.DMARC
+	},
+	fails: []string{"fail"},
 }
 
 // softfail counts: it's the domain owner saying "probably not us".

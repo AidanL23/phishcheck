@@ -477,6 +477,9 @@ func TestNameGapsAndJoins(t *testing.T) {
 		{"circled R after a brand", "\"PayPal\u24c7 Support\" <a@evil.net>", []string{brand}},
 		{"circled M at the end", "\"PayPal\u24c2\" <a@evil.net>", []string{brand}},
 		{"circled R, hidden space, Cyrillic word", "\"Crypto\u24c7\u200b\u041c\u0422\u0421\" <a@x.com>", []string{obfuscated}},
+		// net/mail decodes the first word and leaves the unpadded one; the
+		// name is decoded from the header as written (review of PR #53).
+		{"brand across a good word and unpadded base64", "=?utf-8?Q?Pay?= =?utf-8?B?UGFsIFN1cHBvcnQ?= <a@evil.net>", []string{brand}},
 		{"circled R after a brand, its own sender", "\"PayPal\u24c7\" <service@paypal.com>", nil},
 		{"circled R starting a brand", "\"\u24c7eceita Federal\" <a@evil.net>", []string{brand}},
 		{"circled R inside a brand", "\"Me\u24c7cado Pago\" <a@evil.net>", []string{brand}},

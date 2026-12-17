@@ -142,7 +142,21 @@ func parseFrom(m *Message, field, raw string) *Address {
 	if err != nil {
 		return recoverAddress(m, field, raw, err)
 	}
-	return newAddress(m, field, raw, a)
+	out := newAddress(m, field, raw, a)
+	// net/mail decodes the encoded-words it can and leaves the rest, so
+	// "=?Q?Pay?= =?B?UGFs?=" (unpadded) becomes "Pay =?B?UGFs?=", and decoding
+	// that keeps the space Thunderbird drops between two encoded-words. So
+	// CutName, Thunderbird's reading, is cut from the phrase as written, as
+	// recoverAddress does (review of PR #53). Only a phrase with no quotes,
+	// escapes or comments, which net/mail would read differently.
+	if lt := strings.LastIndexByte(raw, '<'); lt >= 0 && strings.Contains(a.Name, "=?") {
+		if phrase := strings.TrimSpace(raw[:lt]); !strings.ContainsAny(phrase, `"\()`) {
+			if cut := cutName(phrase); cut != out.Name {
+				out.CutName = cut
+			}
+		}
+	}
+	return out
 }
 
 // parseReplyTo parses one Reply-To value, which may list several mailboxes,
