@@ -54,7 +54,7 @@ type Attachment struct {
 type Link struct {
 	Href   string // as written in the email, entities decoded, spaces trimmed; kept for evidence
 	Text   string // visible text of an <a>, whitespace collapsed; empty for other sources
-	Joined string // Text with no gap at block tags, which CSS can draw inline; "" when it is Text
+	Joined string // Text with no gap at a block tag where a block starts with "." or "-" or ends with "-", which CSS can draw inline; "" when it is Text
 	Host   string // lowercased hostname, no port, brackets or trailing dot; empty for mailto:, cid:, relative or unparseable
 	Source string // where it came from: one of the Source constants
 }

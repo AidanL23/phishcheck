@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -470,13 +471,34 @@ func visibleText(n *html.Node) (text, joined string) {
 const blockGap = '\x00'
 
 // readings returns raw with whitespace collapsed, once with a space at each
-// blockGap and once without, or "" for the second if they are the same.
+// blockGap and once joined where the text plainly runs on: the next block
+// starts with a dot or hyphen, or the last one ends with a hyphen. CSS can
+// draw "portal.acme</div><div>.com" on one line, but "shipped.</div><div>UPS"
+// and "month.</div><div>Read" are two sentences, not shipped.ups and
+// month.read (#50 and its review). joined is "" when it is text.
 func readings(raw string) (text, joined string) {
 	text = strings.Join(strings.Fields(strings.ReplaceAll(raw, string(blockGap), " ")), " ")
 	if !strings.ContainsRune(raw, blockGap) {
 		return text, ""
 	}
-	joined = strings.Join(strings.Fields(strings.ReplaceAll(raw, string(blockGap), "")), " ")
+	var b strings.Builder
+	gap := false // a blockGap since the last text written
+	for piece := range strings.SplitSeq(raw, string(blockGap)) {
+		if piece == "" {
+			gap = true
+			continue
+		}
+		if gap {
+			last, _ := utf8.DecodeLastRuneInString(b.String())
+			first, _ := utf8.DecodeRuneInString(piece)
+			if first != '.' && first != '-' && last != '-' {
+				b.WriteByte(' ')
+			}
+		}
+		b.WriteString(piece)
+		gap = true
+	}
+	joined = strings.Join(strings.Fields(b.String()), " ")
 	if joined == text {
 		joined = ""
 	}

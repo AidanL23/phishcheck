@@ -3,11 +3,12 @@ package rules
 import (
 	"context"
 	"fmt"
+	"iter"
 	"net/netip"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/net/publicsuffix"
 
@@ -61,11 +62,51 @@ type linkTextMismatch struct{}
 
 func (linkTextMismatch) ID() string { return "LINK_TEXT_MISMATCH" }
 
-// domainInText finds domain-shaped words in anchor text: "paypal.com",
+// domainWords yields the domain-shaped words in anchor text: "paypal.com",
 // "www.paypal.com" inside "https://www.paypal.com/login", and IPv4 such as
-// "185.220.101.4". It stops at "/", ":" and "@", so a URL or an email address
-// in the text gives just its host. \p{L} so Unicode lookalikes are caught too.
-var domainInText = regexp.MustCompile(`(?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+`)
+// "185.220.101.4". A word is two or more labels of letters, digits and
+// hyphens joined by single dots, so it stops at "/", ":" and "@", and a URL
+// or an email address in the text gives just its host. Letters in any
+// script, so Unicode lookalikes are caught too. It finds what the regexp
+// (?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+ finds, several times faster: padding
+// no longer stops the scan early, so a 9 MB anchor is read to the end.
+func domainWords(s string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		start := -1      // the current word's first byte, or -1
+		dots := 0        // dots after a label in the current word
+		lastDot := 0     // where the last of them is
+		inLabel := false // the current label has a character
+		// flush yields the word ending at end, if it has two labels.
+		flush := func(end int) bool {
+			ok := true
+			switch {
+			case start < 0:
+			case inLabel && dots >= 1:
+				ok = yield(s[start:end])
+			case !inLabel && dots >= 2:
+				ok = yield(s[start:lastDot]) // "a.b." gives "a.b"
+			}
+			start, dots, inLabel = -1, 0, false
+			return ok
+		}
+		for i, r := range s {
+			switch {
+			case r == '-' || unicode.IsLetter(r) || unicode.IsNumber(r):
+				if start < 0 {
+					start = i
+				}
+				inLabel = true
+			case r == '.' && inLabel:
+				dots, lastDot, inLabel = dots+1, i, false
+			default: // a separator, or a dot that follows a dot
+				if !flush(i) {
+					return
+				}
+			}
+		}
+		flush(len(s))
+	}
+}
 
 // maxTextDomains caps the words per anchor that name another site, which are
 // the slow ones to check. Real anchor text names one or two domains; a wall of
@@ -106,12 +147,12 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 		mismatch, brand := claimsOtherSite(l.Text, sites, ownSite)
 		if l.Joined != "" && (!mismatch || ownSite && !brand) {
 			// Text across block tags is spaced, as a client usually draws it,
-			// but CSS can draw "www.paypal</div><div>.com" on one line. Read
-			// joined, only a listed brand counts: joined, "month.</div><div>Read"
-			// would claim month.read on honest mail (#50). Also when the spaced
-			// text names another site, which would otherwise make it LOW.
-			if jm, jb := claimsOtherSite(l.Joined, sites, true); jm && jb {
-				mismatch, brand, shown = true, true, l.Joined
+			// but CSS can draw "portal.acme</div><div>.com" on one line, so the
+			// joined reading counts too (#50 and its reviews). Also when the
+			// spaced text names another site, if the joined one names a brand,
+			// which makes a LOW finding HIGH.
+			if jm, jb := claimsOtherSite(l.Joined, sites, ownSite); jm && (!mismatch || jb) {
+				mismatch, brand, shown = true, jb, l.Joined
 			}
 		}
 		if !mismatch {
@@ -153,17 +194,15 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 		// is otherwise one word that ends in no real suffix (#44).
 		read += " " + strings.ToLower(visible(fillerSpaces.Replace(text)))
 	}
-	for others := 0; others < maxTextDomains; {
-		loc := domainInText.FindStringIndex(read)
-		if loc == nil {
-			break
-		}
-		word := read[loc[0]:loc[1]]
-		read = read[loc[1]:]
+	others := 0
+	for word := range domainWords(read) {
 		claimed, ok := claimedSite(word)
 		// Same site is legitimate: "www.paypal.com" linking to click.paypal.com.
 		if !ok || slices.Contains(sites, claimed) {
 			continue
+		}
+		if others == maxTextDomains {
+			break
 		}
 		others++
 		mismatch = true
@@ -235,11 +274,13 @@ func siteOf(host string) string {
 // "3.9" as 3.0.0.9, but a reader sees a number: "Rated 3.9", "$15.50" (#50).
 func claimedSite(word string) (site string, ok bool) {
 	word = strings.TrimSuffix(word, ".")
-	if ip, ok := ipHost(word); ok {
-		if strings.Count(word, ".") != 3 {
-			return "", false
+	// Only a four-part address counts as an IP (#50). Any other number, such
+	// as 3.9, ends in a label no public suffix has, so the check below
+	// rejects it too, without the cost of parsing it.
+	if strings.Count(word, ".") == 3 {
+		if ip, ok := ipHost(word); ok {
+			return ip.String(), true
 		}
-		return ip.String(), true
 	}
 	// icann is false for both private suffixes (github.io) and made-up TLDs
 	// (pdf). Only made-up TLDs come back as one label with no dot.

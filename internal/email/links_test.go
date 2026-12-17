@@ -217,12 +217,17 @@ func TestAnchorTextAtBlockTags(t *testing.T) {
 		`<a href="http://example.com/2"><table><tr><td>Rated 3.</td><td>9 stars</td></tr></table></a>` +
 		`<a href="http://example.com/3">line one.<br>Read</a>` +
 		`<a href="http://example.com/4">pay<b>pal</b><span>.com</span><font>/login</font></a>`
-	// Joined is the reading with no gap at block tags, which CSS can draw
-	// inline; "" when it is the same as Text. A NUL in the text, which the
-	// tokenizer passes through, can't fake a block edge.
-	body += `<a href="http://example.com/5">pay` + "\x00" + `pal.com</a>`
-	want := []string{"this month. Read more", "Rated 3. 9 stars", "line one. Read", "paypal.com/login", "paypal.com"}
-	wantJoined := []string{"this month.Read more", "Rated 3.9 stars", "line one.Read", "", ""}
+	// Joined has no gap where a block starts with a dot or hyphen or ends
+	// with a hyphen, which CSS can draw inline as one word; "" when it is the
+	// same as Text. Sentences stay apart (review of PR #53). A NUL in the
+	// text, which the tokenizer passes through, can't fake a block edge.
+	body += `<a href="http://example.com/5">pay` + "\x00" + `pal.com</a>` +
+		`<a href="http://example.com/6"><div>portal.acme-corp</div><div>.com</div></a>` +
+		`<a href="http://example.com/7"><div>portal.acme-</div><div>corp</div><div>-x.com</div></a>` +
+		`<a href="http://example.com/8"><div>Your order has shipped.</div><div>UPS tracking</div></a>`
+	want := []string{"this month. Read more", "Rated 3. 9 stars", "line one. Read", "paypal.com/login", "paypal.com",
+		"portal.acme-corp .com", "portal.acme- corp -x.com", "Your order has shipped. UPS tracking"}
+	wantJoined := []string{"", "", "", "", "", "portal.acme-corp.com", "portal.acme-corp-x.com", ""}
 	for name, html := range map[string]string{
 		"parsed":    body,
 		"tokenized": strings.Repeat("<div>", 600) + body,

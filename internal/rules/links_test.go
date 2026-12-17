@@ -2,7 +2,9 @@ package rules
 
 import (
 	"context"
+	"math/rand"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -321,8 +323,16 @@ func TestLinkTextJoinedAtBlockTags(t *testing.T) {
 			[]found{{high, `text="acmerewards.com www.paypal.com" href=https://click.acmeshop.com/x`}}},
 		{"sentences across divs", "a@example.org", "",
 			`<a href="https://example.org/x"><div>this month.</div><div>Read more</div></a>`, nil},
+		// Joined only where a block starts with a dot or hyphen or ends with
+		// a hyphen, any domain counts, as on main; sentences stay apart, so
+		// "shipped." and "UPS" don't make shipped.ups (review of PR #53).
 		{"other domain split across divs", "a@evil.net", "",
-			`<a href="https://evil.net/x">` + inline + `www.acmebank</div>` + inline + `.com</div></a>`, nil},
+			`<a href="https://evil.net/x">` + inline + `www.acmebank</div>` + inline + `.com</div></a>`,
+			[]found{{high, `text="www.acmebank.com" href=https://evil.net/x`}}},
+		{"sentence, then a brand with its own TLD", "a@example.org", "",
+			`<a href="https://example.org/x"><div>Your order has shipped.</div><div>UPS tracking number</div></a>`, nil},
+		{"sentence, then Microsoft", "a@example.org", "",
+			`<a href="https://example.org/x"><p>Read more.</p><p>Microsoft Teams</p></a>`, nil},
 		{"spaced reading fires first", "a@evil.net", "",
 			`<a href="https://evil.net/x"><div>acmebank.com</div><div>paypal</div><div>.com</div></a>`,
 			[]found{{high, `text="acmebank.com paypal .com" href=https://evil.net/x`}}},
@@ -414,5 +424,59 @@ func TestRiskyTypeSeverities(t *testing.T) {
 	}
 	if len(riskyTypes) != n {
 		t.Errorf("riskyTypes has %d entries, want %d", len(riskyTypes), n)
+	}
+}
+
+// TestDomainWordsMatchesRegexp: domainWords replaced a regexp that was too slow
+// to read a padded anchor to its end (review of PR #53). It must find exactly
+// what the regexp found, on random text from letters and digits in several
+// scripts, hyphens, dots, separators, a combining mark and invalid UTF-8.
+func TestDomainWordsMatchesRegexp(t *testing.T) {
+	re := regexp.MustCompile(`(?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+`)
+	pieces := []string{"a", "b", "é", "а", "1", "٣", "Ⅻ", "-", ".", ".", ".", " ", "/", "@", ":", "\u0301", "\u3164", "\xff", "ab", "com"}
+	r := rand.New(rand.NewSource(53))
+	for i := range 200000 {
+		var b strings.Builder
+		for range r.Intn(12) {
+			b.WriteString(pieces[r.Intn(len(pieces))])
+		}
+		s := b.String()
+		got := slices.Collect(domainWords(s))
+		if want := re.FindAllString(s, -1); !slices.Equal(got, want) {
+			t.Fatalf("case %d: domainWords(%q) = %q, regexp finds %q", i, s, got, want)
+		}
+	}
+	// Stopping early stops the scan.
+	for w := range domainWords("a.b c.d e.f") {
+		if w != "a.b" {
+			t.Fatalf("got %q after breaking", w)
+		}
+		break
+	}
+}
+
+// TestClaimedSiteSkipsShortIPs: claimedSite parses an IP only with three dots
+// (review of PR #53). That is the same as before only if every other word
+// ipHost accepts (decimal, hex or octal parts) is still rejected.
+func TestClaimedSiteSkipsShortIPs(t *testing.T) {
+	pieces := []string{"0", "1", "9", "25", "255", "4294967295", "0x", "0X", "ff", "b9", "07", ".", "."}
+	r := rand.New(rand.NewSource(50))
+	accepted := 0
+	for range 300000 {
+		var b strings.Builder
+		for range r.Intn(9) + 1 {
+			b.WriteString(pieces[r.Intn(len(pieces))])
+		}
+		w := b.String()
+		if _, isIP := ipHost(w); !isIP || strings.Count(strings.TrimSuffix(w, "."), ".") == 3 {
+			continue
+		}
+		accepted++
+		if site, ok := claimedSite(w); ok {
+			t.Fatalf("claimedSite(%q) = %q, but a number that isn't four parts must not count", w, site)
+		}
+	}
+	if accepted < 1000 {
+		t.Fatalf("only %d IP-shaped words tried", accepted)
 	}
 }
