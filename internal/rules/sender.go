@@ -65,21 +65,7 @@ func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) [
 	fires := len(otherDomains(name, own)) > 0
 	if !fires && m.From.Name != name {
 		name = shortened(m.From.Name)
-		// Decoding drops the space between two encoded-words, so a quoted
-		// "jane@x.com" "Acme.Inc" reads as an address at x.comAcme.Inc, and
-		// .inc is a real TLD. A domain that holds own only because of that
-		// doesn't count (#44); "support@paypal" ".com" still does, and so
-		// does "a@x.com" ".paypal.com", where a new label follows own. So
-		// does "alerts@x.co" "m": the join makes the real TLD com, and the
-		// reader sees alerts@x.com (review of PR #53).
-		spaced := otherDomains(shortened(email.SpacedName(m.From.StdName)), own)
-		fires = slices.ContainsFunc(otherDomains(name, own), func(d string) bool {
-			_, rest, ok := strings.Cut("."+d, "."+own)
-			glued, _, _ := strings.Cut(rest, ".")
-			_, realTLD := publicsuffix.PublicSuffix(own[strings.LastIndexByte(own, '.')+1:] + glued)
-			joinedToOwn := ok && !strings.HasPrefix(rest, ".") && !realTLD && !slices.Contains(spaced, d)
-			return !gluedToOwn(d, own) && !joinedToOwn
-		})
+		fires = slices.ContainsFunc(otherDomains(name, own), func(d string) bool { return !gluedToOwn(d, own) })
 	}
 	if !fires {
 		return nil

@@ -110,18 +110,6 @@ func TestParseMalformedEncodedWords(t *testing.T) {
 	}
 }
 
-// TestSpacedName: SpacedName keeps the space between encoded-words that the
-// decoded Name drops (#44).
-func TestSpacedName(t *testing.T) {
-	const name = "=?UTF-8?Q?jane@x.com?= =?UTF-8?Q?Acme.Inc?="
-	if got := SpacedName(name); got != "jane@x.com Acme.Inc" {
-		t.Errorf("SpacedName = %q, want %q", got, "jane@x.com Acme.Inc")
-	}
-	if got := decodeName(name); got != "jane@x.comAcme.Inc" {
-		t.Errorf("decodeName = %q, want %q", got, "jane@x.comAcme.Inc")
-	}
-}
-
 // TestParseKeepsQuotedLocalPart: only names are decoded, never the address.
 func TestParseKeepsQuotedLocalPart(t *testing.T) {
 	m, err := Parse([]byte("From: \"=?UTF-8?B?UGF5UGFs?=\" <\"=?x?=\"@b.com>\r\n\r\nbody\r\n"), Options{})

@@ -45,7 +45,9 @@ var brands = []Brand{
 	// Name keeps its dot so it never equals a host label: bare "crypto" is an
 	// ordinary word in hosts and display names.
 	{Name: "crypto.com", Phrases: []string{"crypto.com"}, Domains: []string{"crypto.com"}},
-	{Name: "correios", Phrases: []string{"correios"}, Domains: []string{"correios.com.br"}},
+	// "Correios" is also Portuguese for post: Portugal's CTT signs as "CTT
+	// Correios" from ctt.pt.
+	{Name: "correios", Phrases: []string{"correios"}, Domains: []string{"correios.com.br", "ctt.pt"}},
 	// banco.bradesco is under its own TLD, which ownsDomain already covers.
 	{Name: "bradesco", Phrases: []string{"bradesco"}, Domains: []string{"bradesco.com.br"}},
 	// Not bare "ledger": it's an accounting word ("General Ledger"). The

@@ -89,6 +89,7 @@ func TestAddedBrands(t *testing.T) {
 	}{
 		{"correios", "Correios Aduana", "encomenda.online", "correios"},
 		{"correios itself", "Correios", "correios.com.br", ""},
+		{"portugal's post, also correios", "CTT Correios", "ctt.pt", ""},
 		{"bradesco", "Bradesco Prime", "outlook.com", "bradesco"},
 		{"bradesco in a dotted name", "banco.bradesco", "evil.net", "bradesco"},
 		{"bradesco itself", "Bradesco", "bradesco.com.br", ""},
@@ -425,7 +426,11 @@ func TestNameGapsAndJoins(t *testing.T) {
 		{"control in a brand, control after it", "\"=?UTF-8?Q?Pay=00Pal=01Support?=\" <a@evil.net>", []string{brand, obfuscated}},
 		{"filler in a brand, control after it", "\"=?UTF-8?Q?Pay=E3=85=A4Pal=01Support?=\" <a@evil.net>", []string{brand, obfuscated}},
 		{"real spaces never join a brand", "\"=?UTF-8?Q?Linked_In=E3=85=A4Group?=\" <a@example.org>", []string{obfuscated}},
-		{"own address, then an encoded word", "\"=?UTF-8?Q?jane@x.com?= =?UTF-8?Q?Acme.Inc?=\" <jane@x.com>", nil},
+		// Clients drop the space between encoded-words, so the reader sees an
+		// address at x.comacme.inc or secure.corp-bank.com, as main reports
+		// (review of PR #53, reversing #44's exception for the first).
+		{"own address, then an encoded word", "\"=?UTF-8?Q?jane@x.com?= =?UTF-8?Q?Acme.Inc?=\" <jane@x.com>", []string{embedded}},
+		{"own address stretched into another domain", "\"=?UTF-8?Q?alerts@secure.co?= =?UTF-8?Q?rp-bank.com?=\" <x@secure.co>", []string{embedded}},
 		// Joined, the letters make a real TLD: the reader sees jane@x.company
 		// and alerts@mybank.com, other domains (review of PR #53).
 		{"own address, then letters of a real TLD", "\"=?UTF-8?Q?jane@x.co?= =?UTF-8?Q?Mpany?=\" <jane@x.co>", []string{embedded}},
