@@ -3,7 +3,7 @@
 <!-- Shows the latest CI result on main; clicking it opens the run history -->
 [![ci](https://github.com/AidanL23/phishcheck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AidanL23/phishcheck/actions/workflows/ci.yml)
 
-PhishCheck automates the first five minutes of a SOC phishing ticket. Give it a suspicious `.eml` file and it returns the header, link, attachment and sender-domain findings with their evidence, a score where every point traces to a finding, and a verdict: clean, suspicious or likely phishing. It never fetches a link or opens an attachment. It is a triage aid, not a mail filter: on 12,863 real phishing emails, 55% still scored `CLEAN` (see [Known limitations](#known-limitations)).
+PhishCheck automates the first five minutes of a SOC phishing ticket. Give it a suspicious `.eml` file and it returns the header, link, attachment and sender-domain findings with their evidence, a score where every point traces to a finding, and a verdict: clean, suspicious or likely phishing. It never fetches a link or opens an attachment. It is a triage aid, not a mail filter: on 12,862 real phishing emails, 39% still scored `CLEAN`, and 4 of 113 legitimate emails were flagged (see [Testing](#testing)).
 
 ## Demo
 
@@ -244,15 +244,17 @@ go test -tags real -run '^TestParseCorpus$' -v ./internal/email        # needs s
 - **Integration and end-to-end tests** run the pipeline against a real Redis.
 - **CI** runs on every pull request with the race detector, and checks that generated protobuf code is current.
 
-**Real-corpus run** on 12,863 emails from [phishing_pot](https://github.com/rf-peixoto/phishing_pot), all of them phishing (2026-12-06, before the final link and DNS fixes):
+**Real-corpus runs** (2026-12-17) on two sets: 12,862 phishing emails from [phishing_pot](https://github.com/rf-peixoto/phishing_pot), and 113 legitimate emails from one personal inbox (newsletters, receipts and account notices), which stay out of the repository.
 
-| Verdict | No trusted server | Trusted server |
+| Verdict | phishing_pot | Legitimate mail |
 |---|---|---|
-| `CLEAN` | 55.1% | 55.1% |
-| `SUSPICIOUS` | 32.7% | 32.5% |
-| `LIKELY_PHISHING` | 12.2% | 12.4% |
+| `CLEAN` | 39.0% (5,010) | 96.5% (109) |
+| `SUSPICIOUS` | 47.1% (6,063) | 2.7% (3) |
+| `LIKELY_PHISHING` | 13.9% (1,789) | 0.9% (1) |
 
-The corpus has no single receiving mail server, so the trusted run used `mx.microsoft.com` only to show the mechanism. Before setting `PHISHCHECK_TRUSTED_AUTHSERV` on real mail, confirm your server strips incoming headers that claim its ID.
+So 61% of the phishing was flagged, and the false-positive rate was 4 of 113 (3.5%). A sample this small only bounds it roughly: between about 1% and 9% at 95% confidence. What still flags those four is under [Known limitations](#known-limitations).
+
+Each set ran with its receiving server trusted: `mx.google.com` for the inbox, and `mx.microsoft.com` for phishing_pot. phishing_pot has no single receiving server, so that ID only shows the mechanism. The table replays the final code with recorded DNS answers; a live `submit-dir` run of the code just before the last fix ([#52](https://github.com/AidanL23/phishcheck/issues/52)) agreed with its replay to within 2 emails per verdict. Before setting `PHISHCHECK_TRUSTED_AUTHSERV` on real mail, confirm your server strips incoming headers that claim its ID.
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer covers.
 
@@ -260,7 +262,9 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer covers.
 
 - **Some links get past the rules.** 1000 different links placed first push later ones past the cap. `<base>` and meta refresh links aren't extracted, and a domain split across two nested links isn't compared.
 - **Some rules over-report.** Links rewritten by Proofpoint URL Defense still trigger `LINK_TEXT_MISMATCH`; Outlook Safe Links and Symantec ClickTime links are unwrapped first. Details on the link and rule gaps are in the [Day 4 review](docs/review/2026-12-04-day4.md).
-- **Many phishing emails score `CLEAN`.** 55% of the phishing-only corpus did (see Testing). Known gaps include brands outside the list of 24, senders with no TLD (`SENDER_DOMAIN_NO_TLD` is Low, so alone it still scores `CLEAN`), `*.onmicrosoft.com` senders and a Return-Path that differs from From; see the open GitHub issues. There is no legitimate-mail corpus yet, so false positives are not measured.
+- **Many phishing emails score `CLEAN`.** 39% of phishing_pot did (see Testing). Known gaps include brands outside the list of 24 and senders with no TLD (`SENDER_DOMAIN_NO_TLD` is Low, so alone it still scores `CLEAN`); see the open GitHub issues.
+- **Some legitimate mail is flagged.** 4 of 113 legitimate emails were (see Testing). Two came from sender subdomains with no DNS records, in mail whose trusted header gave no DMARC result, so the subdomain exception didn't apply. One went through Amazon SES, whose click tracker (`awstrack.me`) isn't unwrapped. One was a shop mailing from a Gmail address through a mailing service, which fails DMARC. The sample is one person's inbox, so other mail will differ.
+- **A DMARC-passing sender can mislabel its own links.** When a link goes to the From domain and DMARC passes, `LINK_TEXT_MISMATCH` is only Info unless its text names a listed brand. An attacker who owns a domain, or sends through a platform that passes DMARC, can show a brand outside the list, such as Spotify, without the High finding.
 - **Message wording is not analyzed.** A text-only scam such as invoice or payroll fraud can score `CLEAN`.
 - **Health checks are shallow.** The API reports healthy even if Redis goes away after startup, and the workers have no health check.
 - **The DNS rules trust the resolver.** If the worker's resolver answers "not found" for every name, every email gets `SENDER_DOMAIN_NXDOMAIN`. A legitimate sender whose domain has no MX or address record scores 20 on its own, which is `SUSPICIOUS`, unless the exception for subdomains above applies. A domain whose name servers drop queries gets only an Info note, so it avoids these findings. The lookups hit real DNS, so `make e2e` needs network access.
