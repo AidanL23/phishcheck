@@ -287,6 +287,29 @@ func (r senderNoTLD) Check(_ context.Context, m *email.Message) []Finding {
 	return out
 }
 
+// senderDefaultTenant fires on a From address on *.onmicrosoft.com, the
+// domain Microsoft 365 gives a tenant when it is created (#17). Organizations
+// send external mail from their own verified domain; throwaway tenants send
+// from the default one. HIGH: alone it reaches SUSPICIOUS, not
+// LIKELY_PHISHING. From only: Return-Path is #18's rule.
+type senderDefaultTenant struct{}
+
+func (senderDefaultTenant) ID() string { return "SENDER_DEFAULT_TENANT_DOMAIN" }
+
+func (r senderDefaultTenant) Check(_ context.Context, m *email.Message) []Finding {
+	// RegisteredDomain is lowercased, and is onmicrosoft.com for every tenant
+	// name, including x.mail.onmicrosoft.com.
+	if m.From == nil || m.From.RegisteredDomain != "onmicrosoft.com" {
+		return nil
+	}
+	return []Finding{{
+		RuleID:      r.ID(),
+		Severity:    pb.Severity_SEVERITY_HIGH,
+		Description: "Sender uses a Microsoft 365 default tenant domain instead of an organization's own domain",
+		Evidence:    fmt.Sprintf("From: %q", clipAddress(m.From.Address)),
+	}}
+}
+
 // fromEvidence shows a reading of From as `"Name" <address>`. %q escapes control and
 // invisible characters, so a zero-width space shows up as \u200b instead of
 // hiding the trick from the analyst. Both are cut first: the brand rule calls

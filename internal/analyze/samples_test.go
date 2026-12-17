@@ -128,6 +128,10 @@ func TestRulesOnSamples(t *testing.T) {
 <a href="https://news.example.org/a.pdf">invoice.pdf</a>`, trusted,
 			[]string{"AUTH_RESULTS_MISSING"}},
 
+		// A Microsoft 365 default tenant domain in From (#17).
+		{"tenant", "", strings.Replace(noAuthResults, "dana.whitfield@northwind-supply.com", "bonus@win4892.onmicrosoft.com", 1), trusted,
+			[]string{"SENDER_DEFAULT_TENANT_DOMAIN", "AUTH_RESULTS_MISSING"}},
+
 		// Inline cases for a missing A-R header and an unparseable From.
 		{"missing", "", noAuthResults, trusted, []string{"AUTH_RESULTS_MISSING"}},
 		{"badfrom", "", badFrom, trusted, []string{"PARSE_ERROR", "AUTH_RESULTS_MISSING"}},

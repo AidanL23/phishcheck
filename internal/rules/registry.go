@@ -11,6 +11,7 @@ func All() []Rule {
 		displayNameBrandMismatch{},
 		displayNameObfuscated{},
 		senderNoTLD{},
+		senderDefaultTenant{},
 		// Header rules (§3.6): Authentication-Results.
 		authDMARCFail,
 		authSPFFail,

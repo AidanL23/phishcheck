@@ -1,8 +1,11 @@
 package rules
 
 import (
+	"context"
+	"slices"
 	"testing"
 
+	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
 	"github.com/AidanL23/phishcheck/internal/email"
 )
 
@@ -58,6 +61,38 @@ func TestSenderDomainNoTLD(t *testing.T) {
 		if got := check(senderNoTLD{}, m); len(got) != tt.want {
 			t.Errorf("%q: got %+v, want %d findings", tt.headers, got, tt.want)
 		}
+	}
+}
+
+// TestSenderDefaultTenantDomain: a From address on a Microsoft 365 default
+// tenant domain is HIGH, 20 points, SUSPICIOUS on its own (#17).
+func TestSenderDefaultTenantDomain(t *testing.T) {
+	for _, tt := range []struct {
+		headers string
+		want    []found
+	}{
+		{"From: Bonus <win@contoso123.onmicrosoft.com>", []found{{high, `From: "win@contoso123.onmicrosoft.com"`}}},
+		{"From: a@Contoso.MAIL.OnMicrosoft.COM", []found{{high, `From: "a@Contoso.MAIL.OnMicrosoft.COM"`}}},
+		{"From: a@onmicrosoft.com", []found{{high, `From: "a@onmicrosoft.com"`}}},
+		{"From: a@example.org\nReply-To: b@contoso.onmicrosoft.com", nil}, // From only
+		{"From: a@evil-onmicrosoft.com", nil},
+		{"From: a@onmicrosoft.com.evil.net", nil},
+		{"From: a@contoso.onmicrosoft.de", nil}, // other clouds are out of scope
+		{"From: a@microsoft.com", nil},
+		{"From: not an address", nil},
+	} {
+		m, err := email.Parse([]byte(tt.headers+"\n\nhi"), email.Options{})
+		if err != nil {
+			t.Fatalf("%q: Parse: %v", tt.headers, err)
+		}
+		if got := check(senderDefaultTenant{}, m); !slices.Equal(got, tt.want) {
+			t.Errorf("%q: got %+v, want %+v", tt.headers, got, tt.want)
+		}
+	}
+
+	m, _ := email.Parse([]byte("From: a@contoso.onmicrosoft.com\n\nhi"), email.Options{})
+	if res := Score((senderDefaultTenant{}).Check(context.Background(), m)); res.Total != 20 || res.Verdict != pb.Verdict_VERDICT_SUSPICIOUS {
+		t.Errorf("score %d, verdict %v; want 20 and SUSPICIOUS", res.Total, res.Verdict)
 	}
 }
 
