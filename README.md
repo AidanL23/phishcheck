@@ -146,6 +146,7 @@ Settings are environment variables (see `internal/config`). The one to know is `
 | `DISPLAY_NAME_OBFUSCATED` | Medium | The display name hides invisible characters inside a word, or mixes in lookalike letters, as in `PаyPal` with a Cyrillic `а` |
 | `SENDER_DOMAIN_NO_TLD` | Low | The From or Reply-To domain is a single label, as in `no-reply@mailer` |
 | `SENDER_DEFAULT_TENANT_DOMAIN` | High | From is on `*.onmicrosoft.com`, the default domain of a new Microsoft 365 tenant. Organizations send from their own domain |
+| `RETURN_PATH_MISMATCH` | Low | The topmost Return-Path, where bounces go, has a different registered domain than From. Bulk mail services do this legitimately, so it only adds to other findings |
 | `AUTH_DMARC_FAIL` | High | A trusted Authentication-Results header says `dmarc=fail` |
 | `AUTH_SPF_FAIL` | Medium | A trusted header says `spf=fail` or `softfail` |
 | `AUTH_DKIM_FAIL` | Medium | A trusted header says `dkim=fail` |
