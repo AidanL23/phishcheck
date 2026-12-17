@@ -157,6 +157,9 @@ func TestLinkRules(t *testing.T) {
 		{"brand: the word crypto", urlBrandInUnrelatedDomain{}, link("http://crypto.example.com/", "crypto.example.com"), nil},
 		{"brand: crypto.com before a hyphen", urlBrandInUnrelatedDomain{}, link("http://secure-crypto.com-login.net/", "secure-crypto.com-login.net"),
 			one(medium, "secure-crypto.com-login.net (brand: crypto.com, registered domain: com-login.net)")},
+		{"brand: crypto.com before the attacker's own domain", urlBrandInUnrelatedDomain{},
+			link("http://secure-crypto.com.login-verify.net/", "secure-crypto.com.login-verify.net"),
+			one(medium, "secure-crypto.com.login-verify.net (brand: crypto.com, registered domain: login-verify.net)")},
 		{"brand: correios", urlBrandInUnrelatedDomain{}, link("http://rastreio.correios-encomendas.com/", "rastreio.correios-encomendas.com"),
 			one(medium, "rastreio.correios-encomendas.com (brand: correios, registered domain: correios-encomendas.com)")},
 		{"brand: correios itself", urlBrandInUnrelatedDomain{}, link("https://rastreamento.correios.com.br/", "rastreamento.correios.com.br"), nil},
@@ -264,6 +267,18 @@ func TestLinkTextSenderSite(t *testing.T) {
 		{"another brand, from a brand", addr("DHL", "news@dhl.de", "dhl.de"),
 			[]email.AuthResult{{DMARC: "pass", DMARCFrom: "dhl.de", Trusted: true}},
 			email.Link{Href: "https://click.dhl.de/t", Host: "click.dhl.de", Text: "paypal.com", Source: email.SourceHTMLAnchor}, high},
+		// Third review: Postfix filters each write a header under one
+		// authserv-id, so a trusted header without a DMARC result is skipped,
+		// but any other DMARC result still counts against the pass.
+		{"trusted dkim-only header beside the pass", sender,
+			[]email.AuthResult{{SPF: "pass", DKIM: "pass", Trusted: true}, pass[0]}, tracked("acmerewards.com"), low},
+		{"trusted dmarc=fail beside the pass", sender,
+			[]email.AuthResult{{DMARC: "fail", DMARCFrom: "mail.acmeshop.com", Trusted: true}, pass[0]}, tracked("acmerewards.com"), high},
+		// Words naming the link's own site, hidden with CSS, don't use up the
+		// cap on words checked, so the brand after them is still seen.
+		{"brand after many own-site words", sender, pass,
+			email.Link{Href: "https://click.acmeshop.com/t/2", Host: "click.acmeshop.com", Source: email.SourceHTMLAnchor,
+				Text: strings.Repeat("a.acmeshop.com b.acmeshop.com ", maxTextDomains) + "www.paypal.com"}, high},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

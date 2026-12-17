@@ -259,9 +259,11 @@ func namesBrand(host, rd string, b Brand) bool {
 	return hostNames(host, b.Name)
 }
 
-// dropOwnSite removes each "-crypto.com" from host that a dot or the end of
-// host follows: in my-crypto.com.pages.dev it ends a site's own name, but
-// secure-crypto.com-login.net names crypto.com (#44).
+// dropOwnSite removes each "-crypto.com" that ends host, whose public suffix
+// namesBrand has cut: my-crypto.com.pages.dev is my-crypto.com on pages.dev,
+// a site's own name. Anywhere else it names crypto.com, as in
+// secure-crypto.com-login.net (#44) and secure-crypto.com.login-verify.net,
+// where the attacker owns what follows.
 func dropOwnSite(host, own string) string {
 	var b strings.Builder
 	for {
@@ -271,7 +273,7 @@ func dropOwnSite(host, own string) string {
 		}
 		rest := host[i+len(own):]
 		b.WriteString(host[:i])
-		if rest != "" && rest[0] != '.' {
+		if rest != "" {
 			b.WriteString(own)
 		}
 		host = rest

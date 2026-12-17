@@ -132,18 +132,19 @@ func (r senderDomain) checkDomain(ctx context.Context, s sender, dmarcPass bool)
 	return slices.DeleteFunc(out, noMailServer)
 }
 
-// trustedDMARCPass reports whether there is a trusted Authentication-Results
-// header and every trusted one says dmarc=pass for the From address's
-// registered domain. A pass checked against another From header (a message
-// can carry two) proves nothing about this one, nor does a pass with no
-// header.from.
+// trustedDMARCPass reports whether a trusted Authentication-Results header
+// says dmarc=pass for the From address's registered domain and no trusted one
+// gives another DMARC result. A pass checked against another From header (a
+// message can carry two) proves nothing about this one, nor does a pass with
+// no header.from. A trusted header with no DMARC result is skipped: OpenDKIM,
+// OpenDMARC and policyd-spf each write their own under one authserv-id.
 func trustedDMARCPass(m *email.Message) bool {
 	if m.From == nil || m.From.RegisteredDomain == "" {
 		return false
 	}
 	pass := false
 	for _, ar := range m.AuthResults {
-		if !ar.Trusted {
+		if !ar.Trusted || ar.DMARC == "" {
 			continue
 		}
 		if ar.DMARC != "pass" || !dmarcFromIs(ar.DMARCFrom, m.From.RegisteredDomain) {

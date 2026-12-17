@@ -426,7 +426,10 @@ func TestNameGapsAndJoins(t *testing.T) {
 		{"filler in a brand, control after it", "\"=?UTF-8?Q?Pay=E3=85=A4Pal=01Support?=\" <a@evil.net>", []string{brand, obfuscated}},
 		{"real spaces never join a brand", "\"=?UTF-8?Q?Linked_In=E3=85=A4Group?=\" <a@example.org>", []string{obfuscated}},
 		{"own address, then an encoded word", "\"=?UTF-8?Q?jane@x.com?= =?UTF-8?Q?Acme.Inc?=\" <jane@x.com>", nil},
-		{"own address, then letters of a real TLD", "\"=?UTF-8?Q?jane@x.co?= =?UTF-8?Q?Mpany?=\" <jane@x.co>", nil},
+		// Joined, the letters make a real TLD: the reader sees jane@x.company
+		// and alerts@mybank.com, other domains (review of PR #53).
+		{"own address, then letters of a real TLD", "\"=?UTF-8?Q?jane@x.co?= =?UTF-8?Q?Mpany?=\" <jane@x.co>", []string{embedded}},
+		{"own address stretched into .com", `"=?utf-8?Q?alerts@mybank.co?=" "=?utf-8?Q?m?=" <a@mybank.co>`, []string{embedded}},
 		{"another address split across words", "\"=?UTF-8?Q?support@example?= =?UTF-8?Q?.com?=\" <a@evil.net>", []string{embedded}},
 		{"unassigned character, quoted and encoded", "\"=?UTF-8?B?UGF5UGFs4oGlU3VwcG9ydA==?=\" <a@evil.net>", []string{brand, obfuscated}},
 		{"noncharacter, quoted and encoded", "\"=?UTF-8?B?UGF5UGFs77+wU3VwcG9ydA==?=\" <a@evil.net>", []string{brand, obfuscated}},

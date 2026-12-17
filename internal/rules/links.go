@@ -67,8 +67,10 @@ func (linkTextMismatch) ID() string { return "LINK_TEXT_MISMATCH" }
 // in the text gives just its host. \p{L} so Unicode lookalikes are caught too.
 var domainInText = regexp.MustCompile(`(?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+`)
 
-// maxTextDomains caps the words checked per anchor. Real anchor text names one
-// or two domains; a wall of them is an attempt to slow the rules down.
+// maxTextDomains caps the words per anchor that name another site, which are
+// the slow ones to check. Real anchor text names one or two domains; a wall of
+// them is an attempt to slow the rules down. Words naming the link's own site
+// don't count, or 20 of them, hidden with CSS, would hide the one that matters.
 const maxTextDomains = 20
 
 func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
@@ -151,12 +153,19 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 		// is otherwise one word that ends in no real suffix (#44).
 		read += " " + strings.ToLower(visible(fillerSpaces.Replace(text)))
 	}
-	for _, word := range domainInText.FindAllString(read, maxTextDomains) {
+	for others := 0; others < maxTextDomains; {
+		loc := domainInText.FindStringIndex(read)
+		if loc == nil {
+			break
+		}
+		word := read[loc[0]:loc[1]]
+		read = read[loc[1]:]
 		claimed, ok := claimedSite(word)
 		// Same site is legitimate: "www.paypal.com" linking to click.paypal.com.
 		if !ok || slices.Contains(sites, claimed) {
 			continue
 		}
+		others++
 		mismatch = true
 		if !checkBrand {
 			return true, false
