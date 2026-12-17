@@ -412,6 +412,11 @@ func TestNameGapsAndJoins(t *testing.T) {
 	}{
 		{"filler after the sender's own address", "\"jane@x.com\u3164Smith\" <jane@x.com>", []string{obfuscated}},
 		{"filler after another address", "\"john@example.com\u3164Smith\" <jane@x.com>", []string{embedded, obfuscated}},
+		// A client may draw a filler as nothing, so a domain split by one
+		// is still another domain (review of PR #53).
+		{"filler inside another domain", "\"billing@acme\u3164corp.com\" <x@evil.net>", []string{embedded, obfuscated}},
+		{"filler inside a brand's domain", "\"service@pay\u3164pal.com\" <x@evil.net>", []string{embedded, brand, obfuscated}},
+		{"filler inside the sender's own TLD", "\"alerts@secure.co\u3164m\" <x@secure.co>", []string{embedded, obfuscated}},
 		{"unassigned Windows-1252 code in a brand", "Pay\u0081Pal <a@evil.net>", []string{brand, obfuscated}},
 		{"Windows-1252 apostrophe", "Dick\u0092s Sporting Goods <a@dicks.com>", nil},
 		{"two fillers in a brand", "Wells\u3164Far\u3164go <a@evil.net>", []string{brand, obfuscated}},

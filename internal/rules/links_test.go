@@ -276,6 +276,11 @@ func TestLinkTextSenderSite(t *testing.T) {
 			[]email.AuthResult{{SPF: "pass", DKIM: "pass", Trusted: true}, pass[0]}, tracked("acmerewards.com"), low},
 		{"trusted dmarc=fail beside the pass", sender,
 			[]email.AuthResult{{DMARC: "fail", DMARCFrom: "mail.acmeshop.com", Trusted: true}, pass[0]}, tracked("acmerewards.com"), high},
+		// One header can judge two From headers: a fail for the other one
+		// counts against the pass (review of PR #53).
+		{"trusted pass and fail in one header", sender,
+			[]email.AuthResult{email.ParseAuthResults("mx.example.com; dmarc=pass header.from=mail.acmeshop.com; dmarc=fail header.from=paypal.com", "mx.example.com")},
+			tracked("acmerewards.com"), high},
 		// Words naming the link's own site, hidden with CSS, don't use up the
 		// cap on words checked, so the brand after them is still seen.
 		{"brand after many own-site words", sender, pass,
@@ -344,6 +349,11 @@ func TestLinkTextJoinedAtBlockTags(t *testing.T) {
 		{"domain split after its dot", "a@evil.net", "",
 			`<a href="https://evil.net/x">www.acmebank.<div style="display:inline">com</div></a>`,
 			[]found{{high, `text="www.acmebank.com" href=https://evil.net/x`}}},
+		{"address split after its dot", "a@evil.net", "",
+			`<a href="https://evil.net/x"><table><tr><td>185.220.</td><td>101.4</td></tr></table></a>`,
+			[]found{{high, `text="185.220.101.4" href=https://evil.net/x`}}},
+		{"sentence, then a one-word capitalized one", "a@example.org", "",
+			`<a href="https://example.org/x"><div>after your 30s.</div><div>How?</div></a>`, nil},
 		{"sentence, then one that starts in lowercase", "a@example.org", "",
 			`<a href="https://example.org/x"><p>Valable 48 heures.</p><p>se connecter</p></a>`, nil},
 		{"sentence, then a brand with its own TLD", "a@example.org", "",

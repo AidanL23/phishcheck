@@ -82,16 +82,31 @@ func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) [
 // own, the sender's registered domain.
 func otherDomains(name, own string) []string {
 	var out []string
-	// visible() first, so "john＠paypal.com" (fullwidth @) still matches.
-	// Fillers as spaces: "jane@x.com\u3164Smith" is the sender's own address.
-	for _, match := range embeddedDomain.FindAllStringSubmatch(strings.ToLower(visible(fillerSpaces.Replace(name))), -1) {
-		claimed, err := email.RegisteredDomain(match[1])
-		if err != nil {
-			claimed = match[1] // not a registrable domain; compare it as written
-		}
-		// Same domain is legitimate: Outlook sends "jane@x.com" <jane@x.com>.
-		if claimed != own {
-			out = append(out, match[1])
+	// Fillers read two ways, as for brands: as spaces, "jane@x.com\u3164Smith"
+	// is the sender's own address; drawn as nothing, "service@pay\u3164pal.com"
+	// is paypal.com, where own with the next word glued on doesn't count
+	// (#44 and a review of PR #53).
+	spaced := fillerSpaces.Replace(name)
+	readings := []string{spaced}
+	if spaced != name {
+		readings = append(readings, strings.Map(func(r rune) rune {
+			if strings.ContainsRune(fillers, r) {
+				return -1
+			}
+			return r
+		}, name))
+	}
+	for i, read := range readings {
+		// visible() first, so "john＠paypal.com" (fullwidth @) still matches.
+		for _, match := range embeddedDomain.FindAllStringSubmatch(strings.ToLower(visible(read)), -1) {
+			claimed, err := email.RegisteredDomain(match[1])
+			if err != nil {
+				claimed = match[1] // not a registrable domain; compare it as written
+			}
+			// Same domain is legitimate: Outlook sends "jane@x.com" <jane@x.com>.
+			if claimed != own && (i == 0 || !gluedToOwn(match[1], own)) {
+				out = append(out, match[1])
+			}
 		}
 	}
 	return out

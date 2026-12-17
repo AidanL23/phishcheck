@@ -147,7 +147,7 @@ func trustedDMARCPass(m *email.Message) bool {
 		if !ar.Trusted || ar.DMARC == "" {
 			continue
 		}
-		if ar.DMARC != "pass" || !dmarcFromIs(ar.DMARCFrom, m.From.RegisteredDomain) {
+		if ar.DMARC != "pass" || ar.DMARCNotPass || !dmarcFromIs(ar.DMARCFrom, m.From.RegisteredDomain) {
 			return false
 		}
 		pass = true

@@ -8,17 +8,18 @@ import (
 // AuthResult is one parsed Authentication-Results header (RFC 8601).
 // Rules only believe SPF/DKIM/DMARC when Trusted is true; trust is by authserv-id, not position.
 type AuthResult struct {
-	AuthservID string // e.g. "mx.google.com"; "" if missing
-	SPF        string // "pass", "fail", "softfail", ...; "" if absent
-	DKIM       string
-	DMARC      string
-	DMARCFrom  string // the dmarc result's header.from, lowercased: the From domain DMARC judged; "" if absent
-	Trusted    bool
-	Raw        string // original value, used as evidence
+	AuthservID   string // e.g. "mx.google.com"; "" if missing
+	SPF          string // "pass", "fail", "softfail", ...; "" if absent
+	DKIM         string
+	DMARC        string
+	DMARCFrom    string // the dmarc result's header.from, lowercased: the From domain DMARC judged; "" if absent
+	DMARCNotPass bool   // some dmarc result in this header was not a pass, even if DMARC is one
+	Trusted      bool
+	Raw          string // original value, used as evidence
 }
 
 // stringFields lists every string in a, for Message.stringFields.
-// Trusted is a bool, so it is not listed.
+// Trusted and DMARCNotPass are bools, so they are not listed.
 func (a *AuthResult) stringFields() []*string {
 	return []*string{&a.AuthservID, &a.SPF, &a.DKIM, &a.DMARC, &a.DMARCFrom, &a.Raw}
 }
@@ -66,6 +67,9 @@ func ParseAuthResults(value, trustedAuthserv string) AuthResult {
 		case "dkim":
 			ar.DKIM = better(ar.DKIM, result)
 		case "dmarc":
+			// A pass for one From beside a fail for another (two From
+			// headers) is no proof for the message (review of PR #53).
+			ar.DMARCNotPass = ar.DMARCNotPass || result != "pass"
 			// header.from goes with the result kept: a pass is only proof
 			// for the domain it was checked against.
 			if kept := better(ar.DMARC, result); kept != ar.DMARC {
