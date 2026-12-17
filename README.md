@@ -171,6 +171,8 @@ A Safe Links or ClickTime link is judged by where it sends the click, not by the
 |---|---|---|
 | `SENDER_DOMAIN_NXDOMAIN` | High | MX, address and TXT lookups all come back "not found" |
 | `SENDER_DOMAIN_NO_MX` | Medium or High | No MX record (High if there is no address record either) |
+
+Companies often send from a subdomain such as `news.example.com` that has no records of its own. Attackers do the same with random subdomains of a domain they own, and DNS can't tell the two apart. So `SENDER_DOMAIN_NXDOMAIN` and `SENDER_DOMAIN_NO_MX` are dropped for a From subdomain only when a trusted Authentication-Results header says DMARC passed and the registered domain (`example.com`) has an MX record.
 | `SENDER_DOMAIN_NO_SPF` | Medium | No `v=spf1` TXT record |
 | `DNS_LOOKUP_FAILED` | Info | A domain could not be fully checked; never scored |
 
@@ -259,7 +261,7 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer covers.
 - **Many phishing emails score `CLEAN`.** 55% of the phishing-only corpus did (see Testing). Known gaps include brands outside the list of 16, senders with no TLD (`SENDER_DOMAIN_NO_TLD` is Low, so alone it still scores `CLEAN`), `*.onmicrosoft.com` senders and a Return-Path that differs from From; see the open GitHub issues. There is no legitimate-mail corpus yet, so false positives are not measured.
 - **Message wording is not analyzed.** A text-only scam such as invoice or payroll fraud can score `CLEAN`.
 - **Health checks are shallow.** The API reports healthy even if Redis goes away after startup, and the workers have no health check.
-- **The DNS rules trust the resolver.** If the worker's resolver answers "not found" for every name, every email gets `SENDER_DOMAIN_NXDOMAIN`. A legitimate sender whose exact domain has no MX or address record scores 20 on its own, which is `SUSPICIOUS`. A domain whose name servers drop queries gets only an Info note, so it avoids these findings. The lookups hit real DNS, so `make e2e` needs network access.
+- **The DNS rules trust the resolver.** If the worker's resolver answers "not found" for every name, every email gets `SENDER_DOMAIN_NXDOMAIN`. A legitimate sender whose domain has no MX or address record scores 20 on its own, which is `SUSPICIOUS`, unless the exception for subdomains above applies. A domain whose name servers drop queries gets only an Info note, so it avoids these findings. The lookups hit real DNS, so `make e2e` needs network access.
 - **Trusting Authentication-Results depends on your mail server.** It's only safe if the server named in `PHISHCHECK_TRUSTED_AUTHSERV` strips incoming Authentication-Results headers that carry its own authserv-id (RFC 8601 §5). If it doesn't, an attacker can add a header with that ID claiming `pass`.
 - **Some lookalike letters get past the display-name rules.** A word is folded to Latin only if it has at least one Latin letter and all its other letters are in a short table of Cyrillic, Greek, Armenian, Cherokee and Tai Le lookalikes. A brand written entirely in Cyrillic lookalikes, or with a letter outside the table, isn't caught. Neither is a Latin swap such as `lNC` with a small L. Some honest mixed names do fire, such as `SMSка`; alone that scores 10, still `CLEAN`.
 - **Plaintext and unauthenticated.** The API listens without TLS or auth, and gRPC reflection is on. It's meant for a local machine only.
