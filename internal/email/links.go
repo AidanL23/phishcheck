@@ -414,6 +414,9 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 			if t.DataAtom == atom.Script || t.DataAtom == atom.Style {
 				skip = t.DataAtom
 			}
+			if open >= 0 && blockTags[t.DataAtom] {
+				inside.WriteByte(' ') // as in appendText
+			}
 			if t.DataAtom == atom.A {
 				closeAnchor() // anchors don't nest
 			}
@@ -424,7 +427,11 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 				}
 			}
 		case html.EndTagToken:
-			switch t := z.Token(); t.DataAtom {
+			t := z.Token()
+			if open >= 0 && blockTags[t.DataAtom] {
+				inside.WriteByte(' ') // as in appendText
+			}
+			switch t.DataAtom {
 			case atom.A:
 				closeAnchor()
 			case skip:
@@ -444,9 +451,12 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 }
 
 // visibleText joins the text under an anchor and collapses whitespace. Nodes
-// are joined with no separator, because kits split a domain across tags
-// (pay<b>pal</b><span>.com</span>) to dodge text matching, and a space
-// would break it apart again. A link nested inside n keeps its own text.
+// inside inline tags are joined with no separator, because kits split a
+// domain across tags (pay<b>pal</b><span>.com</span>) to dodge text matching,
+// and a space would break it apart again. A block element such as <div>, <td>
+// or <br> starts a new line or cell on screen, so it gets a space: otherwise
+// "month.</div><div>Read" reads as the domain month.read (issue #50). A link
+// nested inside n keeps its own text.
 func visibleText(n *html.Node) string {
 	var b strings.Builder
 	appendText(&b, n, false)
@@ -472,8 +482,26 @@ func appendText(b *strings.Builder, n *html.Node, bodyScan bool) {
 			// not visible
 		case c.Type == html.ElementNode && c.DataAtom == atom.A && (bodyScan || attr(c.Attr, "href") != ""):
 			// anchor text: handled by that anchor's visibleText
+		case c.Type == html.ElementNode && blockTags[c.DataAtom]:
+			b.WriteByte(' ')
+			appendText(b, c, bodyScan)
+			b.WriteByte(' ')
 		default:
 			appendText(b, c, bodyScan)
 		}
 	}
+}
+
+// blockTags are the elements a mail client draws on their own line or in
+// their own cell, so text on either side of them never reads as one word.
+var blockTags = map[atom.Atom]bool{
+	atom.Address: true, atom.Article: true, atom.Aside: true, atom.Blockquote: true,
+	atom.Br: true, atom.Center: true, atom.Dd: true, atom.Div: true, atom.Dl: true,
+	atom.Dt: true, atom.Fieldset: true, atom.Figcaption: true, atom.Figure: true,
+	atom.Footer: true, atom.Form: true, atom.H1: true, atom.H2: true, atom.H3: true,
+	atom.H4: true, atom.H5: true, atom.H6: true, atom.Header: true, atom.Hr: true,
+	atom.Li: true, atom.Main: true, atom.Nav: true, atom.Ol: true, atom.P: true,
+	atom.Pre: true, atom.Section: true, atom.Table: true, atom.Tbody: true,
+	atom.Td: true, atom.Tfoot: true, atom.Th: true, atom.Thead: true, atom.Tr: true,
+	atom.Ul: true,
 }

@@ -208,6 +208,32 @@ func TestHostFromBrowserSpelledURL(t *testing.T) {
 	}
 }
 
+// TestAnchorTextAtBlockTags: a block element starts a new line or cell on
+// screen, so text on either side of it is not one word (#50); inline tags
+// still join, so a domain split across them reads whole. The deep-nesting
+// fallback (tokenizeHTMLLinks) must give the same text.
+func TestAnchorTextAtBlockTags(t *testing.T) {
+	body := `<a href="http://example.com/1"><div>this month.</div><div>Read more</div></a>` +
+		`<a href="http://example.com/2"><table><tr><td>Rated 3.</td><td>9 stars</td></tr></table></a>` +
+		`<a href="http://example.com/3">line one.<br>Read</a>` +
+		`<a href="http://example.com/4">pay<b>pal</b><span>.com</span><font>/login</font></a>`
+	want := []string{"this month. Read more", "Rated 3. 9 stars", "line one. Read", "paypal.com/login"}
+	for name, html := range map[string]string{
+		"parsed":    body,
+		"tokenized": strings.Repeat("<div>", 600) + body,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			for _, l := range parseHTML(t, html).Links {
+				got = append(got, l.Text)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("texts = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // TestNestedAnchorText: a click on the inner link goes to it, so its text is
 // its own. Copying it into every outer link also grew memory with
 // links times text. An <a> with no href is not a link and its text stays.
