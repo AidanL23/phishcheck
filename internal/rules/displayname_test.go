@@ -463,6 +463,18 @@ func TestNameGapsAndJoins(t *testing.T) {
 		{"brand once Thunderbird cuts the last group", "=?utf-8?B?REhMdG8?= <a@evil.net>", []string{brand}},
 		{"crypto.com split by a filler", "Cryp\u3164to.com\u3164Support <a@evil.net>", []string{brand, obfuscated}},
 		{"crypto com split by a filler, no dot", "Cryp\u3164to com\u3164Suporte <a@evil.net>", []string{obfuscated}},
+		// A sign that ends a word ends the brand, joined or not; NFKC would
+		// spell it as letters stuck to the brand (review of PR #53).
+		{"brand split by a filler, then TM", "\"Pay\u3164Pal\u2122 Support\" <a@evil.net>", []string{brand, obfuscated}},
+		{"brand split by a filler, then SM", "\"Pay\u3164Pal\u2120\" <a@evil.net>", []string{brand, obfuscated}},
+		{"brand split by a filler, then superscript TM", "\"Pay\u3164Pal\u1d40\u1d39\" <a@evil.net>", []string{brand, obfuscated}},
+		{"brand split by a filler, then circled R", "\"Pay\u3164Pal\u24c7\" <a@evil.net>", []string{brand, obfuscated}},
+		{"circled R after a brand", "\"PayPal\u24c7 Support\" <a@evil.net>", []string{brand}},
+		{"circled M at the end", "\"PayPal\u24c2\" <a@evil.net>", []string{brand}},
+		{"circled R, hidden space, Cyrillic word", "\"Crypto\u24c7\u200b\u041c\u0422\u0421\" <a@x.com>", []string{obfuscated}},
+		{"circled R after a brand, its own sender", "\"PayPal\u24c7\" <service@paypal.com>", nil},
+		{"circled R starting a brand", "\"\u24c7eceita Federal\" <a@evil.net>", []string{brand}},
+		{"circled R inside a brand", "\"Me\u24c7cado Pago\" <a@evil.net>", []string{brand}},
 		// A label after the sender's own domain is another domain, not a join.
 		{"own address, then another domain's labels", "\"=?UTF-8?Q?a=40x.com?= =?UTF-8?Q?.paypal.com?=\" <a@x.com>", []string{brand, embedded}},
 	} {

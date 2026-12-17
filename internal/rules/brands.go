@@ -152,7 +152,9 @@ func joinedBrands(name string) []Brand {
 	isBreak := map[int]bool{0: true}
 	dots := map[int]bool{} // offsets in letters where a dot was
 	var joins []int        // offsets in letters where a filler or control was
-	for _, r := range strings.ToLower(foldLookalikes(noHidden(marked))) {
+	// Signs that end a word end it here too, or NFKC spells ™ as letters
+	// that hide "Pay\u3164Pal™" (review of PR #53).
+	for _, r := range strings.ToLower(foldLookalikes(noHidden(signGaps(wordGaps.Replace(marked))))) {
 		if letterOrDigit(r) {
 			letters.WriteRune(r)
 			continue
@@ -319,7 +321,8 @@ func asRead(name string) string {
 // hide Detran. Next to a Latin word the mark stays, so "Ⓡаypal" still folds,
 // and so does one between two words with no Latin letters, which reads as a
 // letter of one disguised word. Circled letters other than Ⓡ and Ⓜ are not
-// marks: "ⓅауⓅаⓁ" spells PayPaL (review of #44).
+// marks: "ⓅауⓅаⓁ" spells PayPaL (review of #44). A mark that ends a Latin
+// word is a gap too, or "PayPalⓇ" reads as "PayPalR" (review of PR #53).
 func signGaps(s string) string {
 	if isASCII(s) {
 		return s
@@ -327,13 +330,21 @@ func signGaps(s string) string {
 	runes := []rune(s)
 	var b strings.Builder
 	for i, r := range runes {
-		if latinSign(r) && !circledLetter(r) && nonLatinWord(runes[:i], -1) != nonLatinWord(runes[i+1:], 1) {
+		if latinSign(r) && !circledLetter(r) && (nonLatinWord(runes[:i], -1) != nonLatinWord(runes[i+1:], 1) || i > 0 && latinLetter(runes[i-1]) && wordEnds(runes[i+1:])) {
 			b.WriteByte(' ')
 			continue
 		}
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// wordEnds reports whether nothing of a word follows: past what can't be seen,
+// runes is empty or goes on with no letter, digit or circled letter, which can
+// spell one ("ⓇⓄ"). "CryptoⓇ\u200bМТС" draws Ⓡ touching МТС.
+func wordEnds(runes []rune) bool {
+	i := slices.IndexFunc(runes, func(r rune) bool { return !invisible(r) && !unicode.Is(unicode.Mn, r) })
+	return i < 0 || !letterOrDigit(runes[i]) && !(runes[i] >= '\u24b6' && runes[i] <= '\u24e9')
 }
 
 // circledLetter reports whether r is a circled Latin letter other than Ⓡ and
