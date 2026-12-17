@@ -186,12 +186,71 @@ func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
 	return &Address{Raw: strings.ToValidUTF8(raw, "\uFFFD")}
 }
 
-// decodeName decodes encoded-words, keeping the raw text if that fails.
+// decodeName decodes the encoded-words in a name one at a time, as
+// Thunderbird does: a word that fails stays as written and the others are
+// still decoded, so one bad word can't hide the name (#43). Whitespace
+// between two encoded-words is dropped (RFC 2047 §6.2), even if one failed.
 func decodeName(s string) string {
-	if dec, err := addrParser.WordDecoder.DecodeHeader(s); err == nil {
-		s = dec
+	var b strings.Builder
+	afterWord := false // the last thing written was an encoded-word
+	for {
+		i := strings.Index(s, "=?")
+		if i < 0 {
+			break
+		}
+		n := encodedWordLen(s[i:])
+		if n == 0 {
+			b.WriteString(s[:i+2])
+			s = s[i+2:]
+			afterWord = false
+			continue
+		}
+		if !afterWord || strings.TrimLeft(s[:i], " \t\r\n") != "" {
+			b.WriteString(s[:i])
+		}
+		b.WriteString(decodeWord(s[i : i+n]))
+		s = s[i+n:]
+		afterWord = true
 	}
-	return strings.ToValidUTF8(s, "\uFFFD")
+	b.WriteString(s)
+	return strings.ToValidUTF8(b.String(), "\uFFFD")
+}
+
+// encodedWordLen returns the length of the encoded-word s starts with, or 0
+// if it doesn't start with one: =?charset?B?text?= or the same with Q.
+func encodedWordLen(s string) int {
+	q := strings.IndexByte(s[2:], '?')
+	if q < 0 {
+		return 0
+	}
+	enc := 2 + q + 1
+	if len(s) < enc+2 || !strings.ContainsRune("BbQq", rune(s[enc])) || s[enc+1] != '?' {
+		return 0
+	}
+	text := enc + 2
+	e := strings.IndexByte(s[text:], '?')
+	if e < 0 || text+e+1 >= len(s) || s[text+e+1] != '=' {
+		return 0
+	}
+	return text + e + 2
+}
+
+// decodeWord decodes one encoded-word, or returns it as written if it can't.
+// Base64 that lost its padding is decoded without the incomplete last group,
+// as Thunderbird does.
+func decodeWord(word string) string {
+	if dec, err := addrParser.WordDecoder.Decode(word); err == nil {
+		return dec
+	}
+	parts := strings.Split(word, "?") // "=", charset, encoding, text, "="
+	if parts[2] == "B" || parts[2] == "b" {
+		text := strings.ReplaceAll(parts[3], "=", "")
+		text = text[:len(text)-len(text)%4]
+		if dec, err := addrParser.WordDecoder.Decode("=?" + parts[1] + "?B?" + text + "?="); err == nil {
+			return dec
+		}
+	}
+	return word
 }
 
 // newAddress fills the domain fields. A domain error is recorded, but the

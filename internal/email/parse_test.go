@@ -72,6 +72,34 @@ func TestParseNameReadings(t *testing.T) {
 	}
 }
 
+// TestParseMalformedEncodedWords: a word that can't be decoded stays as
+// written, and the words around it are still decoded, as Thunderbird shows
+// them (#43). Inside quotes too, where net/mail decodes nothing.
+func TestParseMalformedEncodedWords(t *testing.T) {
+	for _, tt := range []struct{ name, from, want string }{
+		{"base64 without padding", "=?UTF-8?B?UGF5UGFsIA?=", "PayPal"},
+		{"base64 without padding, quoted", `"=?UTF-8?B?UGF5UGFsIA?="`, "PayPal"},
+		{"base64 with part of its padding", "=?UTF-8?B?UGF5UGFsIA=?=", "PayPal"},
+		{"base64 with only an incomplete group", "=?UTF-8?B?UA?=", ""},
+		{"base64 that isn't base64", "=?UTF-8?B?UGF5#UGFs?=", "=?UTF-8?B?UGF5#UGFs?="},
+		{"unknown charset before a good word", "=?x-foo?Q?x?= =?UTF-8?B?UGF5UGFs?=", "=?x-foo?Q?x?=PayPal"},
+		{"unknown charset before a good word, quoted", `"=?x-foo?Q?x?= =?UTF-8?B?UGF5UGFs?="`, "=?x-foo?Q?x?=PayPal"},
+		{"unknown charset after a good word, quoted", `"=?UTF-8?B?UGF5UGFs?= =?bogus?Q?x?="`, "PayPal=?bogus?Q?x?="},
+		{"unknown charset between words", "Support =?bogus?Q?x?= =?UTF-8?B?UGF5UGFs?= Team", "Support =?bogus?Q?x?=PayPal Team"},
+		{"not an encoded-word", `"=?UTF-8?X?UGF5UGFs?= =?UTF-8?B?UGF5UGFs?="`, "=?UTF-8?X?UGF5UGFs?= PayPal"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := Parse([]byte("From: "+tt.from+" <a@b.com>\r\n\r\nbody\r\n"), Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.From.Name != tt.want || m.From.Address != "a@b.com" {
+				t.Errorf("From = %q <%s>, want %q <a@b.com>", m.From.Name, m.From.Address, tt.want)
+			}
+		})
+	}
+}
+
 // TestParseKeepsQuotedLocalPart: only names are decoded, never the address.
 func TestParseKeepsQuotedLocalPart(t *testing.T) {
 	m, err := Parse([]byte("From: \"=?UTF-8?B?UGF5UGFs?=\" <\"=?x?=\"@b.com>\r\n\r\nbody\r\n"), Options{})
