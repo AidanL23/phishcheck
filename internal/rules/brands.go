@@ -14,7 +14,7 @@ import (
 type Brand struct {
 	Name    string   // lowercase, no spaces; Day 4 matches it against host labels (paypal.com.evil.net)
 	Phrases []string // lowercase words, single-spaced, matched as whole words in display names
-	Domains []string // registered domains (eTLD+1) the brand really sends from; never free-mail like gmail.com
+	Domains []string // registered domains (eTLD+1) the brand really sends from; never free-mail like gmail.com. A * is one label: detran.*.gov.br
 }
 
 // brands is hand-curated and deliberately short: every entry is a source of
@@ -60,6 +60,14 @@ var brands = []Brand{
 		"mercadopago.com", "mercadopago.com.ar", "mercadopago.com.br", "mercadopago.com.mx", "mercadopago.com.co",
 		"mercadopago.cl", "mercadopago.com.pe", "mercadopago.com.uy", "mercadopago.com.ec", "mercadolivre.com.br",
 	}},
+	// Brazil's state traffic departments: one per state, each at
+	// detran.<state>.gov.br, where the Public Suffix List makes every state
+	// its own suffix. Not all of gov.br: lures spoof addresses there too (#51).
+	// Goiás moved its Detran into the state's own domain. Bahia's, under
+	// ba.gov.br, has no registered domain to match, so it isn't covered.
+	{Name: "detran", Phrases: []string{"detran"}, Domains: []string{"detran.*.gov.br", "goias.gov.br"}},
+	// Receita Federal answers taxpayers from rfb.gov.br addresses.
+	{Name: "receitafederal", Phrases: []string{"receita federal"}, Domains: []string{"rfb.gov.br"}},
 }
 
 // ownsDomain reports whether registered is one of b's real domains, or sits
@@ -74,11 +82,26 @@ func (b Brand) ownsDomain(registered string) bool {
 	if registered == "" {
 		return false
 	}
-	if slices.Contains(b.Domains, registered) {
+	if slices.ContainsFunc(b.Domains, func(d string) bool { return domainMatch(d, registered) }) {
 		return true
 	}
 	suffix, icann := publicsuffix.PublicSuffix(registered)
 	return icann && suffix == b.Name
+}
+
+// domainMatch reports whether registered is pattern, where a * in pattern
+// stands for exactly one label.
+func domainMatch(pattern, registered string) bool {
+	before, after, wild := strings.Cut(pattern, "*")
+	if !wild {
+		return pattern == registered
+	}
+	label, ok := strings.CutPrefix(registered, before)
+	if !ok {
+		return false
+	}
+	label, ok = strings.CutSuffix(label, after)
+	return ok && label != "" && !strings.Contains(label, ".")
 }
 
 // brandsInName returns every brand whose phrase appears as whole words in a

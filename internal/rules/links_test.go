@@ -160,6 +160,11 @@ func TestLinkRules(t *testing.T) {
 		{"brand: correios", urlBrandInUnrelatedDomain{}, link("http://rastreio.correios-encomendas.com/", "rastreio.correios-encomendas.com"),
 			one(medium, "rastreio.correios-encomendas.com (brand: correios, registered domain: correios-encomendas.com)")},
 		{"brand: correios itself", urlBrandInUnrelatedDomain{}, link("https://rastreamento.correios.com.br/", "rastreamento.correios.com.br"), nil},
+		{"brand: detran", urlBrandInUnrelatedDomain{}, link("http://detran-sp.regularize.com/", "detran-sp.regularize.com"),
+			one(medium, "detran-sp.regularize.com (brand: detran, registered domain: regularize.com)")},
+		{"brand: detran itself", urlBrandInUnrelatedDomain{}, link("https://www.detran.sp.gov.br/", "www.detran.sp.gov.br"), nil},
+		{"brand: detran under another gov.br domain", urlBrandInUnrelatedDomain{}, link("http://detran.cnhregular.gov.br/", "detran.cnhregular.gov.br"),
+			one(medium, "detran.cnhregular.gov.br (brand: detran, registered domain: cnhregular.gov.br)")},
 		{"brand: bradesco's own TLD", urlBrandInUnrelatedDomain{}, link("https://banco.bradesco/", "banco.bradesco"), nil},
 
 		{"shortener", urlShortener{}, link("https://www.bit.ly/abc", "www.bit.ly"), one(low, "https://www.bit.ly/abc")},

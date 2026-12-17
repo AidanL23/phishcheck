@@ -123,7 +123,8 @@ var lookalikeTargets = func() []string {
 			continue
 		}
 		for _, d := range b.Domains {
-			if utf8.RuneCountInString(domainName(d)) >= minLookalikeLabel {
+			// A pattern names no one domain to be one edit from.
+			if !strings.Contains(d, "*") && utf8.RuneCountInString(domainName(d)) >= minLookalikeLabel {
 				out = append(out, d)
 			}
 		}

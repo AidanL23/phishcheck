@@ -81,8 +81,8 @@ func TestDisplayNameObfuscated(t *testing.T) {
 	}
 }
 
-// TestAddedBrands: each brand added for #42 fires on an impersonation and stays
-// quiet on its own domains.
+// TestAddedBrands: each brand added for #42 and #51 fires on an impersonation
+// and stays quiet on its own domains.
 func TestAddedBrands(t *testing.T) {
 	for _, tt := range []struct {
 		name, from, domain, brand string // brand "" means no finding
@@ -111,6 +111,17 @@ func TestAddedBrands(t *testing.T) {
 		{"mercado pago itself", "Mercado Pago", "mercadopago.com.br", ""},
 		{"mercado pago in Argentina", "Mercado Pago", "mercadopago.com.ar", ""},
 		{"mercado pago from mercado livre", "Mercado Pago", "mercadolivre.com.br", ""},
+		{"detran", "Detran - Aviso Urgente", "evil.net", "detran"},
+		{"detran with a state", "DETRAN-SP Notifica", "hotmail.com", "detran"},
+		{"detran from no real domain", "Alerta Detran", "", "detran"},
+		{"detran from another gov.br domain", "Detran - Alerta", "cnhregular.gov.br", "detran"},
+		{"detran from a .com.br", "Detran", "detran.com.br", "detran"},
+		{"detran.gov.br has no state", "Detran", "detran.gov.br", "detran"},
+		{"detran itself", "Detran-SP", "detran.sp.gov.br", ""},
+		{"detran in another state", "DETRAN/DF", "detran.df.gov.br", ""},
+		{"detran in Goias", "Detran-GO", "goias.gov.br", ""},
+		{"receita federal", "Receita Federal - Tributos", "evil.net", "receitafederal"},
+		{"receita federal itself", "Receita Federal", "rfb.gov.br", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &email.Message{From: addr(tt.from, "a@"+tt.domain, tt.domain)}
@@ -443,5 +454,26 @@ func TestNameGapsAndJoins(t *testing.T) {
 				t.Errorf("got %v, want %v", got, want)
 			}
 		})
+	}
+}
+
+// TestDomainMatch: a * in a brand domain stands for exactly one label (#51).
+func TestDomainMatch(t *testing.T) {
+	for _, tt := range []struct {
+		pattern, registered string
+		want                bool
+	}{
+		{"rfb.gov.br", "rfb.gov.br", true},
+		{"rfb.gov.br", "xrfb.gov.br", false},
+		{"detran.*.gov.br", "detran.sp.gov.br", true},
+		{"detran.*.gov.br", "detran.gov.br", false},
+		{"detran.*.gov.br", "detran..gov.br", false},
+		{"detran.*.gov.br", "detran.a.b.gov.br", false},
+		{"detran.*.gov.br", "xdetran.sp.gov.br", false},
+		{"detran.*.gov.br", "detran.sp.gov.br.evil.net", false},
+	} {
+		if got := domainMatch(tt.pattern, tt.registered); got != tt.want {
+			t.Errorf("domainMatch(%q, %q) = %v, want %v", tt.pattern, tt.registered, got, tt.want)
+		}
 	}
 }
