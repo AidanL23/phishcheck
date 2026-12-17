@@ -149,7 +149,7 @@ func joinedBrands(name string) []Brand {
 	var letters strings.Builder // the name's letters and digits, nothing else
 	isBreak := map[int]bool{0: true}
 	dots := map[int]bool{} // offsets in letters where a dot was
-	var joins []int // offsets in letters where a filler or control was
+	var joins []int        // offsets in letters where a filler or control was
 	for _, r := range strings.ToLower(foldLookalikes(noHidden(marked))) {
 		if letterOrDigit(r) {
 			letters.WriteRune(r)
