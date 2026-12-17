@@ -239,18 +239,23 @@ func TestAnchorTextAtBlockTags(t *testing.T) {
 		"185.220. 101.4", "after 30s. How?"}
 	wantJoined := []string{"", "", "", "", "", "portal.acme-corp.com", "portal.acme-corp-x.com", "", "paypal.com",
 		"www.paypal.com/login", "", "", "185.220.101.4", ""}
+	// Glued has no gap at any block tag, as main read it; "" when it is
+	// Text or Joined.
+	wantGlued := []string{"this month.Read more", "Rated 3.9 stars", "line one.Read", "", "", "", "", "Your order has shipped.UPS tracking",
+		"", "", "Valable 48 heures.se connecter", "paypal.COM", "", "after 30s.How?"}
 	for name, html := range map[string]string{
 		"parsed":    body,
 		"tokenized": strings.Repeat("<div>", 600) + body,
 	} {
 		t.Run(name, func(t *testing.T) {
-			var got, joined []string
+			var got, joined, glued []string
 			for _, l := range parseHTML(t, html).Links {
 				got = append(got, l.Text)
 				joined = append(joined, l.Joined)
+				glued = append(glued, l.Glued)
 			}
-			if !slices.Equal(got, want) || !slices.Equal(joined, wantJoined) {
-				t.Errorf("texts = %q, want %q\njoined = %q, want %q", got, want, joined, wantJoined)
+			if !slices.Equal(got, want) || !slices.Equal(joined, wantJoined) || !slices.Equal(glued, wantGlued) {
+				t.Errorf("texts = %q, want %q\njoined = %q, want %q\nglued = %q, want %q", got, want, joined, wantJoined, glued, wantGlued)
 			}
 		})
 	}

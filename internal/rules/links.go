@@ -108,9 +108,9 @@ func domainWords(s string) iter.Seq[string] {
 	}
 }
 
-// maxTextDomains caps the words per anchor that name another site, which are
-// the slow ones to check. Real anchor text names one or two domains; a wall of
-// them is an attempt to slow the rules down. Words naming the link's own site
+// maxTextDomains caps the distinct words per anchor that name another site,
+// which are the slow ones to check. Real anchor text names one or two
+// domains; a wall of them is an attempt to slow the rules down. Words naming the link's own site
 // don't count, or 20 of them, hidden with CSS, would hide the one that matters.
 // More than 20 other sites is High even on a verified sender's own link, as on
 // main, so that padding can't hide a brand behind the cap either.
@@ -157,6 +157,11 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 				mismatch, brand, shown = true, jb, l.Joined
 			}
 		}
+		// Main's reading, with no gap at any block tag, counts for a
+		// brand's own domain only (see gluedBrand).
+		if l.Glued != "" && !brand && gluedBrand(l.Glued, sites) {
+			mismatch, brand, shown = true, true, l.Glued
+		}
 		if !mismatch {
 			continue
 		}
@@ -196,17 +201,19 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 		// is otherwise one word that ends in no real suffix (#44).
 		read += " " + strings.ToLower(visible(fillerSpaces.Replace(text)))
 	}
-	others := 0
+	// Words naming another site, each once: a repeat, or the same word in
+	// the second reading, says nothing new (review of PR #53).
+	var seen []string
 	for word := range domainWords(read) {
 		claimed, ok := claimedSite(word)
 		// Same site is legitimate: "www.paypal.com" linking to click.paypal.com.
-		if !ok || slices.Contains(sites, claimed) {
+		if !ok || slices.Contains(sites, claimed) || slices.Contains(seen, word) {
 			continue
 		}
-		if others == maxTextDomains {
+		if len(seen) == maxTextDomains {
 			return true, checkBrand
 		}
-		others++
+		seen = append(seen, word)
 		mismatch = true
 		if !checkBrand {
 			return true, false
@@ -221,6 +228,44 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 		}
 	}
 	return mismatch, false
+}
+
+// gluedBrand reports whether text, read with no gap at any block tag, names a
+// listed brand's own domain or one imitating it: one edit away or spelled with
+// lookalike letters. A brand's own TLD or name inside another domain doesn't
+// count here: "shipped.</div><div>UPS" and "PayPal.</div><div>Secure" are two
+// sentences, while "www.payp</div><div>al.com" is a split brand that main
+// caught (review of PR #53).
+func gluedBrand(text string, sites []string) bool {
+	others := 0
+	for word := range domainWords(strings.ToLower(visible(text))) {
+		claimed, ok := claimedSite(word)
+		if !ok || slices.Contains(sites, claimed) || sameBrand(claimed, sites[len(sites)-1]) {
+			continue
+		}
+		if others == maxTextDomains {
+			return false
+		}
+		others++
+		if brandDomain(claimed) {
+			return true
+		}
+		u := idnHost(claimed).unicode
+		if oneEditTarget(u) != "" {
+			return true
+		}
+		if folded := foldLookalikes(u); folded != u && brandDomain(folded) {
+			return true
+		}
+	}
+	return false
+}
+
+// brandDomain reports whether rd is in a listed brand's Domains.
+func brandDomain(rd string) bool {
+	return slices.ContainsFunc(brands, func(b Brand) bool {
+		return slices.ContainsFunc(b.Domains, func(d string) bool { return domainMatch(d, rd) })
+	})
 }
 
 // namesAnyBrand reports whether a domain in link text, whose registered domain

@@ -2,6 +2,7 @@ package rules
 
 import (
 	"context"
+	"fmt"
 	"math/rand"
 	"net/url"
 	"regexp"
@@ -288,12 +289,20 @@ func TestLinkTextSenderSite(t *testing.T) {
 				Text: strings.Repeat("a.acmeshop.com b.acmeshop.com ", maxTextDomains) + "www.paypal.com"}, high},
 		// Other sites past the cap are High, so they can't push a brand out
 		// of reach either (review of PR #53).
+		{"brand split anywhere, on the sender's own link", sender, pass,
+			email.Link{Href: "https://click.acmeshop.com/t/2", Host: "click.acmeshop.com", Source: email.SourceHTMLAnchor,
+				Text: "www.pay pal.com", Glued: "www.paypal.com"}, high},
+		// Each site counts once toward the cap: a filler reads the text
+		// twice, and repeats are no wall of sites (review of PR #53).
+		{"other sites up to the cap, with a filler", sender, pass,
+			email.Link{Href: "https://click.acmeshop.com/t/2", Host: "click.acmeshop.com", Source: email.SourceHTMLAnchor,
+				Text: strings.Repeat("site0.example.net ", 3*maxTextDomains) + otherSites(maxTextDomains) + "\u3164"}, low},
 		{"brand after the cap of other sites", sender, pass,
 			email.Link{Href: "https://click.acmeshop.com/t/2", Host: "click.acmeshop.com", Source: email.SourceHTMLAnchor,
-				Text: strings.Repeat("acmerewards.com ", maxTextDomains) + "www.paypal.com"}, high},
+				Text: otherSites(maxTextDomains) + " www.paypal.com"}, high},
 		{"other sites up to the cap", sender, pass,
 			email.Link{Href: "https://click.acmeshop.com/t/2", Host: "click.acmeshop.com", Source: email.SourceHTMLAnchor,
-				Text: strings.TrimSpace(strings.Repeat("acmerewards.com ", maxTextDomains))}, low},
+				Text: otherSites(maxTextDomains)}, low},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -349,6 +358,16 @@ func TestLinkTextJoinedAtBlockTags(t *testing.T) {
 		{"domain split after its dot", "a@evil.net", "",
 			`<a href="https://evil.net/x">www.acmebank.<div style="display:inline">com</div></a>`,
 			[]found{{high, `text="www.acmebank.com" href=https://evil.net/x`}}},
+		// Main's fully joined reading counts for a brand's own domain or a
+		// lookalike of one, wherever the split is (review of PR #53).
+		{"brand split inside a label", "a@evil.net", "",
+			`<a href="https://evil.net/t">www.payp<div style="display:inline">al.c</div><div style="display:inline">om</div></a>`,
+			[]found{{high, `text="www.paypal.com" href=https://evil.net/t`}}},
+		{"lookalike split inside a label", "a@evil.net", "",
+			`<a href="https://evil.net/t"><table><tr><td>payp</td><td>a1.com</td></tr></table></a>`,
+			[]found{{high, `text="paypa1.com" href=https://evil.net/t`}}},
+		{"sentence, then a brand's name as a TLD", "a@example.org", "",
+			`<a href="https://example.org/x"><div>Pay with PayPal.</div><div>Secure</div></a>`, nil},
 		{"address split after its dot", "a@evil.net", "",
 			`<a href="https://evil.net/x"><table><tr><td>185.220.</td><td>101.4</td></tr></table></a>`,
 			[]found{{high, `text="185.220.101.4" href=https://evil.net/x`}}},
@@ -506,4 +525,13 @@ func TestClaimedSiteSkipsShortIPs(t *testing.T) {
 	if accepted < 1000 {
 		t.Fatalf("only %d IP-shaped words tried", accepted)
 	}
+}
+
+// otherSites returns n distinct domains, none a listed brand's.
+func otherSites(n int) string {
+	var out []string
+	for i := range n {
+		out = append(out, fmt.Sprintf("site%d.example.net", i))
+	}
+	return strings.Join(out, " ")
 }

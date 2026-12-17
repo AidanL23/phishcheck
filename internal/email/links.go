@@ -345,7 +345,7 @@ func extractHTMLLinks(body string) (links []Link, text string, err error) {
 			continue
 		}
 		if l.Source == SourceHTMLAnchor {
-			l.Text, l.Joined = visibleText(n)
+			l.Text, l.Joined, l.Glued = visibleText(n)
 		}
 		links = append(links, l)
 	}
@@ -398,7 +398,7 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 
 	closeAnchor := func() {
 		if open >= 0 {
-			links[open].Text, links[open].Joined = readings(inside.String())
+			links[open].Text, links[open].Joined, links[open].Glued = readings(inside.String())
 			open = -1
 			inside.Reset()
 		}
@@ -458,9 +458,9 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 // or <br> usually starts a new line or cell on screen, so text gets a space
 // there: otherwise "month.</div><div>Read" reads as the domain month.read
 // (issue #50). But CSS can draw blocks inline, and table cells touch, so
-// joined is the reading without those spaces, or "" if it is the same. A
-// link nested inside n keeps its own text.
-func visibleText(n *html.Node) (text, joined string) {
+// joined and glued are readings without some or all of those spaces (see
+// readings). A link nested inside n keeps its own text.
+func visibleText(n *html.Node) (text, joined, glued string) {
 	var b strings.Builder
 	appendText(&b, n, false)
 	return readings(b.String())
@@ -475,12 +475,16 @@ const blockGap = '\x00'
 // starts with a dot or hyphen, or the last one ends with a hyphen. CSS can
 // draw "portal.acme</div><div>.com" on one line, but "shipped.</div><div>UPS"
 // and "month.</div><div>Read" are two sentences, not shipped.ups and
-// month.read (#50 and its review). joined is "" when it is text.
-func readings(raw string) (text, joined string) {
+// month.read (#50 and its review). glued has no gap at any block tag, as main
+// read anchor text, for "www.payp</div><div>al.com"; the rules trust it only
+// for a brand's own domain. joined is "" when it is text, and glued when it
+// is either.
+func readings(raw string) (text, joined, glued string) {
 	text = strings.Join(strings.Fields(strings.ReplaceAll(raw, string(blockGap), " ")), " ")
 	if !strings.ContainsRune(raw, blockGap) {
-		return text, ""
+		return text, "", ""
 	}
+	glued = strings.Join(strings.Fields(strings.ReplaceAll(raw, string(blockGap), "")), " ")
 	var b strings.Builder
 	gap := false // a blockGap since the last text written
 	for piece := range strings.SplitSeq(raw, string(blockGap)) {
@@ -513,7 +517,10 @@ func readings(raw string) (text, joined string) {
 	if joined == text {
 		joined = ""
 	}
-	return text, joined
+	if glued == text || glued == joined {
+		glued = ""
+	}
+	return text, joined, glued
 }
 
 // appendText writes the text under n to b, skipping <script> and <style>,
