@@ -155,11 +155,11 @@ Settings are environment variables (see `internal/config`). The one to know is `
 
 **Links** (read from the email, never fetched or resolved)
 
-A Safe Links or ClickTime link is judged by where it sends the click, not by the gateway's domain. Hosts are read as a browser reads them, so fullwidth letters, ideographic full stops and invisible characters don't disguise a domain. Link text is read as a person reads it: only a four-part address such as `185.220.101.4` counts as an IP, so prices like `15.50` don't, and text on separate lines or in separate cells isn't joined into one word.
+A Safe Links or ClickTime link is judged by where it sends the click, not by the gateway's domain. Hosts are read as a browser reads them, so fullwidth letters, ideographic full stops and invisible characters don't disguise a domain. Link text is read as a person reads it: only a four-part address such as `185.220.101.4` counts as an IP, so prices like `15.50` don't, and text on separate lines or in separate cells isn't joined into one word, unless the joined word names a listed brand: CSS can draw those lines side by side.
 
 | Rule | Severity | Fires when |
 |---|---|---|
-| `LINK_TEXT_MISMATCH` | High | The link text names one site and the link goes to another. It is Info instead when the link goes to the From domain, a trusted header says `dmarc=pass`, and the text names no listed brand: marketing mail sends clicks through its own tracker while the text names a related site |
+| `LINK_TEXT_MISMATCH` | High | The link text names one site and the link goes to another. It is Low instead when the link goes to the From domain, a trusted header says `dmarc=pass` for that domain, and the text names no listed brand: marketing mail sends clicks through its own tracker while the text names a related site |
 | `URL_IP_HOST` | High | The host is an IP address, including decimal, hex, octal and short forms |
 | `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's, as in `paypa1.com`, or spells a brand's domain with letters from another alphabet, as in `pаypаl.com`. Short names and crypto.com are skipped in the one-character comparison: they have too many honest neighbors |
 | `URL_CREDENTIALS_IN_URL` | Medium | There is a username before `@` |
@@ -174,7 +174,7 @@ A Safe Links or ClickTime link is judged by where it sends the click, not by the
 | `SENDER_DOMAIN_NXDOMAIN` | High | MX, address and TXT lookups all come back "not found" |
 | `SENDER_DOMAIN_NO_MX` | Medium or High | No MX record (High if there is no address record either) |
 
-Companies often send from a subdomain such as `news.example.com` that has no records of its own. Attackers do the same with random subdomains of a domain they own, and DNS can't tell the two apart. So `SENDER_DOMAIN_NXDOMAIN` and `SENDER_DOMAIN_NO_MX` are dropped for a From subdomain only when a trusted Authentication-Results header says DMARC passed and the registered domain (`example.com`) has an MX record.
+Companies often send from a subdomain such as `news.example.com` that has no records of its own. Attackers do the same with random subdomains of a domain they own, and DNS can't tell the two apart. So `SENDER_DOMAIN_NXDOMAIN` and `SENDER_DOMAIN_NO_MX` are dropped for a From subdomain only when a trusted Authentication-Results header says DMARC passed for that From domain and the registered domain (`example.com`) has an MX record.
 | `SENDER_DOMAIN_NO_SPF` | Medium | No `v=spf1` TXT record |
 | `DNS_LOOKUP_FAILED` | Info | A domain could not be fully checked; never scored |
 
@@ -211,7 +211,7 @@ Companies often send from a subdomain such as `news.example.com` that has no rec
 | Low | 5 |
 | Info | 0 |
 
-`ATTACHMENT_DOUBLE_EXTENSION` and `SENDER_DOMAIN_NXDOMAIN` are worth 30. `AUTH_DMARC_FAIL`, `DISPLAY_NAME_EMBEDDED_ADDRESS`, `LINK_TEXT_MISMATCH` and `URL_LOOKALIKE_DOMAIN` are worth 25. One rule adds at most twice its weight.
+`ATTACHMENT_DOUBLE_EXTENSION` and `SENDER_DOMAIN_NXDOMAIN` are worth 30. `AUTH_DMARC_FAIL`, `DISPLAY_NAME_EMBEDDED_ADDRESS`, `LINK_TEXT_MISMATCH` and `URL_LOOKALIKE_DOMAIN` are worth 25; a Low `LINK_TEXT_MISMATCH` is worth 5. One rule adds at most twice its weight.
 
 | Score | Verdict |
 |---|---|
@@ -264,7 +264,7 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer covers.
 - **Some rules over-report.** Links rewritten by Proofpoint URL Defense still trigger `LINK_TEXT_MISMATCH`; Outlook Safe Links and Symantec ClickTime links are unwrapped first. Details on the link and rule gaps are in the [Day 4 review](docs/review/2026-12-04-day4.md).
 - **Many phishing emails score `CLEAN`.** 39% of phishing_pot did (see Testing). Known gaps include brands outside the list of 24 and senders with no TLD (`SENDER_DOMAIN_NO_TLD` is Low, so alone it still scores `CLEAN`); see the open GitHub issues.
 - **Some legitimate mail is flagged.** 4 of 113 legitimate emails were (see Testing). Two came from sender subdomains with no DNS records, in mail whose trusted header gave no DMARC result, so the subdomain exception didn't apply. One went through Amazon SES, whose click tracker (`awstrack.me`) isn't unwrapped. One was a shop mailing from a Gmail address through a mailing service, which fails DMARC. The sample is one person's inbox, so other mail will differ.
-- **A DMARC-passing sender can mislabel its own links.** When a link goes to the From domain and DMARC passes, `LINK_TEXT_MISMATCH` is only Info unless its text names a listed brand. An attacker who owns a domain, or sends through a platform that passes DMARC, can show a brand outside the list, such as Spotify, without the High finding.
+- **A DMARC-passing sender can mislabel its own links.** When a link goes to the From domain and DMARC passes, `LINK_TEXT_MISMATCH` is only Low (5 points) unless its text names a listed brand. An attacker who owns a domain, or sends through a platform that passes DMARC, can show a brand outside the list, such as Spotify, and get 5 points instead of 25.
 - **Message wording is not analyzed.** A text-only scam such as invoice or payroll fraud can score `CLEAN`.
 - **Health checks are shallow.** The API reports healthy even if Redis goes away after startup, and the workers have no health check.
 - **The DNS rules trust the resolver.** If the worker's resolver answers "not found" for every name, every email gets `SENDER_DOMAIN_NXDOMAIN`. A legitimate sender whose domain has no MX or address record scores 20 on its own, which is `SUSPICIOUS`, unless the exception for subdomains above applies. A domain whose name servers drop queries gets only an Info note, so it avoids these findings. The lookups hit real DNS, so `make e2e` needs network access.
