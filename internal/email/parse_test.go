@@ -238,3 +238,46 @@ func TestParseReplyToDroppedNoteComesFirst(t *testing.T) {
 		t.Errorf("parse errors start %q; want the dropped note first, then the rest", m.ParseErrors[:min(3, len(m.ParseErrors))])
 	}
 }
+
+// TestParseReturnPath: the topmost Return-Path is the one the delivering
+// server wrote. The null sender <> and a missing header give nil; a header
+// that doesn't parse is a ParseError, as for From (#18).
+func TestParseReturnPath(t *testing.T) {
+	for _, tt := range []struct {
+		name, headers   string
+		address, domain string // "" address with nil want means no ReturnPath
+		wantNil         bool
+		wantErr         string
+	}{
+		{"plain", "Return-Path: <bounce@em.Example.NET>", "bounce@em.Example.NET", "example.net", false, ""},
+		{"topmost wins", "Return-Path: <a@first.example>\nReturn-Path: <b@second.example>", "a@first.example", "first.example", false, ""},
+		{"null sender", "Return-Path: <>", "", "", true, ""},
+		{"null sender with spaces", "Return-Path:  <> ", "", "", true, ""},
+		{"missing", "", "", "", true, ""},
+		{"unparseable", "Return-Path: not an address", "", "", false, "Return-Path: "},
+		{"no registered domain", "Return-Path: <root@localhost>", "root@localhost", "", false, "Return-Path: root@localhost: "},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := Parse([]byte("From: a@example.org\n"+tt.headers+"\n\nbody\n"), Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantNil {
+				if m.ReturnPath != nil {
+					t.Fatalf("ReturnPath = %+v, want nil", m.ReturnPath)
+				}
+				return
+			}
+			if m.ReturnPath == nil {
+				t.Fatal("ReturnPath is nil")
+			}
+			if m.ReturnPath.Address != tt.address || m.ReturnPath.RegisteredDomain != tt.domain {
+				t.Errorf("ReturnPath = %+v, want address %q, registered domain %q", m.ReturnPath, tt.address, tt.domain)
+			}
+			hasErr := slices.ContainsFunc(m.ParseErrors, func(e string) bool { return tt.wantErr != "" && strings.HasPrefix(e, tt.wantErr) })
+			if (tt.wantErr != "") != hasErr || (tt.wantErr == "" && len(m.ParseErrors) != 0) {
+				t.Errorf("ParseErrors = %q, want one starting %q", m.ParseErrors, tt.wantErr)
+			}
+		})
+	}
+}

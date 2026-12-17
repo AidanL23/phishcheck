@@ -7,6 +7,7 @@ package email
 type Message struct {
 	From        *Address      // nil if there is no From header
 	ReplyTo     []*Address    // empty if there is no Reply-To header
+	ReturnPath  *Address      // the topmost Return-Path; nil if there is none or it is the null <>
 	Subject     string        // encoded-words decoded
 	Received    []ReceivedHop // header order: index 0 is the most recent hop
 	AuthResults []AuthResult  // one per Authentication-Results header, header order
@@ -18,7 +19,7 @@ type Message struct {
 	RawSHA256   string        // hex SHA-256 of the exact bytes submitted
 }
 
-// Address is one parsed mailbox from From or Reply-To.
+// Address is one parsed mailbox from From, Reply-To or Return-Path.
 type Address struct {
 	Name             string // display name, decoded; stays encoded if quoted with an unknown charset; empty if none
 	StdName          string // the name as net/mail decodes it; differs only if the encoding is malformed
@@ -76,6 +77,9 @@ func (m *Message) stringFields() []*string {
 	ps := []*string{&m.Subject, &m.RawSHA256}
 	if m.From != nil {
 		ps = append(ps, m.From.stringFields()...)
+	}
+	if m.ReturnPath != nil {
+		ps = append(ps, m.ReturnPath.stringFields()...)
 	}
 	for _, a := range m.ReplyTo {
 		if a != nil { // the slice holds pointers, so a nil entry is possible

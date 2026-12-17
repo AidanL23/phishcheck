@@ -21,7 +21,7 @@ var addrParser = mail.AddressParser{
 	WordDecoder: &mime.WordDecoder{CharsetReader: charset.NewReaderLabel},
 }
 
-// parseAddresses fills From and ReplyTo from the raw headers. Decoding first
+// parseAddresses fills From, ReplyTo and ReturnPath from the raw headers. Decoding first
 // could turn an encoded name into "Smith, John" and split it at the comma.
 func parseAddresses(m *Message, h textproto.MIMEHeader) {
 	froms := h.Values("From")
@@ -33,13 +33,18 @@ func parseAddresses(m *Message, h textproto.MIMEHeader) {
 		m.addParseError("From: %d From headers, using the first", len(froms))
 	}
 	if len(froms) > 0 {
-		m.From = parseFrom(m, froms[0])
+		m.From = parseFrom(m, "From", froms[0])
 	}
 
 	// Every Reply-To header, so a second one can't hide an address.
 	lim := newReplyToLimit(m.From)
 	for _, raw := range h.Values("Reply-To") {
 		m.ReplyTo = append(m.ReplyTo, parseReplyTo(m, raw, lim)...)
+	}
+	// The topmost Return-Path is the one the delivering server wrote; any
+	// below it came with the message. "<>" is the null sender of a bounce.
+	if rps := h.Values("Return-Path"); len(rps) > 0 && strings.TrimSpace(rps[0]) != "<>" {
+		m.ReturnPath = parseFrom(m, "Return-Path", rps[0])
 	}
 	if lim.dropped > 0 {
 		// First, so the per-address errors before it can't push it past
@@ -130,13 +135,14 @@ func dnsName(domain string) string {
 	return domain
 }
 
-// parseFrom never returns nil, so a bad header still reaches the report.
-func parseFrom(m *Message, raw string) *Address {
+// parseFrom parses a header that holds one mailbox: From or Return-Path. It
+// never returns nil, so a bad header still reaches the report.
+func parseFrom(m *Message, field, raw string) *Address {
 	a, err := addrParser.Parse(raw)
 	if err != nil {
-		return recoverAddress(m, "From", raw, err)
+		return recoverAddress(m, field, raw, err)
 	}
-	return newAddress(m, "From", raw, a)
+	return newAddress(m, field, raw, a)
 }
 
 // parseReplyTo parses one Reply-To value, which may list several mailboxes,
