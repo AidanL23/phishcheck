@@ -65,7 +65,15 @@ func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) [
 	fires := len(otherDomains(name, own)) > 0
 	if !fires && m.From.Name != name {
 		name = shortened(m.From.Name)
-		fires = slices.ContainsFunc(otherDomains(name, own), func(d string) bool { return !gluedToOwn(d, own) })
+		// Decoding drops the space between two encoded-words, so a quoted
+		// "jane@x.com" "Acme.Inc" reads as an address at x.comAcme.Inc, and
+		// .inc is a real TLD. A domain that holds own only because of that
+		// doesn't count (#44); "support@paypal" ".com" still does.
+		spaced := otherDomains(shortened(email.SpacedName(m.From.StdName)), own)
+		fires = slices.ContainsFunc(otherDomains(name, own), func(d string) bool {
+			joinedToOwn := strings.Contains("."+d, "."+own) && !slices.Contains(spaced, d)
+			return !gluedToOwn(d, own) && !joinedToOwn
+		})
 	}
 	if !fires {
 		return nil
@@ -83,7 +91,8 @@ func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) [
 func otherDomains(name, own string) []string {
 	var out []string
 	// visible() first, so "john＠paypal.com" (fullwidth @) still matches.
-	for _, match := range embeddedDomain.FindAllStringSubmatch(strings.ToLower(visible(name)), -1) {
+	// Fillers as spaces: "jane@x.com\u3164Smith" is the sender's own address.
+	for _, match := range embeddedDomain.FindAllStringSubmatch(strings.ToLower(visible(fillerSpaces.Replace(name))), -1) {
 		claimed, err := email.RegisteredDomain(match[1])
 		if err != nil {
 			claimed = match[1] // not a registrable domain; compare it as written
@@ -221,6 +230,11 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 		}
 	}
 	add(m.From.StdName, brandsInName(m.From.StdName))
+	if m.From.Name != m.From.StdName {
+		// The decoded name too: in quotes, StdName is still encoded, and an
+		// unassigned character such as U+2065 is a word gap only here (#44).
+		add(m.From.Name, brandsInName(m.From.Name))
+	}
 	for _, name := range nameReadings(m.From) {
 		add(name, disguisedBrands(name))
 	}

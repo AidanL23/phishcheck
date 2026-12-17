@@ -90,7 +90,13 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 		}
 		// visible() first, so "ｐａｙｐａｌ．ｃｏｍ" (fullwidth) and
 		// "pay\u200bpal.com" (zero-width space) read as the reader sees them.
-		for _, word := range domainInText.FindAllString(strings.ToLower(visible(l.Text)), maxTextDomains) {
+		text := strings.ToLower(visible(l.Text))
+		if strings.ContainsAny(l.Text, fillers) {
+			// Also with fillers as the gaps they draw: "paypal.com\u3164Login"
+			// is otherwise one word that ends in no real suffix (#44).
+			text += " " + strings.ToLower(visible(fillerSpaces.Replace(l.Text)))
+		}
+		for _, word := range domainInText.FindAllString(text, maxTextDomains) {
 			claimed, ok := claimedSite(word)
 			// Same site is legitimate: "www.paypal.com" linking to click.paypal.com.
 			if !ok || slices.Contains(sites, claimed) {

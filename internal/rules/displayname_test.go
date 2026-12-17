@@ -2,6 +2,7 @@ package rules
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -385,5 +386,62 @@ func TestDisguisedNameIsSuspicious(t *testing.T) {
 	all := append(obfuscated, displayNameBrandMismatch{}.Check(context.Background(), m)...)
 	if got := Score(all); got.Total != suspiciousAt {
 		t.Errorf("score = %d, want %d (SUSPICIOUS) from %+v", got.Total, suspiciousAt, all)
+	}
+}
+
+// TestNameGapsAndJoins: the gaps a reader sees in a name, and the characters
+// that join or end a word, for the sender rules (#44). Each From goes
+// through email.Parse, so quoted encoded names are read as a client shows them.
+func TestNameGapsAndJoins(t *testing.T) {
+	const brand, obfuscated, embedded = "DISPLAY_NAME_BRAND_MISMATCH", "DISPLAY_NAME_OBFUSCATED", "DISPLAY_NAME_EMBEDDED_ADDRESS"
+	for _, tt := range []struct {
+		name, from string
+		want       []string
+	}{
+		{"filler after the sender's own address", "\"jane@x.com\u3164Smith\" <jane@x.com>", []string{obfuscated}},
+		{"filler after another address", "\"john@example.com\u3164Smith\" <jane@x.com>", []string{embedded, obfuscated}},
+		{"unassigned Windows-1252 code in a brand", "Pay\u0081Pal <a@evil.net>", []string{brand, obfuscated}},
+		{"Windows-1252 apostrophe", "Dick\u0092s Sporting Goods <a@dicks.com>", nil},
+		{"two fillers in a brand", "Wells\u3164Far\u3164go <a@evil.net>", []string{brand, obfuscated}},
+		{"superscript TM", "PayPal\u1d40\u1d39 <a@evil.net>", []string{brand}},
+		{"letter-class apostrophe", "P\u0430ypal\u02bcs Support <a@evil.net>", []string{brand, obfuscated}},
+		{"letter-class apostrophe in a name", "O\u02bcBrien <a@example.org>", nil},
+		{"brand against Chinese", "P\u0430yPal\u5b98\u65b9 <a@evil.net>", []string{brand, obfuscated}},
+		{"brand against Japanese", "Amazon\u30ab\u30b9 <a@evil.net>", []string{brand}},
+		{"Chinese before a brand", "\u5b98\u65b9PayPal <a@evil.net>", []string{brand}},
+		{"small palochka as an l", "\u04cfCloud <a@evil.net>", []string{brand, obfuscated}},
+		{"small palochka as an i", "L\u04cfnkedIn <a@evil.net>", []string{brand, obfuscated}},
+		{"control in a brand, control after it", "\"=?UTF-8?Q?Pay=00Pal=01Support?=\" <a@evil.net>", []string{brand, obfuscated}},
+		{"filler in a brand, control after it", "\"=?UTF-8?Q?Pay=E3=85=A4Pal=01Support?=\" <a@evil.net>", []string{brand, obfuscated}},
+		{"real spaces never join a brand", "\"=?UTF-8?Q?Linked_In=E3=85=A4Group?=\" <a@example.org>", []string{obfuscated}},
+		{"own address, then an encoded word", "\"=?UTF-8?Q?jane@x.com?= =?UTF-8?Q?Acme.Inc?=\" <jane@x.com>", nil},
+		{"own address, then letters of a real TLD", "\"=?UTF-8?Q?jane@x.co?= =?UTF-8?Q?Mpany?=\" <jane@x.co>", nil},
+		{"another address split across words", "\"=?UTF-8?Q?support@example?= =?UTF-8?Q?.com?=\" <a@evil.net>", []string{embedded}},
+		{"unassigned character, quoted and encoded", "\"=?UTF-8?B?UGF5UGFs4oGlU3VwcG9ydA==?=\" <a@evil.net>", []string{brand, obfuscated}},
+		{"noncharacter, quoted and encoded", "\"=?UTF-8?B?UGF5UGFs77+wU3VwcG9ydA==?=\" <a@evil.net>", []string{brand, obfuscated}},
+		{"unassigned tag, quoted and encoded", "\"=?UTF-8?B?UGF5UGFs86CCgFN1cHBvcnQ=?=\" <a@evil.net>", []string{brand, obfuscated}},
+		{"Cyrillic name and a circled R", "\u041c\u0422\u0421\u24c7 <a@mts.ru>", nil},
+		{"Cyrillic name and a circled M", "\u041c\u0422\u0421\u24c2 <a@mts.ru>", nil},
+		{"Cyrillic name and a TEL sign", "\u041c\u0422\u0421\u2121 <a@mts.ru>", nil},
+		{"Cyrillic name and a MHz sign", "\u041c\u0422\u0421\u3392 <a@mts.ru>", nil},
+		{"circled letter next to a disguised word", "\u24c5\u0430ypal <a@evil.net>", []string{brand, obfuscated}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := email.Parse([]byte("From: "+tt.from+"\r\n\r\nhi\r\n"), email.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range []Rule{displayNameBrandMismatch{}, displayNameEmbeddedAddress{}, displayNameObfuscated{}} {
+				if len(r.Check(context.Background(), m)) > 0 {
+					got = append(got, r.ID())
+				}
+			}
+			slices.Sort(got)
+			want := slices.Sorted(slices.Values(tt.want))
+			if !slices.Equal(got, want) {
+				t.Errorf("got %v, want %v", got, want)
+			}
+		})
 	}
 }
