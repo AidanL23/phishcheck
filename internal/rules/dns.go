@@ -103,11 +103,15 @@ func senderDomains(m *email.Message) (out []sender, dropped bool) {
 // checkDomain checks one sender domain. Large senders mail from subdomains
 // such as marketing.example.com that have no records of their own, while the
 // organization receives mail at example.com (issue #49). Attackers do the
-// same with random subdomains of a domain they own, and DNS can't tell the
-// two apart. A trusted DMARC pass can: the From domain's owner authorized
-// this mail. So for a From subdomain with a DMARC pass, the registered
-// domain's MX is asked too, and if it has one, NO_MX and NXDOMAIN are
-// dropped. This only removes findings: checkName runs unchanged.
+// same with random subdomains of a domain they own, and neither DNS nor DMARC
+// can tell the two apart: whoever owns example.com passes DMARC for every
+// subdomain of it. What a trusted pass does show is that the mail comes from
+// the owner of the registered domain, who could have sent from that domain
+// itself and never had these findings. So for a From subdomain with a DMARC
+// pass, the registered domain's MX is asked too, and if it has one, NO_MX
+// and NXDOMAIN are dropped. The pass must be for this From domain, as
+// trustedDMARCPass checks. This only removes findings: checkName runs
+// unchanged.
 func (r senderDomain) checkDomain(ctx context.Context, s sender, dmarcPass bool) []Finding {
 	out := r.checkName(ctx, s)
 	// DMARC covers only the From domain. Reply-To shares it only when it

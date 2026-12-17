@@ -131,7 +131,7 @@ go run ./cmd/phishcheck submit samples/synthetic/clean.eml --wait   # terminal 3
 
 Stop the `go run` processes with Ctrl+C, then `docker compose -f deploy/docker-compose.yml up -d` brings back the full stack.
 
-Settings are environment variables (see `internal/config`). The one to know is `PHISHCHECK_TRUSTED_AUTHSERV`, the authserv-id your receiving mail server writes. The Compose file does not pass it to the workers yet, so the `AUTH_*_FAIL` rules only work with the `go run` loop.
+Settings are environment variables (see `internal/config`). The one to know is `PHISHCHECK_TRUSTED_AUTHSERV`, the authserv-id your receiving mail server writes. `PHISHCHECK_DNS_TIMEOUT` (default 3s) applies to each DNS lookup; an email can need 10 one after another, so the worker refuses 5s or more, which would not fit in the 50 s job timeout. The Compose file does not pass it to the workers yet, so the `AUTH_*_FAIL` rules only work with the `go run` loop.
 
 ## What it checks
 
@@ -174,7 +174,7 @@ A Safe Links or ClickTime link is judged by where it sends the click, not by the
 | `SENDER_DOMAIN_NXDOMAIN` | High | MX, address and TXT lookups all come back "not found" |
 | `SENDER_DOMAIN_NO_MX` | Medium or High | No MX record (High if there is no address record either) |
 
-Companies often send from a subdomain such as `news.example.com` that has no records of its own. Attackers do the same with random subdomains of a domain they own, and DNS can't tell the two apart. So `SENDER_DOMAIN_NXDOMAIN` and `SENDER_DOMAIN_NO_MX` are dropped for a From subdomain only when a trusted Authentication-Results header says DMARC passed for that From domain and the registered domain (`example.com`) has an MX record.
+Companies often send from a subdomain such as `news.example.com` that has no records of its own. Attackers do the same with random subdomains of a domain they own, and neither DNS nor DMARC can tell the two apart: whoever owns `example.com` passes DMARC for all its subdomains. But that owner could send from `example.com` itself and never get these findings, so dropping them gives an attacker nothing new. `SENDER_DOMAIN_NXDOMAIN` and `SENDER_DOMAIN_NO_MX` are dropped for a From subdomain only when a trusted Authentication-Results header says DMARC passed for that From domain and the registered domain (`example.com`) has an MX record.
 | `SENDER_DOMAIN_NO_SPF` | Medium | No `v=spf1` TXT record |
 | `DNS_LOOKUP_FAILED` | Info | A domain could not be fully checked; never scored |
 
