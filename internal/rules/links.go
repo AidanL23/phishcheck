@@ -73,6 +73,16 @@ const maxTextDomains = 20
 
 func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
+	// Marketing mail goes through the sender's own click tracker, with text
+	// naming a related site: a rewards site, the card's issuing bank. When
+	// the click lands on the From domain and DMARC proves the sender owns
+	// it, the mismatch is reported as INFO, unless the text names a listed
+	// brand. Attackers pass DMARC for their own domains too, so a brand
+	// lure stays HIGH (#52).
+	senderSite := ""
+	if m.From != nil && trustedDMARCPass(m) {
+		senderSite = m.From.RegisteredDomain // "" when unknown, so it never matches
+	}
 	for _, l := range m.Links {
 		// Text is set only for <a>. No Host means mailto:, cid:, relative or
 		// unparseable: there's no real site to compare against.
@@ -96,29 +106,68 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 			// is otherwise one word that ends in no real suffix (#44).
 			text += " " + strings.ToLower(visible(fillerSpaces.Replace(l.Text)))
 		}
+		// The last site is where the click lands: the destination when wrapped.
+		ownSite := senderSite != "" && sites[len(sites)-1] == senderSite
+		mismatch, brand := false, false
 		for _, word := range domainInText.FindAllString(text, maxTextDomains) {
 			claimed, ok := claimedSite(word)
 			// Same site is legitimate: "www.paypal.com" linking to click.paypal.com.
 			if !ok || slices.Contains(sites, claimed) {
 				continue
 			}
-			// %q, as in fromEvidence, so a hidden character in the text shows
-			// as \u200b instead of hiding the trick. Clipped: text can be long.
-			evidence := fmt.Sprintf("text=%s href=%s", quoteClip(l.Text), email.Clip(l.Href, maxTargetBytes))
-			if wrapped {
-				// Show both: the gateway link as sent and where it really goes.
-				evidence += fmt.Sprintf(" (unwrapped: %s)", email.Clip(target, email.MaxURLBytes))
+			mismatch = true
+			if !ownSite {
+				break // one finding per link; a second domain wouldn't change the verdict
 			}
-			out = append(out, Finding{
-				RuleID:      r.ID(),
-				Severity:    pb.Severity_SEVERITY_HIGH,
-				Description: "Link text shows one site, but the link goes to a different one",
-				Evidence:    evidence,
-			})
-			break // one finding per link; a second domain wouldn't change the verdict
+			// On the sender's own site, any brand in the text keeps it HIGH.
+			if namesAnyBrand(strings.TrimSuffix(word, "."), claimed) {
+				brand = true
+				break
+			}
 		}
+		if !mismatch {
+			continue
+		}
+		// %q, as in fromEvidence, so a hidden character in the text shows
+		// as \u200b instead of hiding the trick. Clipped: text can be long.
+		evidence := fmt.Sprintf("text=%s href=%s", quoteClip(l.Text), email.Clip(l.Href, maxTargetBytes))
+		if wrapped {
+			// Show both: the gateway link as sent and where it really goes.
+			evidence += fmt.Sprintf(" (unwrapped: %s)", email.Clip(target, email.MaxURLBytes))
+		}
+		f := Finding{
+			RuleID:      r.ID(),
+			Severity:    pb.Severity_SEVERITY_HIGH,
+			Description: "Link text shows one site, but the link goes to a different one",
+			Evidence:    evidence,
+		}
+		if ownSite && !brand {
+			f.Severity = pb.Severity_SEVERITY_INFO
+			f.Description = "Link text shows another site, but the link goes to the sender's own DMARC-verified domain"
+		}
+		out = append(out, f)
 	}
 	return out
+}
+
+// namesAnyBrand reports whether a domain in link text, whose registered domain
+// is rd, is or imitates a listed brand's: the brand's own, one edit away,
+// spelled with lookalike letters, or carrying its name (paypal-secure.com).
+// The same tests URL_LOOKALIKE_DOMAIN and URL_BRAND_IN_UNRELATED_DOMAIN apply
+// to a link's host.
+func namesAnyBrand(host, rd string) bool {
+	if ownedByAnyBrand(rd) || oneEditTarget(rd) != "" {
+		return true
+	}
+	if folded := foldLookalikes(rd); folded != rd && ownedByAnyBrand(folded) {
+		return true
+	}
+	for _, b := range brands {
+		if namesBrand(host, rd, b) {
+			return true
+		}
+	}
+	return false
 }
 
 // siteOf returns what to compare a link's host on: the IP for an IP host

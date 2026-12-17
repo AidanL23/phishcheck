@@ -212,6 +212,60 @@ func TestLinkRules(t *testing.T) {
 	}
 }
 
+// TestLinkTextSenderSite covers the #52 exception: a link to the sender's own
+// DMARC-verified domain, whose text names another site, is INFO unless the
+// text names a listed brand. Every case is HIGH without the exception.
+func TestLinkTextSenderSite(t *testing.T) {
+	if !ownedByAnyBrand("paypal.com") {
+		t.Fatal(`these cases assume brands.go lists paypal.com`)
+	}
+	const tracker = "https://click.acmeshop.com/t/1"
+	tracked := func(text string) email.Link {
+		return email.Link{Href: tracker, Host: "click.acmeshop.com", Text: text, Source: email.SourceHTMLAnchor}
+	}
+	safeLinks := "https://nam02.safelinks.protection.outlook.com/?url=" + url.QueryEscape(tracker) + "&data=05"
+	evidence := func(text string) string { return `text="` + text + `" href=` + tracker }
+	sender := addr("Shop", "news@mail.acmeshop.com", "acmeshop.com")
+
+	tests := []struct {
+		name string
+		from *email.Address
+		auth []email.AuthResult
+		link email.Link
+		want pb.Severity
+	}{
+		{"own tracker, related site", sender, trustedAR("pass"), tracked("acmerewards.com"), pb.Severity_SEVERITY_INFO},
+		{"own tracker, two related sites", sender, trustedAR("pass"), tracked("acmerewards.com and cardbank.net"), pb.Severity_SEVERITY_INFO},
+		{"wrapped, destination is own site", sender, trustedAR("pass"),
+			email.Link{Href: safeLinks, Host: "nam02.safelinks.protection.outlook.com", Text: "acmerewards.com", Source: email.SourceHTMLAnchor},
+			pb.Severity_SEVERITY_INFO},
+		{"no Authentication-Results", sender, nil, tracked("acmerewards.com"), high},
+		{"untrusted dmarc=pass", sender, []email.AuthResult{{AuthservID: "mx.evil.net", DMARC: "pass"}}, tracked("acmerewards.com"), high},
+		{"trusted dmarc=fail", sender, trustedAR("fail"), tracked("acmerewards.com"), high},
+		{"no From", nil, trustedAR("pass"), tracked("acmerewards.com"), high},
+		{"From domain unknown", addr("", "news@[192.0.2.1]", ""), trustedAR("pass"), tracked("acmerewards.com"), high},
+		{"link goes to another site", addr("", "news@other.com", "other.com"), trustedAR("pass"), tracked("acmerewards.com"), high},
+		{"brand's own domain", sender, trustedAR("pass"), tracked("paypal.com"), high},
+		{"one edit from a brand", sender, trustedAR("pass"), tracked("paypa1.com"), high},
+		{"brand in lookalike letters", sender, trustedAR("pass"), tracked("p\u0430yp\u0430l.com"), high},
+		{"brand name in the host", sender, trustedAR("pass"), tracked("paypal-secure.net"), high},
+		{"brand after a related site", sender, trustedAR("pass"), tracked("acmerewards.com or paypal.com"), high},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &email.Message{From: tc.from, AuthResults: tc.auth, Links: []email.Link{tc.link}}
+			got := linkTextMismatch{}.Check(context.Background(), m)
+			if len(got) != 1 || got[0].Severity != tc.want {
+				t.Fatalf("got %+v, want one finding of severity %v", got, tc.want)
+			}
+			// Only the severity changes: the evidence is the same either way.
+			if tc.link.Href == tracker && got[0].Evidence != evidence(tc.link.Text) {
+				t.Errorf("evidence %q, want %q", got[0].Evidence, evidence(tc.link.Text))
+			}
+		})
+	}
+}
+
 // TestAttachmentRules runs all three attachment rules against one Attachment.
 func TestAttachmentRules(t *testing.T) {
 	const ctype = "application/octet-stream"
