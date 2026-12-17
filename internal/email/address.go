@@ -190,7 +190,14 @@ func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
 // Thunderbird does: a word that fails stays as written and the others are
 // still decoded, so one bad word can't hide the name (#43). Whitespace
 // between two encoded-words is dropped (RFC 2047 §6.2), even if one failed.
-func decodeName(s string) string {
+func decodeName(s string) string { return decodeWords(s, false) }
+
+// SpacedName decodes s as decodeName does, but keeps the whitespace between
+// encoded-words. The rules use it to tell "jane@x.com" "Acme.Inc" from one
+// address at x.comAcme.Inc (#44).
+func SpacedName(s string) string { return decodeWords(s, true) }
+
+func decodeWords(s string, keepSpaces bool) string {
 	var b strings.Builder
 	afterWord := false // the last thing written was an encoded-word
 	for {
@@ -205,7 +212,7 @@ func decodeName(s string) string {
 			afterWord = false
 			continue
 		}
-		if !afterWord || strings.TrimLeft(s[:i], " \t\r\n") != "" {
+		if keepSpaces || !afterWord || strings.TrimLeft(s[:i], " \t\r\n") != "" {
 			b.WriteString(s[:i])
 		}
 		b.WriteString(decodeWord(s[i : i+n]))
