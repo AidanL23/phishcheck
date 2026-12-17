@@ -436,6 +436,19 @@ func TestNameGapsAndJoins(t *testing.T) {
 		{"Cyrillic name and a TEL sign", "\u041c\u0422\u0421\u2121 <a@mts.ru>", nil},
 		{"Cyrillic name and a MHz sign", "\u041c\u0422\u0421\u3392 <a@mts.ru>", nil},
 		{"circled letter next to a disguised word", "\u24c5\u0430ypal <a@evil.net>", []string{brand, obfuscated}},
+		// Review of #44: circled letters inside a Cyrillic disguise are letters.
+		{"circled letters among Cyrillic lookalikes", "=?UTF-8?Q?=E2=93=85=D0=B0=D1=83=E2=93=85=D0=B0=E2=93=81?= <a@evil.com>", []string{brand, obfuscated}},
+		// UTF-8 labeled ISO-8859-1 puts unassigned1252 characters after Ã or Ñ.
+		{"UTF-8 name labeled ISO-8859-1", "=?ISO-8859-1?Q?=C3=8Dcaro_Silva?= <a@example.org>", nil},
+		{"UTF-8 Cyrillic name labeled ISO-8859-1", "=?ISO-8859-1?Q?=D0=90=D0=BB=D0=B5=D0=BA=D1=81=D0=B0=D0=BD=D0=B4=D1=80?= <a@example.org>", nil},
+		// Found comparing random names with main: an unassigned character still
+		// parts words, a circled letter reads as a letter, and Ⓡ between a
+		// Cyrillic word and a brand is a gap.
+		{"unassigned character before a disguised brand", "=?UTF-8?Q?=D0=9C=D0=A2=D0=A1=C2=81P=D0=B0yPal?= <a@acmeshop.com>", []string{brand, obfuscated}},
+		{"circled letter between Cyrillic and Latin", "\u0430\u24c1PayPal <a@evil.net>", []string{obfuscated}},
+		{"circled R between Cyrillic and a brand", "\u0443\u24c7Detran <a@evil.net>", []string{brand}},
+		// A label after the sender's own domain is another domain, not a join.
+		{"own address, then another domain's labels", "\"=?UTF-8?Q?a=40x.com?= =?UTF-8?Q?.paypal.com?=\" <a@x.com>", []string{brand, embedded}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m, err := email.Parse([]byte("From: "+tt.from+"\r\n\r\nhi\r\n"), email.Options{})

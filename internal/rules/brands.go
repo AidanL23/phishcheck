@@ -279,6 +279,10 @@ var wordGaps = strings.NewReplacer(
 	"\u115f", " ", "\u1160", " ", "\u3164", " ", "\uffa0", " ",
 	"™", " ", "℠", " ", "№", " ", "\u2139", " ", "\u24c2\ufe0f", " ", // the last two are emoji: ℹ and Ⓜ
 	"\u1d40\u1d39", " ", "\u02e2\u1d39", " ", "\u02bc", " ",
+	// unassigned1252: no client draws them, but they part words, as on main:
+	// "МТС\u0081PаyPal" names PayPal. The second brand reading drops them,
+	// for "Pay\u0081Pal" (review of #44).
+	"\u0081", " ", "\u008d", " ", "\u008f", " ", "\u0090", " ", "\u009d", " ",
 )
 
 // asRead returns a display name as a reader sees it, lookalikes not yet folded.
@@ -286,10 +290,13 @@ func asRead(name string) string {
 	return scriptGaps(noHidden(signGaps(wordGaps.Replace(lunateSigma.Replace(name)))))
 }
 
-// signGaps puts a space at any sign that NFKC spells with Latin letters, such
-// as Ⓡ or ℡, where it touches a word with no Latin letters: "МТСⓇ" would
-// otherwise read as the mixed word "MTCR" (#44). Next to a Latin word the sign
-// stays, so "Ⓟаypal" still folds to "Paypal".
+// signGaps puts a space at a mark that NFKC spells with Latin letters, such
+// as Ⓡ or ℡, where it touches a word with no Latin letters on one side only:
+// "МТСⓇ" would otherwise read as the mixed word "MTCR" (#44), and "уⓇDetran"
+// hide Detran. Next to a Latin word the mark stays, so "Ⓡаypal" still folds,
+// and so does one between two words with no Latin letters, which reads as a
+// letter of one disguised word. Circled letters other than Ⓡ and Ⓜ are not
+// marks: "ⓅауⓅаⓁ" spells PayPaL (review of #44).
 func signGaps(s string) string {
 	if isASCII(s) {
 		return s
@@ -297,13 +304,19 @@ func signGaps(s string) string {
 	runes := []rune(s)
 	var b strings.Builder
 	for i, r := range runes {
-		if latinSign(r) && (nonLatinWord(runes[:i], -1) || nonLatinWord(runes[i+1:], 1)) {
+		if latinSign(r) && !circledLetter(r) && nonLatinWord(runes[:i], -1) != nonLatinWord(runes[i+1:], 1) {
 			b.WriteByte(' ')
 			continue
 		}
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// circledLetter reports whether r is a circled Latin letter other than Ⓡ and
+// Ⓜ, the two used as marks after a name.
+func circledLetter(r rune) bool {
+	return r >= '\u24b6' && r <= '\u24e9' && r != '\u24c7' && r != '\u24c2'
 }
 
 // latinSign reports whether r is a sign that NFKC spells with Latin letters:
@@ -498,25 +511,35 @@ func foldWord(word string) string {
 // splitByInvisible reports whether an invisible or control character is between two
 // letters or digits of a word. Only Latin, Cyrillic and Greek letters count:
 // emoji, Arabic and Indic scripts need joiners and selectors to display correctly.
+//
+// An unassigned1252 character counts only between two ASCII letters. UTF-8
+// labeled ISO-8859-1 puts them after a letter such as Ã or Ñ: "Ícaro" arrives
+// as "Ã\u008dcaro", and "с" as "Ñ\u0081", in honest names.
 func splitByInvisible(s string) bool {
-	afterLetter, hidden := false, false
+	afterLetter, hidden, unassigned := false, false, false
+	prev := rune(0)
 	for _, r := range s {
 		switch {
+		case strings.ContainsRune(unassigned1252, r):
+			unassigned = afterLetter && asciiLetter(prev)
 		case invisible(r) || control(r):
 			hidden = afterLetter
 		case wordChar(r):
-			if hidden {
+			if hidden || (unassigned && asciiLetter(r)) {
 				return true
 			}
-			afterLetter = true
+			afterLetter, unassigned = true, false
 		case unicode.Is(unicode.Mn, r):
 			// an accent belongs to the letter before it
 		default:
-			afterLetter, hidden = false, false
+			afterLetter, hidden, unassigned = false, false, false
 		}
+		prev = r
 	}
 	return false
 }
+
+func asciiLetter(r rune) bool { return r < utf8.RuneSelf && unicode.IsLetter(r) }
 
 // wordChar reports whether r is a digit or a Latin, Cyrillic or Greek letter,
 // in any style: NFKC turns a bold "\U0001d40f" into "P".

@@ -106,6 +106,8 @@ func TestReturnPathMismatch(t *testing.T) {
 		{"From: a@paypal.com\nReturn-Path: <b@amazonses.com>", []found{{low, `From domain "paypal.com", Return-Path domain "amazonses.com"`}}},
 		{"From: a@mail.paypal.com\nReturn-Path: <b@bounce.paypal.com>", nil}, // same registered domain
 		{"From: a@PayPal.com\nReturn-Path: <b@paypal.COM>", nil},
+		{"From: a@b\u00fccher.de\nReturn-Path: <b@xn--bcher-kva.de>", nil}, // one domain, Unicode and punycode
+		{"From: a@xn--bcher-kva.de\nReturn-Path: <b@b\u00fccher.de>", nil},
 		{"From: a@example.co.uk\nReturn-Path: <b@other.co.uk>", []found{{low, `From domain "example.co.uk", Return-Path domain "other.co.uk"`}}},
 		{"From: a@paypal.com", nil},                                // no Return-Path
 		{"From: a@paypal.com\nReturn-Path: <>", nil},               // null sender

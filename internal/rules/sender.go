@@ -68,10 +68,12 @@ func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) [
 		// Decoding drops the space between two encoded-words, so a quoted
 		// "jane@x.com" "Acme.Inc" reads as an address at x.comAcme.Inc, and
 		// .inc is a real TLD. A domain that holds own only because of that
-		// doesn't count (#44); "support@paypal" ".com" still does.
+		// doesn't count (#44); "support@paypal" ".com" still does, and so
+		// does "a@x.com" ".paypal.com", where a new label follows own.
 		spaced := otherDomains(shortened(email.SpacedName(m.From.StdName)), own)
 		fires = slices.ContainsFunc(otherDomains(name, own), func(d string) bool {
-			joinedToOwn := strings.Contains("."+d, "."+own) && !slices.Contains(spaced, d)
+			_, rest, ok := strings.Cut("."+d, "."+own)
+			joinedToOwn := ok && !strings.HasPrefix(rest, ".") && !slices.Contains(spaced, d)
 			return !gluedToOwn(d, own) && !joinedToOwn
 		})
 	}
@@ -336,7 +338,7 @@ func (returnPathMismatch) ID() string { return "RETURN_PATH_MISMATCH" }
 func (r returnPathMismatch) Check(_ context.Context, m *email.Message) []Finding {
 	// Empty RegisteredDomain means unknown, never a match or a mismatch.
 	if m.From == nil || m.ReturnPath == nil || m.From.RegisteredDomain == "" ||
-		m.ReturnPath.RegisteredDomain == "" || m.From.RegisteredDomain == m.ReturnPath.RegisteredDomain {
+		m.ReturnPath.RegisteredDomain == "" || sameDomain(m.From.RegisteredDomain, m.ReturnPath.RegisteredDomain) {
 		return nil
 	}
 	return []Finding{{
@@ -345,6 +347,12 @@ func (r returnPathMismatch) Check(_ context.Context, m *email.Message) []Finding
 		Description: "Return-Path, where bounces go, is on a different domain than From",
 		Evidence:    fmt.Sprintf("From domain %q, Return-Path domain %q", clipAddress(m.From.Domain), clipAddress(m.ReturnPath.Domain)),
 	}}
+}
+
+// sameDomain reports whether a and b are one domain, written in Unicode or
+// as punycode: bücher.de is xn--bcher-kva.de.
+func sameDomain(a, b string) bool {
+	return idnHost(a).ascii == idnHost(b).ascii
 }
 
 // fromEvidence shows a reading of From as `"Name" <address>`. %q escapes control and
