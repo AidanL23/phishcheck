@@ -116,7 +116,8 @@ func TestCheckDNSTimeout(t *testing.T) {
 	}{
 		{3 * time.Second, true}, // the default
 		{time.Second, true},
-		{5 * time.Second, true},
+		{4 * time.Second, true},
+		{5 * time.Second, false}, // 10 lookups take exactly the 50s job timeout
 		{worker.JobTimeout/time.Duration(rules.MaxDNSLookups) - time.Millisecond, true},
 		{worker.JobTimeout / time.Duration(rules.MaxDNSLookups) * 2, false},
 		{6 * time.Second, false},

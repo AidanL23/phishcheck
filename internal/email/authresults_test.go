@@ -12,13 +12,22 @@ func TestParseAuthResults(t *testing.T) {
 	}{
 		{"all three methods, trusted",
 			"mx.example.com; spf=fail smtp.mailfrom=evil.net; dkim=none; dmarc=fail header.from=evil.net", trusted,
-			AuthResult{AuthservID: "mx.example.com", SPF: "fail", DKIM: "none", DMARC: "fail", Trusted: true}},
+			AuthResult{AuthservID: "mx.example.com", SPF: "fail", DKIM: "none", DMARC: "fail", DMARCFrom: "evil.net", DMARCNotPass: true, DMARCFailed: true, Trusted: true}},
+		// header.from goes with the dmarc result kept, so a pass is never
+		// paired with the domain a failing check named, and the fail beside
+		// it is kept as DMARCNotPass.
+		{"header.from of the dmarc result kept",
+			`mx.example.com; dmarc=fail header.from=evil.net; dmarc = pass (p=REJECT) Header.From = "Shop.Example.com"`, trusted,
+			AuthResult{AuthservID: "mx.example.com", DMARC: "pass", DMARCFrom: "shop.example.com", DMARCNotPass: true, DMARCFailed: true, Trusted: true}},
+		{"dmarc pass without header.from",
+			"mx.example.com; dmarc=pass", trusted,
+			AuthResult{AuthservID: "mx.example.com", DMARC: "pass", Trusted: true}},
 		{"semicolon inside a comment does not split",
 			"mx.example.com; spf=pass (example.com: domain of a@b.com; designates 1.2.3.4) smtp.mailfrom=b.com; dmarc=pass", trusted,
 			AuthResult{AuthservID: "mx.example.com", SPF: "pass", DMARC: "pass", Trusted: true}},
 		{"semicolon inside a quoted string does not split",
 			`mx.example.com; spf=fail reason="bad; really bad"; dmarc=fail`, trusted,
-			AuthResult{AuthservID: "mx.example.com", SPF: "fail", DMARC: "fail", Trusted: true}},
+			AuthResult{AuthservID: "mx.example.com", SPF: "fail", DMARC: "fail", DMARCNotPass: true, DMARCFailed: true, Trusted: true}},
 		{"authserv-id version and method version are stripped",
 			"mx.example.com 1; dkim/1=pass header.d=example.com", trusted,
 			AuthResult{AuthservID: "mx.example.com", DKIM: "pass", Trusted: true}},

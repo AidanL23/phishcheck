@@ -123,7 +123,8 @@ var lookalikeTargets = func() []string {
 			continue
 		}
 		for _, d := range b.Domains {
-			if utf8.RuneCountInString(domainName(d)) >= minLookalikeLabel {
+			// A pattern names no one domain to be one edit from.
+			if !strings.Contains(d, "*") && utf8.RuneCountInString(domainName(d)) >= minLookalikeLabel {
 				out = append(out, d)
 			}
 		}
@@ -152,28 +153,45 @@ func (r urlLookalikeDomain) Check(_ context.Context, m *email.Message) []Finding
 		if err != nil || ownedByAnyBrand(rd) {
 			continue // the real paypal.com, or dhl.de next to dhl.com
 		}
-		rdLen := utf8.RuneCountInString(rd)
-		for _, target := range lookalikeTargets {
-			// One edit changes the length by at most one rune, so a pair
-			// further apart can't be at distance 1. Checking first keeps a
-			// 10,000-byte host from paying for a full levenshtein table per
-			// target (Day 4 review finding 8).
-			if d := rdLen - utf8.RuneCountInString(target); d < -1 || d > 1 {
-				continue
-			}
-			if levenshtein(rd, target) != 1 {
-				continue
-			}
+		near := func(target, description string) {
 			out = append(out, Finding{
 				RuleID:      r.ID(),
 				Severity:    pb.Severity_SEVERITY_HIGH,
-				Description: "Link domain is one character away from a well-known brand's domain",
+				Description: description,
 				Evidence:    fmt.Sprintf("%s ~ %s", idnHost(rd).evidence(), target) + d.via(),
 			})
-			break // one finding per link; paypal.co is near paypal.com only once
+		}
+		if target := oneEditTarget(rd); target != "" {
+			near(target, "Link domain is one character away from a well-known brand's domain")
+			continue
+		}
+		// Letters from another alphabet that fold to a brand's own domain:
+		// "cryptо.com" with a Cyrillic о. crypto.com isn't in lookalikeTargets,
+		// and two swapped letters are two edits from any target (#44).
+		if folded := foldDomain(rd); folded != rd && ownedByAnyBrand(folded) {
+			near(folded, "Link domain spells a well-known brand's domain with letters from another alphabet")
 		}
 	}
 	return out
+}
+
+// oneEditTarget returns the first brand domain one edit from rd, or "".
+func oneEditTarget(rd string) string {
+	rdLen := utf8.RuneCountInString(rd)
+	for _, target := range lookalikeTargets {
+		// One edit changes the length by at most one rune, so a pair
+		// further apart can't be at distance 1. Checking first keeps a
+		// 10,000-byte host from paying for a full levenshtein table per
+		// target (Day 4 review finding 8).
+		if d := rdLen - utf8.RuneCountInString(target); d < -1 || d > 1 {
+			continue
+		}
+		// The first only: paypal.co is near paypal.com once.
+		if levenshtein(rd, target) == 1 {
+			return target
+		}
+	}
+	return ""
 }
 
 // ownedByAnyBrand reports whether rd is a real domain of any brand.
@@ -236,9 +254,32 @@ func (r urlBrandInUnrelatedDomain) Check(_ context.Context, m *email.Message) []
 func namesBrand(host, rd string, b Brand) bool {
 	if strings.Contains(b.Name, ".") {
 		host = strings.TrimSuffix(strings.TrimSuffix(host, "."), strings.TrimPrefix(rd, domainName(rd)))
-		host = strings.ReplaceAll(host, "-"+b.Name, "")
+		host = dropOwnSite(host, "-"+b.Name)
 	}
 	return hostNames(host, b.Name)
+}
+
+// dropOwnSite removes each "-crypto.com" that ends host, whose public suffix
+// namesBrand has cut: my-crypto.com.pages.dev is my-crypto.com on pages.dev,
+// a site's own name. Anywhere else it names crypto.com, as in
+// secure-crypto.com-login.net (#44) and secure-crypto.com.login-verify.net,
+// where the attacker owns what follows.
+func dropOwnSite(host, own string) string {
+	var b strings.Builder
+	for {
+		i := strings.Index(host, own)
+		if i < 0 {
+			break
+		}
+		rest := host[i+len(own):]
+		b.WriteString(host[:i])
+		if rest != "" {
+			b.WriteString(own)
+		}
+		host = rest
+	}
+	b.WriteString(host)
+	return b.String()
 }
 
 // hostNames reports whether host has brand as whole words, split on dots and

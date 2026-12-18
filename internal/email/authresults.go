@@ -8,18 +8,21 @@ import (
 // AuthResult is one parsed Authentication-Results header (RFC 8601).
 // Rules only believe SPF/DKIM/DMARC when Trusted is true; trust is by authserv-id, not position.
 type AuthResult struct {
-	AuthservID string // e.g. "mx.google.com"; "" if missing
-	SPF        string // "pass", "fail", "softfail", ...; "" if absent
-	DKIM       string
-	DMARC      string
-	Trusted    bool
-	Raw        string // original value, used as evidence
+	AuthservID   string // e.g. "mx.google.com"; "" if missing
+	SPF          string // "pass", "fail", "softfail", ...; "" if absent
+	DKIM         string
+	DMARC        string
+	DMARCFrom    string // the dmarc result's header.from, lowercased: the From domain DMARC judged; "" if absent
+	DMARCNotPass bool   // some dmarc result in this header was not a pass, even if DMARC is one
+	DMARCFailed  bool   // some dmarc result in this header was fail, even if DMARC is a pass
+	Trusted      bool
+	Raw          string // original value, used as evidence
 }
 
 // stringFields lists every string in a, for Message.stringFields.
-// Trusted is a bool, so it is not listed.
+// Trusted, DMARCNotPass and DMARCFailed are bools, so they are not listed.
 func (a *AuthResult) stringFields() []*string {
-	return []*string{&a.AuthservID, &a.SPF, &a.DKIM, &a.DMARC, &a.Raw}
+	return []*string{&a.AuthservID, &a.SPF, &a.DKIM, &a.DMARC, &a.DMARCFrom, &a.Raw}
 }
 
 // RFC 8601 allows whitespace around "=".
@@ -65,12 +68,32 @@ func ParseAuthResults(value, trustedAuthserv string) AuthResult {
 		case "dkim":
 			ar.DKIM = better(ar.DKIM, result)
 		case "dmarc":
-			ar.DMARC = better(ar.DMARC, result)
+			// A pass for one From beside a fail for another (two From
+			// headers) is no proof for the message (review of PR #53).
+			ar.DMARCNotPass = ar.DMARCNotPass || result != "pass"
+			ar.DMARCFailed = ar.DMARCFailed || result == "fail"
+			// header.from goes with the result kept: a pass is only proof
+			// for the domain it was checked against.
+			if kept := better(ar.DMARC, result); kept != ar.DMARC {
+				ar.DMARC, ar.DMARCFrom = kept, property(fields[1:], "header.from")
+			}
 		}
 	}
 
 	ar.Trusted = isTrustedAuthserv(ar.AuthservID, trustedAuthserv)
 	return ar
+}
+
+// property returns the value of key ("header.from") among a clause's
+// properties, lowercased and unquoted, or "".
+func property(fields []string, key string) string {
+	for _, f := range fields {
+		k, v, ok := strings.Cut(f, "=")
+		if ok && strings.EqualFold(k, key) {
+			return strings.ToLower(strings.Trim(v, `"`))
+		}
+	}
+	return ""
 }
 
 // Both must be non-empty, or a header with no authserv-id would match an unset config.

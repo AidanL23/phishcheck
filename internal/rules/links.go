@@ -3,11 +3,12 @@ package rules
 import (
 	"context"
 	"fmt"
+	"iter"
 	"net/netip"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/net/publicsuffix"
 
@@ -61,18 +62,72 @@ type linkTextMismatch struct{}
 
 func (linkTextMismatch) ID() string { return "LINK_TEXT_MISMATCH" }
 
-// domainInText finds domain-shaped words in anchor text: "paypal.com",
+// domainWords yields the domain-shaped words in anchor text: "paypal.com",
 // "www.paypal.com" inside "https://www.paypal.com/login", and IPv4 such as
-// "185.220.101.4". It stops at "/", ":" and "@", so a URL or an email address
-// in the text gives just its host. \p{L} so Unicode lookalikes are caught too.
-var domainInText = regexp.MustCompile(`(?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+`)
+// "185.220.101.4". A word is two or more labels of letters, digits and
+// hyphens joined by single dots, so it stops at "/", ":" and "@", and a URL
+// or an email address in the text gives just its host. Letters in any
+// script, so Unicode lookalikes are caught too. It finds what the regexp
+// (?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+ finds, several times faster: padding
+// no longer stops the scan early, so a 9 MB anchor is read to the end.
+func domainWords(s string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		start := -1      // the current word's first byte, or -1
+		dots := 0        // dots after a label in the current word
+		lastDot := 0     // where the last of them is
+		inLabel := false // the current label has a character
+		// flush yields the word ending at end, if it has two labels.
+		flush := func(end int) bool {
+			ok := true
+			switch {
+			case start < 0:
+			case inLabel && dots >= 1:
+				ok = yield(s[start:end])
+			case !inLabel && dots >= 2:
+				ok = yield(s[start:lastDot]) // "a.b." gives "a.b"
+			}
+			start, dots, inLabel = -1, 0, false
+			return ok
+		}
+		for i, r := range s {
+			switch {
+			case r == '-' || unicode.IsLetter(r) || unicode.IsNumber(r):
+				if start < 0 {
+					start = i
+				}
+				inLabel = true
+			case r == '.' && inLabel:
+				dots, lastDot, inLabel = dots+1, i, false
+			default: // a separator, or a dot that follows a dot
+				if !flush(i) {
+					return
+				}
+			}
+		}
+		flush(len(s))
+	}
+}
 
-// maxTextDomains caps the words checked per anchor. Real anchor text names one
-// or two domains; a wall of them is an attempt to slow the rules down.
+// maxTextDomains caps the distinct words per anchor that name another site,
+// which are the slow ones to check. Real anchor text names one or two
+// domains; a wall of them is an attempt to slow the rules down. Words naming the link's own site
+// don't count, or 20 of them, hidden with CSS, would hide the one that matters.
+// More than 20 other sites is High even on a verified sender's own link, as on
+// main, so that padding can't hide a brand behind the cap either.
 const maxTextDomains = 20
 
 func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
+	// Marketing mail goes through the sender's own click tracker, with text
+	// naming a related site: a rewards site, the card's issuing bank. When
+	// the click lands on the From domain and DMARC proves the sender owns
+	// it, the mismatch is reported as LOW, unless the text names a listed
+	// brand. Attackers pass DMARC for their own domains too, so a brand
+	// lure stays HIGH, and LOW still adds to other findings (#52).
+	senderSite := ""
+	if m.From != nil && trustedDMARCPass(m) {
+		senderSite = m.From.RegisteredDomain // "" when unknown, so it never matches
+	}
 	for _, l := range m.Links {
 		// Text is set only for <a>. No Host means mailto:, cid:, relative or
 		// unparseable: there's no real site to compare against.
@@ -88,31 +143,209 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 		if wrapped {
 			sites = append(sites, siteOf(targetHost))
 		}
-		// visible() first, so "ｐａｙｐａｌ．ｃｏｍ" (fullwidth) and
-		// "pay\u200bpal.com" (zero-width space) read as the reader sees them.
-		for _, word := range domainInText.FindAllString(strings.ToLower(visible(l.Text)), maxTextDomains) {
-			claimed, ok := claimedSite(word)
-			// Same site is legitimate: "www.paypal.com" linking to click.paypal.com.
-			if !ok || slices.Contains(sites, claimed) {
-				continue
+		// The last site is where the click lands: the destination when wrapped.
+		ownSite := senderSite != "" && sameDomain(sites[len(sites)-1], senderSite)
+		shown := l.Text
+		mismatch, brand := claimsOtherSite(l.Text, sites, ownSite)
+		if l.Joined != "" && (!mismatch || ownSite && !brand) {
+			// Text across block tags is spaced, as a client usually draws it,
+			// but CSS can draw "portal.acme</div><div>.com" on one line, so the
+			// joined reading counts too (#50 and its reviews). Also when the
+			// spaced text names another site, if the joined one names a brand,
+			// which makes a LOW finding HIGH.
+			if jm, jb := claimsOtherSite(l.Joined, sites, ownSite); jm && (!mismatch || jb) {
+				mismatch, brand, shown = true, jb, l.Joined
 			}
-			// %q, as in fromEvidence, so a hidden character in the text shows
-			// as \u200b instead of hiding the trick. Clipped: text can be long.
-			evidence := fmt.Sprintf("text=%s href=%s", quoteClip(l.Text), email.Clip(l.Href, maxTargetBytes))
-			if wrapped {
-				// Show both: the gateway link as sent and where it really goes.
-				evidence += fmt.Sprintf(" (unwrapped: %s)", email.Clip(target, email.MaxURLBytes))
+		}
+		// Main's reading, with no gap at any block tag, counts for a
+		// brand's own domain only (see gluedBrand), as does the one where
+		// cells touch whatever whitespace the source has between them, and
+		// each domain the joined reading would be without a lone word it
+		// glued on: "Visit</div><div>paypal.c</div><div>om" joins as
+		// Visitpaypal.com but may read paypal.com (review of PR #53).
+		for _, g := range append([]string{l.Glued, l.Touching}, apartReadings(l, sites)...) {
+			if g != "" && !brand && gluedBrand(g, sites) {
+				mismatch, brand, shown = true, true, g
 			}
-			out = append(out, Finding{
-				RuleID:      r.ID(),
-				Severity:    pb.Severity_SEVERITY_HIGH,
-				Description: "Link text shows one site, but the link goes to a different one",
-				Evidence:    evidence,
-			})
-			break // one finding per link; a second domain wouldn't change the verdict
+		}
+		if !mismatch {
+			continue
+		}
+		// %q, as in fromEvidence, so a hidden character in the text shows
+		// as \u200b instead of hiding the trick. Clipped: text can be long.
+		evidence := fmt.Sprintf("text=%s href=%s", quoteClip(shown), email.Clip(l.Href, maxTargetBytes))
+		if wrapped {
+			// Show both: the gateway link as sent and where it really goes.
+			evidence += fmt.Sprintf(" (unwrapped: %s)", email.Clip(target, email.MaxURLBytes))
+		}
+		f := Finding{
+			RuleID:      r.ID(),
+			Severity:    pb.Severity_SEVERITY_HIGH,
+			Description: "Link text shows one site, but the link goes to a different one",
+			Evidence:    evidence,
+		}
+		if ownSite && !brand {
+			f.Severity = pb.Severity_SEVERITY_LOW
+			f.Description = "Link text shows another site, but the link goes to the sender's own DMARC-verified domain"
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// claimsOtherSite reports whether text names a site other than sites, and,
+// with checkBrand, whether any such site names a listed brand other than
+// the one that owns the last site, where the click lands. Without
+// checkBrand it stops at the first: one finding per link, and a second domain
+// wouldn't change the verdict.
+func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, brand bool) {
+	// visible() first, so "ｐａｙｐａｌ．ｃｏｍ" (fullwidth) and
+	// "pay\u200bpal.com" (zero-width space) read as the reader sees them.
+	read := strings.ToLower(visible(text))
+	if strings.ContainsAny(text, fillers) {
+		// Also with fillers as the gaps they draw: "paypal.com\u3164Login"
+		// is otherwise one word that ends in no real suffix (#44).
+		read += " " + strings.ToLower(visible(fillerSpaces.Replace(text)))
+	}
+	// Words naming another site, each once: a repeat, or the same word in
+	// the second reading, says nothing new (review of PR #53).
+	var seen []string
+	for word := range domainWords(read) {
+		claimed, ok := claimedSite(word)
+		// Same site is legitimate: "www.paypal.com" linking to click.paypal.com.
+		if !ok || slices.Contains(sites, claimed) || slices.Contains(seen, word) {
+			continue
+		}
+		if len(seen) == maxTextDomains {
+			return true, checkBrand
+		}
+		seen = append(seen, word)
+		mismatch = true
+		if !checkBrand {
+			return true, false
+		}
+		// Another domain of the brand that owns the sender's site is the
+		// sender itself: mercadolivre.com.br in mail from mercadopago.com.
+		if sameBrand(claimed, sites[len(sites)-1]) {
+			continue
+		}
+		if namesAnyBrand(strings.TrimSuffix(word, "."), claimed) {
+			return true, true
+		}
+	}
+	return mismatch, false
+}
+
+// gluedBrand reports whether text, read with no gap at any block tag, names a
+// listed brand's own domain or one imitating it: one edit away or spelled with
+// lookalike letters. A brand's own TLD or name inside another domain doesn't
+// count here: "shipped.</div><div>UPS" and "PayPal.</div><div>Secure" are two
+// sentences, while "www.payp</div><div>al.com" is a split brand that main
+// caught (review of PR #53). More than maxTextDomains other sites counts as
+// a brand, as in claimsOtherSite, so padding can't hide one behind the cap;
+// main flagged those too. Each word counts once: a partner named in every
+// cell is one site. A lookalike made by gluing a cell onto the front of
+// the link's own domain is no lure: "Step 1</td>\n<td>paypal.com" glues to
+// 1paypal.com on a link to paypal.com. Any other lookalike of it still is,
+// as the same text in one piece would be ("pa</td><td>ypa1.com"), and so
+// is a brand glued from pieces ("pay</td><td>pal.com" on a link to
+// pal.com) (reviews of PR #53).
+func gluedBrand(text string, sites []string) bool {
+	own := func(d string) bool { return slices.Contains(sites, d) || sameBrand(d, sites[len(sites)-1]) }
+	var seen []string // the words naming another site, each once
+	for word := range domainWords(strings.ToLower(visible(text))) {
+		claimed, ok := claimedSite(word)
+		if !ok || slices.Contains(sites, claimed) || slices.Contains(seen, word) || sameBrand(claimed, sites[len(sites)-1]) {
+			continue
+		}
+		if len(seen) == maxTextDomains {
+			return true
+		}
+		seen = append(seen, word)
+		if brandDomain(claimed) {
+			return true
+		}
+		u := idnHost(claimed).unicode
+		if target := oneEditTarget(u); target != "" && !(own(target) && strings.HasSuffix(u, target)) {
+			return true
+		}
+		if folded := foldDomain(u); folded != u && brandDomain(folded) {
+			return true
+		}
+	}
+	return false
+}
+
+// apartReadings returns the words of l.Apart to check for a brand: on each
+// line, the words after the joined one, leaving out each that ends a longer
+// reading naming one of sites. Then the lone words before it were the start
+// of that site's domain, not words of their own, and "p</div><div>aypal.c
+// </div><div>om" on a link to paypal.com is paypal.com, not the lookalike
+// aypal.com, also after "Visit</div><div>".
+func apartReadings(l email.Link, sites []string) []string {
+	if l.Apart == "" {
+		return nil
+	}
+	var own []string
+	for word := range domainWords(strings.ToLower(visible(l.Apart))) {
+		if claimed, ok := claimedSite(word); ok && (slices.Contains(sites, claimed) || sameBrand(claimed, sites[len(sites)-1])) {
+			own = append(own, word)
+		}
+	}
+	var out []string
+	for line := range strings.Lines(l.Apart) {
+		for i, w := range strings.Fields(line) {
+			if i == 0 {
+				continue // the joined word: Joined already counts
+			}
+			ends := false
+			for word := range domainWords(strings.ToLower(visible(w))) {
+				ends = ends || slices.ContainsFunc(own, func(o string) bool { return strings.HasSuffix(o, word) })
+			}
+			if !ends {
+				out = append(out, w)
+			}
 		}
 	}
 	return out
+}
+
+// brandDomain reports whether rd is in a listed brand's Domains.
+func brandDomain(rd string) bool {
+	return slices.ContainsFunc(brands, func(b Brand) bool {
+		return slices.ContainsFunc(b.Domains, func(d string) bool { return domainMatch(d, rd) })
+	})
+}
+
+// namesAnyBrand reports whether a domain in link text, whose registered domain
+// is rd, is or imitates a listed brand's: the brand's own, one edit away,
+// spelled with lookalike letters, or carrying its name (paypal-secure.com).
+// The same tests URL_LOOKALIKE_DOMAIN and URL_BRAND_IN_UNRELATED_DOMAIN apply
+// to a link's host.
+func namesAnyBrand(host, rd string) bool {
+	if ownedByAnyBrand(rd) {
+		return true
+	}
+	// The Unicode form, as URL_LOOKALIKE_DOMAIN compares: text can spell
+	// "xn--pypal-4ve.com", and claimedSite returns that form for "pаypal.com".
+	host, rd = idnHost(host).unicode, idnHost(rd).unicode
+	if oneEditTarget(rd) != "" {
+		return true
+	}
+	if folded := foldDomain(rd); folded != rd && ownedByAnyBrand(folded) {
+		return true
+	}
+	for _, b := range brands {
+		if namesBrand(host, rd, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// sameBrand reports whether one listed brand owns both registered domains.
+func sameBrand(a, b string) bool {
+	return slices.ContainsFunc(brands, func(br Brand) bool { return br.ownsDomain(a) && br.ownsDomain(b) })
 }
 
 // siteOf returns what to compare a link's host on: the IP for an IP host
@@ -132,10 +365,22 @@ func siteOf(host string) string {
 // the word must end in a real public suffix. Without it, "invoice.pdf" and
 // "v1.2" look like domains (the library treats any unknown TLD as valid),
 // and every attachment-style link text would fire. ok is false for those.
+//
+// An IP counts only in full four-part form. A browser's address bar takes
+// "3.9" as 3.0.0.9, but a reader sees a number: "Rated 3.9", "$15.50" (#50).
 func claimedSite(word string) (site string, ok bool) {
 	word = strings.TrimSuffix(word, ".")
-	if ip, ok := ipHost(word); ok {
-		return ip.String(), true
+	// Only a four-part address counts as an IP (#50), or a three-part one
+	// whose last part has five characters or more, which no thousands group
+	// or year has: 185.220.26132 opens 185.220.102.20, while 1.234.567 is a
+	// number and 01.11.2025 a date.
+	// Any other number, such as 3.9 or 3.14159, ends in a label no public
+	// suffix has, so the check below rejects it too, without the cost of
+	// parsing it.
+	if dots := strings.Count(word, "."); dots == 3 || dots == 2 && len(word)-strings.LastIndexByte(word, '.')-1 >= 5 {
+		if ip, ok := ipHost(word); ok {
+			return ip.String(), true
+		}
 	}
 	// icann is false for both private suffixes (github.io) and made-up TLDs
 	// (pdf). Only made-up TLDs come back as one label with no dot.

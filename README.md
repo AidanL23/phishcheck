@@ -3,7 +3,7 @@
 <!-- Shows the latest CI result on main; clicking it opens the run history -->
 [![ci](https://github.com/AidanL23/phishcheck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AidanL23/phishcheck/actions/workflows/ci.yml)
 
-PhishCheck automates the first five minutes of a SOC phishing ticket. Give it a suspicious `.eml` file and it returns the header, link, attachment and sender-domain findings with their evidence, a score where every point traces to a finding, and a verdict: clean, suspicious or likely phishing. It never fetches a link or opens an attachment. It is a triage aid, not a mail filter: on 12,863 real phishing emails, 55% still scored `CLEAN` (see [Known limitations](#known-limitations)).
+PhishCheck automates the first five minutes of a SOC phishing ticket. Give it a suspicious `.eml` file and it returns the header, link, attachment and sender-domain findings with their evidence, a score where every point traces to a finding, and a verdict: clean, suspicious or likely phishing. It never fetches a link or opens an attachment. It is a triage aid, not a mail filter: on 12,862 real phishing emails, 39% still scored `CLEAN`, and 4 of 113 legitimate emails were flagged (see [Testing](#testing)).
 
 ## Demo
 
@@ -131,7 +131,7 @@ go run ./cmd/phishcheck submit samples/synthetic/clean.eml --wait   # terminal 3
 
 Stop the `go run` processes with Ctrl+C, then `docker compose -f deploy/docker-compose.yml up -d` brings back the full stack.
 
-Settings are environment variables (see `internal/config`). The one to know is `PHISHCHECK_TRUSTED_AUTHSERV`, the authserv-id your receiving mail server writes. The Compose file does not pass it to the workers yet, so the `AUTH_*_FAIL` rules only work with the `go run` loop.
+Settings are environment variables (see `internal/config`). The one to know is `PHISHCHECK_TRUSTED_AUTHSERV`, the authserv-id your receiving mail server writes. `PHISHCHECK_DNS_TIMEOUT` (default 3s) applies to each DNS lookup; an email can need 10 one after another, so the worker refuses 5s or more, which would not fit in the 50 s job timeout. The Compose file does not pass it to the workers yet, so the `AUTH_*_FAIL` rules only work with the `go run` loop.
 
 ## What it checks
 
@@ -142,9 +142,11 @@ Settings are environment variables (see `internal/config`). The one to know is `
 |---|---|---|
 | `REPLY_TO_MISMATCH` | Medium | Reply-To's registered domain differs from From's |
 | `DISPLAY_NAME_EMBEDDED_ADDRESS` | High | The display name holds an address from another domain |
-| `DISPLAY_NAME_BRAND_MISMATCH` | Medium | The display name names one of 16 brands and the address isn't on that brand's domain |
+| `DISPLAY_NAME_BRAND_MISMATCH` | Medium | The display name names one of 24 brands and the address isn't on that brand's domain |
 | `DISPLAY_NAME_OBFUSCATED` | Medium | The display name hides invisible characters inside a word, or mixes in lookalike letters, as in `PаyPal` with a Cyrillic `а` |
 | `SENDER_DOMAIN_NO_TLD` | Low | The From or Reply-To domain is a single label, as in `no-reply@mailer` |
+| `SENDER_DEFAULT_TENANT_DOMAIN` | High | From is on `*.onmicrosoft.com`, the default domain of a new Microsoft 365 tenant. Organizations send from their own domain |
+| `RETURN_PATH_MISMATCH` | Low | The topmost Return-Path, where bounces go, has a different registered domain than From. Bulk mail services do this legitimately, so it only adds to other findings |
 | `AUTH_DMARC_FAIL` | High | A trusted Authentication-Results header says `dmarc=fail` |
 | `AUTH_SPF_FAIL` | Medium | A trusted header says `spf=fail` or `softfail` |
 | `AUTH_DKIM_FAIL` | Medium | A trusted header says `dkim=fail` |
@@ -153,13 +155,13 @@ Settings are environment variables (see `internal/config`). The one to know is `
 
 **Links** (read from the email, never fetched or resolved)
 
-A Safe Links or ClickTime link is judged by where it sends the click, not by the gateway's domain. Hosts are read as a browser reads them, so fullwidth letters, ideographic full stops and invisible characters don't disguise a domain.
+A Safe Links or ClickTime link is judged by where it sends the click, not by the gateway's domain. Hosts are read as a browser reads them, so fullwidth letters, ideographic full stops and invisible characters don't disguise a domain. Link text is read as a person reads it: only a four-part address such as `185.220.101.4`, or a three-part one ending in five digits or more such as `185.220.26132`, counts as an IP, so prices like `15.50`, `1.234.567` and dates like `01.11.2025` don't. A block element whose `style` draws it inline runs on from the text beside it, as a browser draws it, and text on separate lines or in separate cells isn't joined into one word, unless the next piece starts with a dot or hyphen, the last ends with one (`portal.acme</div><div>.com`), one word goes on a domain or address after its dot (`www.paypal.</div><div>com`), or a label is split inside (`www.irs.g</div><div>ov`): CSS can draw those side by side. A listed brand's domain counts wherever it is split (`www.payp</div><div>al.com`), also after a word in a block of its own (`Visit</div><div>paypal.c</div><div>om`).
 
 | Rule | Severity | Fires when |
 |---|---|---|
-| `LINK_TEXT_MISMATCH` | High | The link text names one site and the link goes to another |
+| `LINK_TEXT_MISMATCH` | High | The link text names one site and the link goes to another. It is Low instead when the link goes to the From domain, a trusted header says `dmarc=pass` for that domain, and the text names no listed brand: marketing mail sends clicks through its own tracker while the text names a related site |
 | `URL_IP_HOST` | High | The host is an IP address, including decimal, hex, octal and short forms |
-| `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's, as in `paypa1.com`. Short names and crypto.com are skipped: they have too many honest neighbors |
+| `URL_LOOKALIKE_DOMAIN` | High | The domain is one character away from a brand's, as in `paypa1.com`, or spells a brand's domain with letters from another alphabet, as in `pаypаl.com`. Short names and crypto.com are skipped in the one-character comparison: they have too many honest neighbors |
 | `URL_CREDENTIALS_IN_URL` | Medium | There is a username before `@` |
 | `URL_PUNYCODE` | Medium | The host uses international characters |
 | `URL_BRAND_IN_UNRELATED_DOMAIN` | Medium | A brand name is in the host but the domain isn't the brand's |
@@ -173,6 +175,8 @@ A Safe Links or ClickTime link is judged by where it sends the click, not by the
 | `SENDER_DOMAIN_NO_MX` | Medium or High | No MX record (High if there is no address record either) |
 | `SENDER_DOMAIN_NO_SPF` | Medium | No `v=spf1` TXT record |
 | `DNS_LOOKUP_FAILED` | Info | A domain could not be fully checked; never scored |
+
+Companies often send from a subdomain such as `news.example.com` that has no records of its own. Attackers do the same with random subdomains of a domain they own, and neither DNS nor DMARC can tell the two apart: whoever owns `example.com` passes DMARC for all its subdomains. But that owner could send from `example.com` itself and never get these findings, so dropping them gives an attacker nothing new. `SENDER_DOMAIN_NXDOMAIN` and `SENDER_DOMAIN_NO_MX` are dropped for a From subdomain only when a trusted Authentication-Results header says DMARC passed for that From domain and the registered domain (`example.com`) has an MX record. A subdomain with no records at all then gets no DNS finding, not even `SENDER_DOMAIN_NO_SPF`, which one with an address record but no SPF keeps.
 
 **Attachments** (filename and first bytes; never opened)
 
@@ -194,7 +198,7 @@ A Safe Links or ClickTime link is judged by where it sends the click, not by the
 
 **Crash recovery.** Workers share one consumer group and acknowledge a job only after recording its outcome. Every 30 s each worker uses `XAUTOCLAIM` to take over jobs pending for more than 60 s. A job that has started 3 times without finishing goes to the `phishcheck:jobs:dead` stream. Delivery is at-least-once, so a reclaimed job is analyzed again from the start. See the [failure model](docs/queue-failure-model.md) and the [crash demo](docs/crash-demo.md).
 
-**Trusted Authentication-Results.** Anyone can add this header, so it counts only when its authserv-id matches `PHISHCHECK_TRUSTED_AUTHSERV`. Position in the email doesn't matter. With nothing configured, nothing is trusted.
+**Trusted Authentication-Results.** Anyone can add this header, so it counts only when its authserv-id matches `PHISHCHECK_TRUSTED_AUTHSERV`. With nothing configured, nothing is trusted. A failure counts from any trusted header. A DMARC pass, which removes or lowers findings, counts only from the topmost trusted header: your server adds its own above the headers the message arrived with, so a lower one claiming the same ID may be the sender's.
 
 **No network access to anything in the mail body.** The worker never fetches a URL or opens an attachment, and CI fails if worker code imports `net/http`. Its only lookups are DNS queries for sender domains, because resolving a per-recipient link hostname could tell an attacker who opened the mail.
 
@@ -207,7 +211,7 @@ A Safe Links or ClickTime link is judged by where it sends the click, not by the
 | Low | 5 |
 | Info | 0 |
 
-`ATTACHMENT_DOUBLE_EXTENSION` and `SENDER_DOMAIN_NXDOMAIN` are worth 30. `AUTH_DMARC_FAIL`, `DISPLAY_NAME_EMBEDDED_ADDRESS`, `LINK_TEXT_MISMATCH` and `URL_LOOKALIKE_DOMAIN` are worth 25. One rule adds at most twice its weight.
+`ATTACHMENT_DOUBLE_EXTENSION` and `SENDER_DOMAIN_NXDOMAIN` are worth 30. `AUTH_DMARC_FAIL`, `DISPLAY_NAME_EMBEDDED_ADDRESS`, `LINK_TEXT_MISMATCH` and `URL_LOOKALIKE_DOMAIN` are worth 25; a Low `LINK_TEXT_MISMATCH` is worth 5. One rule adds at most twice its weight.
 
 | Score | Verdict |
 |---|---|
@@ -240,27 +244,36 @@ go test -tags real -run '^TestParseCorpus$' -v ./internal/email        # needs s
 - **Integration and end-to-end tests** run the pipeline against a real Redis.
 - **CI** runs on every pull request with the race detector, and checks that generated protobuf code is current.
 
-**Real-corpus run** on 12,863 emails from [phishing_pot](https://github.com/rf-peixoto/phishing_pot), all of them phishing (2026-12-06, before the final link and DNS fixes):
+**Real-corpus runs** (2026-12-17) on two sets: 12,862 phishing emails from [phishing_pot](https://github.com/rf-peixoto/phishing_pot), and 113 legitimate emails from one personal inbox (newsletters, receipts and account notices), which stay out of the repository.
 
-| Verdict | No trusted server | Trusted server |
+| Verdict | phishing_pot | Legitimate mail |
 |---|---|---|
-| `CLEAN` | 55.1% | 55.1% |
-| `SUSPICIOUS` | 32.7% | 32.5% |
-| `LIKELY_PHISHING` | 12.2% | 12.4% |
+| `CLEAN` | 39.0% (5,010) | 96.5% (109) |
+| `SUSPICIOUS` | 47.1% (6,063) | 2.7% (3) |
+| `LIKELY_PHISHING` | 13.9% (1,789) | 0.9% (1) |
 
-The corpus has no single receiving mail server, so the trusted run used `mx.microsoft.com` only to show the mechanism. Before setting `PHISHCHECK_TRUSTED_AUTHSERV` on real mail, confirm your server strips incoming headers that claim its ID.
+So 61% of the phishing was flagged, and the false-positive rate was 4 of 113 (3.5%). A sample this small only bounds it roughly: between about 1% and 9% at 95% confidence. What still flags those four is under [Known limitations](#known-limitations).
+
+Each set ran with its receiving server trusted: `mx.google.com` for the inbox, and `mx.microsoft.com` for phishing_pot. phishing_pot has no single receiving server, so that ID only shows the mechanism. The table replays the final code with recorded DNS answers; a live `submit-dir` run of the code just before the last fix ([#52](https://github.com/AidanL23/phishcheck/issues/52)) agreed with its replay to within 2 emails per verdict. Before setting `PHISHCHECK_TRUSTED_AUTHSERV` on real mail, confirm your server strips incoming headers that claim its ID.
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer covers.
 
 ## Known limitations
 
 - **Some links get past the rules.** 1000 different links placed first push later ones past the cap. `<base>` and meta refresh links aren't extracted, and a domain split across two nested links isn't compared.
-- **Some rules over-report.** Links rewritten by Proofpoint URL Defense still trigger `LINK_TEXT_MISMATCH`; Outlook Safe Links and Symantec ClickTime links are unwrapped first. Details on the link and rule gaps are in the [Day 4 review](docs/review/2026-12-04-day4.md).
-- **Many phishing emails score `CLEAN`.** 55% of the phishing-only corpus did (see Testing). Known gaps include brands outside the list of 16, senders with no TLD (`SENDER_DOMAIN_NO_TLD` is Low, so alone it still scores `CLEAN`), `*.onmicrosoft.com` senders and a Return-Path that differs from From; see the open GitHub issues. There is no legitimate-mail corpus yet, so false positives are not measured.
+- **Some rules over-report.** Links rewritten by Proofpoint URL Defense still trigger `LINK_TEXT_MISMATCH`; Outlook Safe Links and Symantec ClickTime links are unwrapped first. "Ledger" is also an ordinary word: an accounting site such as `ledger.acme-accounting.com` gets `URL_BRAND_IN_UNRELATED_DOMAIN` (10 points), and a domain one letter from ledger.com or ledger.fr, such as `pledger.com`, `ledgerx.com` or `leger.fr`, gets `URL_LOOKALIKE_DOMAIN` (25 points). "Correios" is Portuguese for post too: another country's post office signing as "Correios de Cabo Verde" gets `DISPLAY_NAME_BRAND_MISMATCH` (10 points); only Brazil's correios.com.br and Portugal's ctt.pt are listed. `mercadopago.com.ve` gets `URL_LOOKALIKE_DOMAIN` as one letter from mercadopago.com.pe: MercadoLibre left its Venezuelan business in 2017, so it isn't listed among Mercado Pago's country sites. Details on the link and rule gaps are in the [Day 4 review](docs/review/2026-12-04-day4.md).
+- **Many phishing emails score `CLEAN`.** 39% of phishing_pot did (see Testing). Known gaps include brands outside the list of 24 and senders with no TLD (`SENDER_DOMAIN_NO_TLD` is Low, so alone it still scores `CLEAN`); see the open GitHub issues.
+- **A capitalized domain split after its dot is missed.** `paypal.</div><div>COM` or `paypal.</div><div>Com` in link text reads as two words, as a sentence followed by one capitalized word must: `shipped.</div><div>UPS`, `30s.</div><div>How?` and `Mutual.</div><div>INSURANCE` would read as domains. Main joined all of them. A split inside a label also stops where the label so far is a whole TLD, as `mercadopago.com</div><div>paypal` must, so `www.p</div><div>a</div><div>ypal.com` stops at `.pa`.
+- **A domain hidden by splitting off its first letters is missed unless it is a listed brand's.** `<td>s</td><td>potify.com</td>` on a link to potify.com draws as spotify.com, but cells, and blocks drawn inline by a CSS class or a `<style>` sheet, read as separate words, as `<div>Visit</div><div>example.com</div>` must. Only a `style` attribute on the element itself is read. Main read all of these glued, which flagged the honest ones too.
+- **Short IP forms in link text are missed.** A browser opens `185.14448788` or `3118230036` as 185.220.101.4, but two-part and one-part numbers in text read as numbers (`3.14159`, `12.500`), as does a three-part one whose last part has fewer than five digits.
+- **A brand split after words in blocks of their own can be padded out.** For `Visit</div><div>paypal.c</div><div>om`, PhishCheck also reads the domain from after each lone word a split label pulls in, and counts it for a listed brand only. It keeps 20 of these words per link so a huge link can't copy itself once per block. A sender who passes DMARC for its own domain can fill those 20 with split pieces of that domain first; the brand after them then reads as `Visitpaypal.com`, and the link is reported LOW instead of HIGH.
+- **Microsoft 365 system mail looks like a new tenant.** A bounce from `postmaster@<tenant>.onmicrosoft.com` gets `SENDER_DEFAULT_TENANT_DOMAIN` (High), as an attacker's tenant would. Neither the address nor a DMARC pass tells them apart.
+- **Some legitimate mail is flagged.** 4 of 113 legitimate emails were (see Testing). Two came from sender subdomains with no DNS records, in mail whose trusted header gave no DMARC result, so the subdomain exception didn't apply. One went through Amazon SES, whose click tracker (`awstrack.me`) isn't unwrapped. One was a shop mailing from a Gmail address through a mailing service, which fails DMARC. The sample is one person's inbox, so other mail will differ.
+- **A DMARC-passing sender can mislabel its own links.** When a link goes to the From domain and DMARC passes, `LINK_TEXT_MISMATCH` is only Low (5 points) unless its text names a listed brand. An attacker who owns a domain, or sends through a platform that passes DMARC, can show a brand outside the list, such as Spotify, and get 5 points instead of 25.
 - **Message wording is not analyzed.** A text-only scam such as invoice or payroll fraud can score `CLEAN`.
 - **Health checks are shallow.** The API reports healthy even if Redis goes away after startup, and the workers have no health check.
-- **The DNS rules trust the resolver.** If the worker's resolver answers "not found" for every name, every email gets `SENDER_DOMAIN_NXDOMAIN`. A legitimate sender whose exact domain has no MX or address record scores 20 on its own, which is `SUSPICIOUS`. A domain whose name servers drop queries gets only an Info note, so it avoids these findings. The lookups hit real DNS, so `make e2e` needs network access.
-- **Trusting Authentication-Results depends on your mail server.** It's only safe if the server named in `PHISHCHECK_TRUSTED_AUTHSERV` strips incoming Authentication-Results headers that carry its own authserv-id (RFC 8601 §5). If it doesn't, an attacker can add a header with that ID claiming `pass`.
+- **The DNS rules trust the resolver.** If the worker's resolver answers "not found" for every name, every email gets `SENDER_DOMAIN_NXDOMAIN`. A legitimate sender whose domain has no MX or address record scores 20 on its own, which is `SUSPICIOUS`, unless the exception for subdomains above applies. A domain whose name servers drop queries gets only an Info note, so it avoids these findings. The lookups hit real DNS, so `make e2e` needs network access.
+- **Trusting Authentication-Results depends on your mail server.** It's only safe if the server named in `PHISHCHECK_TRUSTED_AUTHSERV` strips incoming Authentication-Results headers that carry its own authserv-id (RFC 8601 §5). If it doesn't, and it writes no Authentication-Results header of its own, an attacker can add a header with that ID claiming `pass`. A server that writes its DMARC result in a lower header of its own, below another under the same ID (OpenDMARC under OpenDKIM), gets no pass: its findings stay as they would without one.
 - **Some lookalike letters get past the display-name rules.** A word is folded to Latin only if it has at least one Latin letter and all its other letters are in a short table of Cyrillic, Greek, Armenian, Cherokee and Tai Le lookalikes. A brand written entirely in Cyrillic lookalikes, or with a letter outside the table, isn't caught. Neither is a Latin swap such as `lNC` with a small L. Some honest mixed names do fire, such as `SMSка`; alone that scores 10, still `CLEAN`.
 - **Plaintext and unauthenticated.** The API listens without TLS or auth, and gRPC reflection is on. It's meant for a local machine only.
 - **A failed enqueue strands a job.** If the email and job hash are written but the XADD fails, the job says QUEUED with nothing on the stream. No worker will ever pick it up; it disappears when its TTL expires.

@@ -1,8 +1,11 @@
 package rules
 
 import (
+	"context"
+	"slices"
 	"testing"
 
+	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
 	"github.com/AidanL23/phishcheck/internal/email"
 )
 
@@ -57,6 +60,67 @@ func TestSenderDomainNoTLD(t *testing.T) {
 		}
 		if got := check(senderNoTLD{}, m); len(got) != tt.want {
 			t.Errorf("%q: got %+v, want %d findings", tt.headers, got, tt.want)
+		}
+	}
+}
+
+// TestSenderDefaultTenantDomain: a From address on a Microsoft 365 default
+// tenant domain is HIGH, 20 points, SUSPICIOUS on its own (#17).
+func TestSenderDefaultTenantDomain(t *testing.T) {
+	for _, tt := range []struct {
+		headers string
+		want    []found
+	}{
+		{"From: Bonus <win@contoso123.onmicrosoft.com>", []found{{high, `From: "win@contoso123.onmicrosoft.com"`}}},
+		{"From: a@Contoso.MAIL.OnMicrosoft.COM", []found{{high, `From: "a@Contoso.MAIL.OnMicrosoft.COM"`}}},
+		{"From: a@onmicrosoft.com", []found{{high, `From: "a@onmicrosoft.com"`}}},
+		{"From: a@example.org\nReply-To: b@contoso.onmicrosoft.com", nil}, // From only
+		{"From: a@evil-onmicrosoft.com", nil},
+		{"From: a@onmicrosoft.com.evil.net", nil},
+		{"From: a@contoso.onmicrosoft.de", nil}, // other clouds are out of scope
+		{"From: a@microsoft.com", nil},
+		{"From: not an address", nil},
+	} {
+		m, err := email.Parse([]byte(tt.headers+"\n\nhi"), email.Options{})
+		if err != nil {
+			t.Fatalf("%q: Parse: %v", tt.headers, err)
+		}
+		if got := check(senderDefaultTenant{}, m); !slices.Equal(got, tt.want) {
+			t.Errorf("%q: got %+v, want %+v", tt.headers, got, tt.want)
+		}
+	}
+
+	m, _ := email.Parse([]byte("From: a@contoso.onmicrosoft.com\n\nhi"), email.Options{})
+	if res := Score((senderDefaultTenant{}).Check(context.Background(), m)); res.Total != 20 || res.Verdict != pb.Verdict_VERDICT_SUSPICIOUS {
+		t.Errorf("score %d, verdict %v; want 20 and SUSPICIOUS", res.Total, res.Verdict)
+	}
+}
+
+// TestReturnPathMismatch: LOW when From and Return-Path are on different
+// registered domains; quiet when either is missing or unknown (#18).
+func TestReturnPathMismatch(t *testing.T) {
+	for _, tt := range []struct {
+		headers string
+		want    []found
+	}{
+		{"From: a@paypal.com\nReturn-Path: <b@amazonses.com>", []found{{low, `From domain "paypal.com", Return-Path domain "amazonses.com"`}}},
+		{"From: a@mail.paypal.com\nReturn-Path: <b@bounce.paypal.com>", nil}, // same registered domain
+		{"From: a@PayPal.com\nReturn-Path: <b@paypal.COM>", nil},
+		{"From: a@b\u00fccher.de\nReturn-Path: <b@xn--bcher-kva.de>", nil}, // one domain, Unicode and punycode
+		{"From: a@xn--bcher-kva.de\nReturn-Path: <b@b\u00fccher.de>", nil},
+		{"From: a@example.co.uk\nReturn-Path: <b@other.co.uk>", []found{{low, `From domain "example.co.uk", Return-Path domain "other.co.uk"`}}},
+		{"From: a@paypal.com", nil},                                // no Return-Path
+		{"From: a@paypal.com\nReturn-Path: <>", nil},               // null sender
+		{"From: a@paypal.com\nReturn-Path: <root@localhost>", nil}, // unknown domain
+		{"From: a@localhost\nReturn-Path: <b@evil.net>", nil},
+		{"Return-Path: <b@evil.net>", nil}, // no From
+	} {
+		m, err := email.Parse([]byte(tt.headers+"\n\nhi"), email.Options{})
+		if err != nil {
+			t.Fatalf("%q: Parse: %v", tt.headers, err)
+		}
+		if got := check(returnPathMismatch{}, m); !slices.Equal(got, tt.want) {
+			t.Errorf("%q: got %+v, want %+v", tt.headers, got, tt.want)
 		}
 	}
 }

@@ -63,9 +63,12 @@ func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) [
 	own := m.From.RegisteredDomain
 	name := m.From.StdName
 	fires := len(otherDomains(name, own)) > 0
-	if !fires && m.From.Name != name {
-		name = shortened(m.From.Name)
-		fires = slices.ContainsFunc(otherDomains(name, own), func(d string) bool { return !gluedToOwn(d, own) })
+	// The decoded readings too, where words net/mail kept apart may join.
+	for _, alt := range []string{m.From.Name, m.From.WrittenName} {
+		if !fires && alt != "" && alt != m.From.StdName {
+			name = shortened(alt)
+			fires = slices.ContainsFunc(otherDomains(name, own), func(d string) bool { return !gluedToOwn(d, own) })
+		}
 	}
 	if !fires {
 		return nil
@@ -82,15 +85,31 @@ func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) [
 // own, the sender's registered domain.
 func otherDomains(name, own string) []string {
 	var out []string
-	// visible() first, so "john＠paypal.com" (fullwidth @) still matches.
-	for _, match := range embeddedDomain.FindAllStringSubmatch(strings.ToLower(visible(name)), -1) {
-		claimed, err := email.RegisteredDomain(match[1])
-		if err != nil {
-			claimed = match[1] // not a registrable domain; compare it as written
-		}
-		// Same domain is legitimate: Outlook sends "jane@x.com" <jane@x.com>.
-		if claimed != own {
-			out = append(out, match[1])
+	// Fillers read two ways, as for brands: as spaces, "jane@x.com\u3164Smith"
+	// is the sender's own address; drawn as nothing, "service@pay\u3164pal.com"
+	// is paypal.com, where own with the next word glued on doesn't count
+	// (#44 and a review of PR #53).
+	spaced := fillerSpaces.Replace(name)
+	readings := []string{spaced}
+	if spaced != name {
+		readings = append(readings, strings.Map(func(r rune) rune {
+			if strings.ContainsRune(fillers, r) {
+				return -1
+			}
+			return r
+		}, name))
+	}
+	for i, read := range readings {
+		// visible() first, so "john＠paypal.com" (fullwidth @) still matches.
+		for _, match := range embeddedDomain.FindAllStringSubmatch(strings.ToLower(visible(read)), -1) {
+			claimed, err := email.RegisteredDomain(match[1])
+			if err != nil {
+				claimed = match[1] // not a registrable domain; compare it as written
+			}
+			// Same domain is legitimate: Outlook sends "jane@x.com" <jane@x.com>.
+			if claimed != own && (i == 0 || !gluedToOwn(match[1], own)) {
+				out = append(out, match[1])
+			}
 		}
 	}
 	return out
@@ -110,12 +129,19 @@ func gluedToOwn(domain, own string) bool {
 }
 
 // nameReadings returns a's name as the disguise checks read it: one reading, or
-// two if the encoding is malformed, since clients then show different names.
+// more if the encoding is malformed, since clients then show different names.
 func nameReadings(a *email.Address) []string {
-	if a.StdName == a.Name {
-		return []string{shortened(a.Name)}
+	out := []string{shortened(a.Name)}
+	if a.StdName != a.Name {
+		out = append(out, shortened(a.StdName))
 	}
-	return []string{shortened(a.Name), shortened(a.StdName)}
+	if a.CutName != "" {
+		out = append(out, shortened(a.CutName))
+	}
+	if a.WrittenName != "" {
+		out = append(out, shortened(a.WrittenName))
+	}
+	return out
 }
 
 // maxNameBytes is how much of a name the disguise checks read. No client shows
@@ -221,6 +247,17 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 		}
 	}
 	add(m.From.StdName, brandsInName(m.From.StdName))
+	if m.From.Name != m.From.StdName {
+		// The decoded name too: in quotes, StdName is still encoded, and an
+		// unassigned character such as U+2065 is a word gap only here (#44).
+		add(m.From.Name, brandsInName(m.From.Name))
+	}
+	if m.From.CutName != "" {
+		add(m.From.CutName, brandsInName(m.From.CutName))
+	}
+	if m.From.WrittenName != "" {
+		add(m.From.WrittenName, brandsInName(m.From.WrittenName))
+	}
 	for _, name := range nameReadings(m.From) {
 		add(name, disguisedBrands(name))
 	}
@@ -285,6 +322,58 @@ func (r senderNoTLD) Check(_ context.Context, m *email.Message) []Finding {
 		check("Reply-To", rt)
 	}
 	return out
+}
+
+// senderDefaultTenant fires on a From address on *.onmicrosoft.com, the
+// domain Microsoft 365 gives a tenant when it is created (#17). Organizations
+// send external mail from their own verified domain; throwaway tenants send
+// from the default one. HIGH: alone it reaches SUSPICIOUS, not
+// LIKELY_PHISHING. From only: Return-Path is #18's rule.
+type senderDefaultTenant struct{}
+
+func (senderDefaultTenant) ID() string { return "SENDER_DEFAULT_TENANT_DOMAIN" }
+
+func (r senderDefaultTenant) Check(_ context.Context, m *email.Message) []Finding {
+	// RegisteredDomain is lowercased, and is onmicrosoft.com for every tenant
+	// name, including x.mail.onmicrosoft.com.
+	if m.From == nil || m.From.RegisteredDomain != "onmicrosoft.com" {
+		return nil
+	}
+	return []Finding{{
+		RuleID:      r.ID(),
+		Severity:    pb.Severity_SEVERITY_HIGH,
+		Description: "Sender uses a Microsoft 365 default tenant domain instead of an organization's own domain",
+		Evidence:    fmt.Sprintf("From: %q", clipAddress(m.From.Address)),
+	}}
+}
+
+// returnPathMismatch fires when the envelope sender (Return-Path) is on a
+// different registered domain than From (#18). Bulk mail services do this on
+// purpose with bounce domains (amazonses.com, sendgrid.net), and so do
+// phishing kits sending through them, so it is LOW: evidence that adds up
+// with other findings, not a verdict on its own.
+type returnPathMismatch struct{}
+
+func (returnPathMismatch) ID() string { return "RETURN_PATH_MISMATCH" }
+
+func (r returnPathMismatch) Check(_ context.Context, m *email.Message) []Finding {
+	// Empty RegisteredDomain means unknown, never a match or a mismatch.
+	if m.From == nil || m.ReturnPath == nil || m.From.RegisteredDomain == "" ||
+		m.ReturnPath.RegisteredDomain == "" || sameDomain(m.From.RegisteredDomain, m.ReturnPath.RegisteredDomain) {
+		return nil
+	}
+	return []Finding{{
+		RuleID:      r.ID(),
+		Severity:    pb.Severity_SEVERITY_LOW,
+		Description: "Return-Path, where bounces go, is on a different domain than From",
+		Evidence:    fmt.Sprintf("From domain %q, Return-Path domain %q", clipAddress(m.From.Domain), clipAddress(m.ReturnPath.Domain)),
+	}}
+}
+
+// sameDomain reports whether a and b are one domain, written in Unicode or
+// as punycode: bücher.de is xn--bcher-kva.de.
+func sameDomain(a, b string) bool {
+	return idnHost(a).ascii == idnHost(b).ascii
 }
 
 // fromEvidence shows a reading of From as `"Name" <address>`. %q escapes control and

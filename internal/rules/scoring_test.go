@@ -33,6 +33,11 @@ func TestScore(t *testing.T) {
 		{"20 is suspicious", []rules.Finding{f("URL_IP_HOST", high)}, []int32{20}, 20, suspicious},
 		{"50 is phishing", []rules.Finding{f("LINK_TEXT_MISMATCH", high), f("AUTH_DMARC_FAIL", high)},
 			[]int32{25, 25}, 50, phishing},
+		// An override is for a rule's HIGH findings: a LOW one is worth 5 (#52).
+		{"override only for HIGH", []rules.Finding{f("LINK_TEXT_MISMATCH", low), f("LINK_TEXT_MISMATCH", low),
+			f("LINK_TEXT_MISMATCH", low)}, []int32{5, 5, 0}, 10, clean},
+		{"HIGH and LOW of one rule", []rules.Finding{f("LINK_TEXT_MISMATCH", low), f("LINK_TEXT_MISMATCH", high)},
+			[]int32{5, 25}, 30, suspicious},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

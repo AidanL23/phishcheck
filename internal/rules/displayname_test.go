@@ -2,6 +2,7 @@ package rules
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -77,6 +78,67 @@ func TestDisplayNameObfuscated(t *testing.T) {
 		if got := check(displayNameObfuscated{}, &email.Message{From: from}); len(got) != 0 {
 			t.Errorf("From %+v: got %+v, want none", from, got)
 		}
+	}
+}
+
+// TestAddedBrands: each brand added for #42 and #51 fires on an impersonation
+// and stays quiet on its own domains.
+func TestAddedBrands(t *testing.T) {
+	for _, tt := range []struct {
+		name, from, domain, brand string // brand "" means no finding
+	}{
+		{"correios", "Correios Aduana", "encomenda.online", "correios"},
+		{"correios itself", "Correios", "correios.com.br", ""},
+		{"portugal's post, also correios", "CTT Correios", "ctt.pt", ""},
+		{"bradesco", "Bradesco Prime", "outlook.com", "bradesco"},
+		{"bradesco in a dotted name", "banco.bradesco", "evil.net", "bradesco"},
+		{"bradesco itself", "Bradesco", "bradesco.com.br", ""},
+		{"bradesco under its own TLD", "Banco Bradesco", "banco.bradesco", ""},
+		{"ledger phrase", "Ledger Support", "info.com", "ledger"},
+		{"ledger phrase with a sign", "Ledger Live™", "evil.net", "ledger"},
+		{"ledger itself", "Ledger Live", "ledger.com", ""},
+		{"ledger's French domain", "Ledger Support", "ledger.fr", ""},
+		{"ledger's old domain", "Ledger Wallet", "ledgerwallet.com", ""},
+		{"ledger alone is a word", "Ledger", "evil.net", ""},
+		{"accounting ledger", "General Ledger Team", "example.org", ""},
+		{"trust wallet", "Trust Wallet", "trust-wallet.com", "trustwallet"},
+		{"trustwallet run together", "TrustWallet App", "evil.net", "trustwallet"},
+		{"trust wallet itself", "Trust Wallet", "trustwallet.com", ""},
+		{"metamask", "MetaMask Support", "wonolo.com", "metamask"},
+		{"metamask itself", "MetaMask", "metamask.io", ""},
+		{"metamask's .com", "MetaMask", "metamask.com", ""},
+		{"mercado pago", "Mercado Pago", "hotmail.com", "mercadopago"},
+		{"mercadopago run together", "MercadoPago", "evil.net", "mercadopago"},
+		{"mercado pago itself", "Mercado Pago", "mercadopago.com.br", ""},
+		{"mercado pago in Argentina", "Mercado Pago", "mercadopago.com.ar", ""},
+		{"mercado pago from mercado livre", "Mercado Pago", "mercadolivre.com.br", ""},
+		{"detran", "Detran - Aviso Urgente", "evil.net", "detran"},
+		{"detran with a state", "DETRAN-SP Notifica", "hotmail.com", "detran"},
+		{"detran from no real domain", "Alerta Detran", "", "detran"},
+		{"detran from another gov.br domain", "Detran - Alerta", "cnhregular.gov.br", "detran"},
+		{"detran from a .com.br", "Detran", "detran.com.br", "detran"},
+		{"detran.gov.br has no state", "Detran", "detran.gov.br", "detran"},
+		{"detran itself", "Detran-SP", "detran.sp.gov.br", ""},
+		{"detran in another state", "DETRAN/DF", "detran.df.gov.br", ""},
+		{"detran in Goias", "Detran-GO", "goias.gov.br", ""},
+		{"receita federal", "Receita Federal - Tributos", "evil.net", "receitafederal"},
+		{"receita federal itself", "Receita Federal", "rfb.gov.br", ""},
+		{"receita federal staff, under the Ministry of Finance", "Receita Federal", "fazenda.gov.br", ""},
+		{"receita federal on a state treasury's domain", "Receita Federal", "fazenda.sp.gov.br", "receitafederal"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &email.Message{From: addr(tt.from, "a@"+tt.domain, tt.domain)}
+			got := check(displayNameBrandMismatch{}, m)
+			if tt.brand == "" {
+				if len(got) != 0 {
+					t.Errorf("got %+v, want none", got)
+				}
+				return
+			}
+			if len(got) != 1 || !strings.Contains(got[0].Evidence, "(brand: "+tt.brand+")") {
+				t.Errorf("got %+v, want one finding for %s", got, tt.brand)
+			}
+		})
 	}
 }
 
@@ -338,5 +400,138 @@ func TestDisguisedNameIsSuspicious(t *testing.T) {
 	all := append(obfuscated, displayNameBrandMismatch{}.Check(context.Background(), m)...)
 	if got := Score(all); got.Total != suspiciousAt {
 		t.Errorf("score = %d, want %d (SUSPICIOUS) from %+v", got.Total, suspiciousAt, all)
+	}
+}
+
+// TestNameGapsAndJoins: the gaps a reader sees in a name, and the characters
+// that join or end a word, for the sender rules (#44). Each From goes
+// through email.Parse, so quoted encoded names are read as a client shows them.
+func TestNameGapsAndJoins(t *testing.T) {
+	const brand, obfuscated, embedded = "DISPLAY_NAME_BRAND_MISMATCH", "DISPLAY_NAME_OBFUSCATED", "DISPLAY_NAME_EMBEDDED_ADDRESS"
+	for _, tt := range []struct {
+		name, from string
+		want       []string
+	}{
+		{"filler after the sender's own address", "\"jane@x.com\u3164Smith\" <jane@x.com>", []string{obfuscated}},
+		{"filler after another address", "\"john@example.com\u3164Smith\" <jane@x.com>", []string{embedded, obfuscated}},
+		// A client may draw a filler as nothing, so a domain split by one
+		// is still another domain (review of PR #53).
+		{"filler inside another domain", "\"billing@acme\u3164corp.com\" <x@evil.net>", []string{embedded, obfuscated}},
+		{"filler inside a brand's domain", "\"service@pay\u3164pal.com\" <x@evil.net>", []string{embedded, brand, obfuscated}},
+		{"filler inside the sender's own TLD", "\"alerts@secure.co\u3164m\" <x@secure.co>", []string{embedded, obfuscated}},
+		{"unassigned Windows-1252 code in a brand", "Pay\u0081Pal <a@evil.net>", []string{brand, obfuscated}},
+		{"two unassigned Windows-1252 codes in a brand", "Pay\u0081\u008dPal <a@evil.net>", []string{brand, obfuscated}},
+		{"the same unassigned code twice in a brand", "Pay\u0081\u0081Pal <a@evil.net>", []string{brand, obfuscated}},
+		{"unassigned run after a non-ASCII letter", "\u00c3\u0081\u008dcaro <a@x.com>", nil},
+		{"Windows-1252 apostrophe", "Dick\u0092s Sporting Goods <a@dicks.com>", nil},
+		{"two fillers in a brand", "Wells\u3164Far\u3164go <a@evil.net>", []string{brand, obfuscated}},
+		{"superscript TM", "PayPal\u1d40\u1d39 <a@evil.net>", []string{brand}},
+		{"letter-class apostrophe", "P\u0430ypal\u02bcs Support <a@evil.net>", []string{brand, obfuscated}},
+		{"letter-class apostrophe in a name", "O\u02bcBrien <a@example.org>", nil},
+		{"brand against Chinese", "P\u0430yPal\u5b98\u65b9 <a@evil.net>", []string{brand, obfuscated}},
+		{"brand against Japanese", "Amazon\u30ab\u30b9 <a@evil.net>", []string{brand}},
+		{"Chinese before a brand", "\u5b98\u65b9PayPal <a@evil.net>", []string{brand}},
+		{"small palochka as an l", "\u04cfCloud <a@evil.net>", []string{brand, obfuscated}},
+		{"small palochka as an i", "L\u04cfnkedIn <a@evil.net>", []string{brand, obfuscated}},
+		{"control in a brand, control after it", "\"=?UTF-8?Q?Pay=00Pal=01Support?=\" <a@evil.net>", []string{brand, obfuscated}},
+		{"filler in a brand, control after it", "\"=?UTF-8?Q?Pay=E3=85=A4Pal=01Support?=\" <a@evil.net>", []string{brand, obfuscated}},
+		{"real spaces never join a brand", "\"=?UTF-8?Q?Linked_In=E3=85=A4Group?=\" <a@example.org>", []string{obfuscated}},
+		// Clients drop the space between encoded-words, so the reader sees an
+		// address at x.comacme.inc or secure.corp-bank.com, as main reports
+		// (review of PR #53, reversing #44's exception for the first).
+		{"own address, then an encoded word", "\"=?UTF-8?Q?jane@x.com?= =?UTF-8?Q?Acme.Inc?=\" <jane@x.com>", []string{embedded}},
+		{"own address stretched into another domain", "\"=?UTF-8?Q?alerts@secure.co?= =?UTF-8?Q?rp-bank.com?=\" <x@secure.co>", []string{embedded}},
+		// Joined, the letters make a real TLD: the reader sees jane@x.company
+		// and alerts@mybank.com, other domains (review of PR #53).
+		{"own address, then letters of a real TLD", "\"=?UTF-8?Q?jane@x.co?= =?UTF-8?Q?Mpany?=\" <jane@x.co>", []string{embedded}},
+		{"own address stretched into .com", `"=?utf-8?Q?alerts@mybank.co?=" "=?utf-8?Q?m?=" <a@mybank.co>`, []string{embedded}},
+		{"another address split across words", "\"=?UTF-8?Q?support@example?= =?UTF-8?Q?.com?=\" <a@evil.net>", []string{embedded}},
+		{"unassigned character, quoted and encoded", "\"=?UTF-8?B?UGF5UGFs4oGlU3VwcG9ydA==?=\" <a@evil.net>", []string{brand, obfuscated}},
+		{"noncharacter, quoted and encoded", "\"=?UTF-8?B?UGF5UGFs77+wU3VwcG9ydA==?=\" <a@evil.net>", []string{brand, obfuscated}},
+		{"unassigned tag, quoted and encoded", "\"=?UTF-8?B?UGF5UGFs86CCgFN1cHBvcnQ=?=\" <a@evil.net>", []string{brand, obfuscated}},
+		{"Cyrillic name and a circled R", "\u041c\u0422\u0421\u24c7 <a@mts.ru>", nil},
+		{"Cyrillic name and a circled M", "\u041c\u0422\u0421\u24c2 <a@mts.ru>", nil},
+		{"Cyrillic name and a TEL sign", "\u041c\u0422\u0421\u2121 <a@mts.ru>", nil},
+		{"Cyrillic name and a MHz sign", "\u041c\u0422\u0421\u3392 <a@mts.ru>", nil},
+		{"circled letter next to a disguised word", "\u24c5\u0430ypal <a@evil.net>", []string{brand, obfuscated}},
+		// Review of #44: circled letters inside a Cyrillic disguise are letters.
+		{"circled letters among Cyrillic lookalikes", "=?UTF-8?Q?=E2=93=85=D0=B0=D1=83=E2=93=85=D0=B0=E2=93=81?= <a@evil.com>", []string{brand, obfuscated}},
+		// UTF-8 labeled ISO-8859-1 puts unassigned1252 characters after Ã or Ñ.
+		{"UTF-8 name labeled ISO-8859-1", "=?ISO-8859-1?Q?=C3=8Dcaro_Silva?= <a@example.org>", nil},
+		{"UTF-8 Cyrillic name labeled ISO-8859-1", "=?ISO-8859-1?Q?=D0=90=D0=BB=D0=B5=D0=BA=D1=81=D0=B0=D0=BD=D0=B4=D1=80?= <a@example.org>", nil},
+		// Found comparing random names with main: an unassigned character still
+		// parts words, a circled letter reads as a letter, and Ⓡ between a
+		// Cyrillic word and a brand is a gap.
+		{"unassigned character before a disguised brand", "=?UTF-8?Q?=D0=9C=D0=A2=D0=A1=C2=81P=D0=B0yPal?= <a@acmeshop.com>", []string{brand, obfuscated}},
+		{"circled letter between Cyrillic and Latin", "\u0430\u24c1PayPal <a@evil.net>", []string{obfuscated}},
+		{"circled R between Cyrillic and a brand", "\u0443\u24c7Detran <a@evil.net>", []string{brand}},
+		// crypto.com has a dot, which the joined reading must find too; without
+		// it, "crypto com" is ordinary Portuguese (review of PR #53).
+		// Unpadded base64: one client shows every letter, Thunderbird drops
+		// the incomplete last group. Either can be the brand (review of #43).
+		{"brand in the last base64 group", "=?utf-8?B?U2VjdXJlIFBheVBhbA?= <a@evil.net>", []string{brand}},
+		{"brand once Thunderbird cuts the last group", "=?utf-8?B?REhMdG8?= <a@evil.net>", []string{brand}},
+		{"crypto.com split by a filler", "Cryp\u3164to.com\u3164Support <a@evil.net>", []string{brand, obfuscated}},
+		{"crypto com split by a filler, no dot", "Cryp\u3164to com\u3164Suporte <a@evil.net>", []string{obfuscated}},
+		// A sign that ends a word ends the brand, joined or not; NFKC would
+		// spell it as letters stuck to the brand (review of PR #53).
+		{"brand split by a filler, then TM", "\"Pay\u3164Pal\u2122 Support\" <a@evil.net>", []string{brand, obfuscated}},
+		{"brand split by a filler, then SM", "\"Pay\u3164Pal\u2120\" <a@evil.net>", []string{brand, obfuscated}},
+		{"brand split by a filler, then superscript TM", "\"Pay\u3164Pal\u1d40\u1d39\" <a@evil.net>", []string{brand, obfuscated}},
+		{"brand split by a filler, then circled R", "\"Pay\u3164Pal\u24c7\" <a@evil.net>", []string{brand, obfuscated}},
+		{"circled R after a brand", "\"PayPal\u24c7 Support\" <a@evil.net>", []string{brand}},
+		{"circled M at the end", "\"PayPal\u24c2\" <a@evil.net>", []string{brand}},
+		{"circled R, hidden space, Cyrillic word", "\"Crypto\u24c7\u200b\u041c\u0422\u0421\" <a@x.com>", []string{obfuscated}},
+		// net/mail decodes the first word and leaves the unpadded one; the
+		// name is decoded from the header as written (review of PR #53).
+		{"brand across a good word and unpadded base64", "=?utf-8?Q?Pay?= =?utf-8?B?UGFsIFN1cHBvcnQ?= <a@evil.net>", []string{brand}},
+		{"brand across a good word and unpadded base64, cut short", "=?utf-8?Q?Meta?= =?utf-8?B?TWFzaw?= <a@evil.example.net>", []string{brand}},
+		{"address across unpadded base64 and a good word", "=?utf-8?B?YUBwYXk?= =?utf-8?Q?pal.com?= <a@evil.example.net>", []string{embedded, brand}},
+		{"address across Q words, a raw filler in one", "=?utf-8?Q?a@x.\u3164?= =?utf-8?Q?com?= <a@evil.example.net>", []string{embedded}},
+		{"address across Q words, a raw filler in one, quoted", "\"=?utf-8?Q?a@x.\u3164\u3164?= =?utf-8?Q?com?=\" <a@evil.example.net>", []string{embedded}},
+		{"circled R after a brand, its own sender", "\"PayPal\u24c7\" <service@paypal.com>", nil},
+		{"circled R starting a brand", "\"\u24c7eceita Federal\" <a@evil.net>", []string{brand}},
+		{"circled R inside a brand", "\"Me\u24c7cado Pago\" <a@evil.net>", []string{brand}},
+		// A label after the sender's own domain is another domain, not a join.
+		{"own address, then another domain's labels", "\"=?UTF-8?Q?a=40x.com?= =?UTF-8?Q?.paypal.com?=\" <a@x.com>", []string{brand, embedded}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := email.Parse([]byte("From: "+tt.from+"\r\n\r\nhi\r\n"), email.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, r := range []Rule{displayNameBrandMismatch{}, displayNameEmbeddedAddress{}, displayNameObfuscated{}} {
+				if len(r.Check(context.Background(), m)) > 0 {
+					got = append(got, r.ID())
+				}
+			}
+			slices.Sort(got)
+			want := slices.Sorted(slices.Values(tt.want))
+			if !slices.Equal(got, want) {
+				t.Errorf("got %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestDomainMatch: a * in a brand domain stands for exactly one label (#51).
+func TestDomainMatch(t *testing.T) {
+	for _, tt := range []struct {
+		pattern, registered string
+		want                bool
+	}{
+		{"rfb.gov.br", "rfb.gov.br", true},
+		{"rfb.gov.br", "xrfb.gov.br", false},
+		{"detran.*.gov.br", "detran.sp.gov.br", true},
+		{"detran.*.gov.br", "detran.gov.br", false},
+		{"detran.*.gov.br", "detran..gov.br", false},
+		{"detran.*.gov.br", "detran.a.b.gov.br", false},
+		{"detran.*.gov.br", "xdetran.sp.gov.br", false},
+		{"detran.*.gov.br", "detran.sp.gov.br.evil.net", false},
+	} {
+		if got := domainMatch(tt.pattern, tt.registered); got != tt.want {
+			t.Errorf("domainMatch(%q, %q) = %v, want %v", tt.pattern, tt.registered, got, tt.want)
+		}
 	}
 }

@@ -316,12 +316,154 @@ func TestDNSWhichDomainsAreQueried(t *testing.T) {
 	})
 }
 
+// subMsg is a message from a subdomain, with the registered domain the parser
+// would give it and a trusted Authentication-Results header with this DMARC
+// result ("" for none).
+func subMsg(domain, registered, dmarc string) *email.Message {
+	m := &email.Message{From: &email.Address{Address: "x@" + domain, Domain: domain, RegisteredDomain: registered}}
+	if dmarc != "" {
+		m.AuthResults = []email.AuthResult{{AuthservID: "mx.example", DMARC: dmarc, DMARCFrom: domain, Trusted: true}}
+	}
+	return m
+}
+
+// A From subdomain with no records of its own and a trusted DMARC pass is
+// judged by its registered domain: if that has an MX, NO_MX and NXDOMAIN are
+// dropped (issue #49). Everything else is as for any other domain.
+func TestDNSSubdomainOfMailDomain(t *testing.T) {
+	const sub, org = "news.brand.test", "brand.test"
+	orgMX := mx(org)
+	addr := map[string][]string{sub: {"192.0.2.1"}}
+	tests := []struct {
+		name    string
+		r       Resolver
+		want    []string
+		queries []string
+	}{
+		// NXDOMAIN returns before the SPF check, so nothing is left. Main
+		// scores the same answers 30.
+		{"nothing on the subdomain, registered has MX", &dnstest.Resolver{MX: orgMX},
+			nil, []string{sub, sub, sub, org}},
+		{"no MX, no address, has SPF", &dnstest.Resolver{MX: orgMX, TXT: spf(sub)},
+			nil, []string{sub, sub, sub, org}},
+		{"no MX but an address, no SPF", &dnstest.Resolver{MX: orgMX, Hosts: addr},
+			[]string{"SENDER_DOMAIN_NO_SPF:MEDIUM"}, []string{sub, sub, sub, org}},
+		{"registered has no MX either", &dnstest.Resolver{Hosts: map[string][]string{org: {"192.0.2.1"}}},
+			[]string{"SENDER_DOMAIN_NXDOMAIN:HIGH"}, []string{sub, sub, sub, org}},
+		{"registered MX lookup times out", failing{Resolver: &dnstest.Resolver{Err: map[string]error{org: dnstest.Timeout(org)}}},
+			[]string{"SENDER_DOMAIN_NXDOMAIN:HIGH", "DNS_LOOKUP_FAILED:INFO"}, []string{sub, sub, sub, org}},
+		// No extra lookup when nothing needs explaining.
+		{"subdomain has its own MX", &dnstest.Resolver{MX: mx(sub), TXT: spf(sub)},
+			nil, []string{sub, sub}},
+		{"subdomain has MX but no SPF", &dnstest.Resolver{MX: mx(sub)},
+			[]string{"SENDER_DOMAIN_NO_SPF:MEDIUM"}, []string{sub, sub}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := &recording{Resolver: tt.r}
+			got := runDNS(t, rec, time.Second, subMsg(sub, org, "pass"))
+			if !slices.Equal(ids(got), tt.want) {
+				t.Errorf("findings = %v, want %v", ids(got), tt.want)
+			}
+			if !slices.Equal(rec.names, tt.queries) {
+				t.Errorf("queried %v, want %v", rec.names, tt.queries)
+			}
+		})
+	}
+
+	t.Run("a registered domain is not asked twice", func(t *testing.T) {
+		rec := &recording{Resolver: &dnstest.Resolver{}}
+		got := runDNS(t, rec, time.Second, subMsg(org, org, "pass"))
+		if want := []string{"SENDER_DOMAIN_NXDOMAIN:HIGH"}; !slices.Equal(ids(got), want) {
+			t.Errorf("findings = %v, want %v", ids(got), want)
+		}
+		if want := []string{org, org, org}; !slices.Equal(rec.names, want) {
+			t.Errorf("queried %v, want %v (MX, TXT, address)", rec.names, want)
+		}
+	})
+
+	t.Run("the failure evidence names the registered domain", func(t *testing.T) {
+		r := &dnstest.Resolver{Err: map[string]error{org: dnstest.Timeout(org)}}
+		got := runDNS(t, r, time.Second, subMsg(sub, org, "pass"))
+		last := got[len(got)-1]
+		if want := `From domain "news.brand.test": MX lookup for "brand.test": i/o timeout`; last.Evidence != want {
+			t.Errorf("evidence = %q, want %q", last.Evidence, want)
+		}
+	})
+}
+
+// Without a trusted DMARC pass on its own, the subdomain is judged as main
+// judged it, and the registered domain is never asked.
+func TestDNSSubdomainWithoutDMARCPass(t *testing.T) {
+	const sub, org = "news.brand.test", "brand.test"
+	r := &dnstest.Resolver{MX: mx(org)} // nothing on the subdomain
+	untrusted := subMsg(sub, org, "pass")
+	untrusted.AuthResults[0].Trusted = false
+	mixed := subMsg(sub, org, "pass")
+	mixed.AuthResults = append(mixed.AuthResults, email.AuthResult{DMARC: "fail", Trusted: true})
+	// Only the topmost trusted header can pass: a lower one may be the
+	// sender's own, written as the receiving server's (review of PR #53).
+	passBelow := subMsg(sub, org, "pass")
+	passBelow.AuthResults = append([]email.AuthResult{{SPF: "pass", Trusted: true}}, passBelow.AuthResults...)
+	// DMARC judged another From header: a message can carry two (review).
+	otherFrom := subMsg(sub, org, "pass")
+	otherFrom.AuthResults[0].DMARCFrom = "attacker.test"
+	noHeaderFrom := subMsg(sub, org, "pass")
+	noHeaderFrom.AuthResults[0].DMARCFrom = ""
+	for name, m := range map[string]*email.Message{
+		"no Authentication-Results":            subMsg(sub, org, ""),
+		"untrusted pass":                       untrusted,
+		"trusted fail":                         subMsg(sub, org, "fail"),
+		"trusted none":                         subMsg(sub, org, "none"),
+		"one trusted pass, one trusted fail":   mixed,
+		"pass below a trusted spf-only header": passBelow,
+		"pass for another From domain":         otherFrom,
+		"pass without header.from":             noHeaderFrom,
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recording{Resolver: r}
+			got := runDNS(t, rec, time.Second, m)
+			if want := []string{"SENDER_DOMAIN_NXDOMAIN:HIGH"}; !slices.Equal(ids(got), want) {
+				t.Errorf("findings = %v, want %v", ids(got), want)
+			}
+			if slices.Contains(rec.names, org) {
+				t.Errorf("queried %v; the registered domain must not be asked", rec.names)
+			}
+		})
+	}
+
+	// DMARC says nothing about Reply-To, even when From passes.
+	t.Run("Reply-To subdomain", func(t *testing.T) {
+		m := dnsMsg("other.test")
+		m.ReplyTo = []*email.Address{subMsg(sub, org, "").From}
+		m.AuthResults = []email.AuthResult{{DMARC: "pass", DMARCFrom: "other.test", Trusted: true}}
+		rec := &recording{Resolver: &dnstest.Resolver{
+			MX:  map[string][]*net.MX{org: {{Host: "m."}}, "other.test": {{Host: "m."}}},
+			TXT: spf("other.test"),
+		}}
+		got := runDNS(t, rec, time.Second, m)
+		if want := []string{"SENDER_DOMAIN_NXDOMAIN:HIGH"}; !slices.Equal(ids(got), want) {
+			t.Errorf("findings = %v, want %v", ids(got), want)
+		}
+		if slices.Contains(rec.names, org) {
+			t.Errorf("queried %v; the registered domain must not be asked", rec.names)
+		}
+	})
+}
+
 // MaxDNSLookups is what the worker multiplies by the timeout, so it has to be
-// the real worst case: three lookups for each of three domains.
+// the real worst case: three lookups for each of three subdomains, plus the
+// registered domain's MX for the From subdomain.
 func TestMaxDNSLookupsIsTheWorstCase(t *testing.T) {
-	rec := &recording{Resolver: &dnstest.Resolver{}} // nothing exists: MX, address and TXT all run
-	// Distinct names that all resolve to "not found", so every lookup type runs.
-	runDNS(t, rec, time.Second, dnsMsg("a.test", "b.test", "c.test", "d.test", "e.test"))
+	rec := &recording{Resolver: &dnstest.Resolver{}} // nothing exists: every lookup runs
+	// Distinct subdomains that all resolve to "not found", so every lookup
+	// type runs. Only From gets the registered domain's MX.
+	m := &email.Message{From: &email.Address{Domain: "x.a.test", RegisteredDomain: "a.test"}}
+	m.AuthResults = []email.AuthResult{{DMARC: "pass", DMARCFrom: "x.a.test", Trusted: true}}
+	for _, d := range []string{"b", "c", "d", "e"} {
+		m.ReplyTo = append(m.ReplyTo, &email.Address{Domain: "x." + d + ".test", RegisteredDomain: d + ".test"})
+	}
+	runDNS(t, rec, time.Second, m)
 	if len(rec.names) != MaxDNSLookups {
 		t.Fatalf("%d lookups, MaxDNSLookups is %d", len(rec.names), MaxDNSLookups)
 	}

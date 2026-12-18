@@ -50,6 +50,14 @@ func TestRuleEdgeCases(t *testing.T) {
 		// pass just because the rule never fires on hand-built headers.
 		{"dmarc fail trusted (control)", authDMARCFail,
 			&email.Message{AuthResults: trustedAR("fail")}, 1, ""},
+		// A pass for one From header doesn't hide a fail for the other in
+		// the same header (review of PR #53).
+		{"dmarc fail beside a pass in one header", authDMARCFail,
+			&email.Message{AuthResults: []email.AuthResult{email.ParseAuthResults(
+				"mx.example.com; dmarc=pass header.from=evil.net; dmarc=fail header.from=paypal.com", "mx.example.com")}}, 1, "paypal.com"},
+		{"dmarc none beside a pass in one header", authDMARCFail,
+			&email.Message{AuthResults: []email.AuthResult{email.ParseAuthResults(
+				"mx.example.com; dmarc=pass header.from=evil.net; dmarc=none header.from=x.com", "mx.example.com")}}, 0, ""},
 
 		// --- REPLY_TO_MISMATCH: every Reply-To is checked, in any order.
 		{"reply-to: second of two mismatches", replyToMismatch{},

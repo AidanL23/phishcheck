@@ -7,6 +7,7 @@ package email
 type Message struct {
 	From        *Address      // nil if there is no From header
 	ReplyTo     []*Address    // empty if there is no Reply-To header
+	ReturnPath  *Address      // the topmost Return-Path; nil if there is none or it is the null <>
 	Subject     string        // encoded-words decoded
 	Received    []ReceivedHop // header order: index 0 is the most recent hop
 	AuthResults []AuthResult  // one per Authentication-Results header, header order
@@ -18,10 +19,12 @@ type Message struct {
 	RawSHA256   string        // hex SHA-256 of the exact bytes submitted
 }
 
-// Address is one parsed mailbox from From or Reply-To.
+// Address is one parsed mailbox from From, Reply-To or Return-Path.
 type Address struct {
-	Name             string // display name, decoded; stays encoded if quoted with an unknown charset; empty if none
+	Name             string // display name with each encoded-word decoded on its own, as Thunderbird shows it; a word that can't be decoded stays as written; empty if none
 	StdName          string // the name as net/mail decodes it; differs only if the encoding is malformed
+	CutName          string // Name with base64 that lost its padding cut to whole groups, as Thunderbird shows it; "" when it is Name
+	WrittenName      string // the name as a lenient client shows it: from the header as written when net/mail left an encoded-word, and Q with raw bytes past ASCII decoded; "" when it is Name
 	Address          string // local@domain; empty if the header failed to parse
 	Domain           string // lowercased part after the last '@'; the DNS rules look this up
 	RegisteredDomain string // eTLD+1 of Domain; empty means unknown, so never treat two empties as a match
@@ -50,10 +53,14 @@ type Attachment struct {
 
 // Link is one URL found in the email. Nothing is fetched or resolved.
 type Link struct {
-	Href   string // as written in the email, entities decoded, spaces trimmed; kept for evidence
-	Text   string // visible text of an <a>, whitespace collapsed; empty for other sources
-	Host   string // lowercased hostname, no port, brackets or trailing dot; empty for mailto:, cid:, relative or unparseable
-	Source string // where it came from: one of the Source constants
+	Href     string // as written in the email, entities decoded, spaces trimmed; kept for evidence
+	Text     string // visible text of an <a>, whitespace collapsed; empty for other sources
+	Joined   string // Text with no gap at a block tag where the text plainly runs on (see readings), which CSS can draw inline; "" when it is Text
+	Glued    string // Text with no gap at any block tag, as main read it; "" when it is Text or Joined
+	Touching string // Glued with no whitespace at a block's edge either, as cells draw it; "" when it is Text, Joined or Glued
+	Apart    string // a line for each word Joined pulled lone words into: that word, then the word from after each, longest first ("Visit</div><div>paypal.c</div><div>om": Visitpaypal.com paypal.com); at most 20 words; "" when it pulled none
+	Host     string // lowercased hostname, no port, brackets or trailing dot; empty for mailto:, cid:, relative or unparseable
+	Source   string // where it came from: one of the Source constants
 }
 
 // Where a Link was found. Rules filter on this, e.g. LINK_TEXT_MISMATCH
@@ -76,6 +83,9 @@ func (m *Message) stringFields() []*string {
 	ps := []*string{&m.Subject, &m.RawSHA256}
 	if m.From != nil {
 		ps = append(ps, m.From.stringFields()...)
+	}
+	if m.ReturnPath != nil {
+		ps = append(ps, m.ReturnPath.stringFields()...)
 	}
 	for _, a := range m.ReplyTo {
 		if a != nil { // the slice holds pointers, so a nil entry is possible
@@ -109,7 +119,7 @@ func (m *Message) stringFields() []*string {
 }
 
 func (a *Address) stringFields() []*string {
-	return []*string{&a.Name, &a.StdName, &a.Address, &a.Domain, &a.RegisteredDomain, &a.Raw}
+	return []*string{&a.Name, &a.StdName, &a.CutName, &a.WrittenName, &a.Address, &a.Domain, &a.RegisteredDomain, &a.Raw}
 }
 
 // Index is an int, so it is not listed.
@@ -126,5 +136,5 @@ func (at *Attachment) stringFields() []*string {
 // Source is always one of our constants, but the coverage test counts every
 // string field, and cleaning it costs nothing.
 func (l *Link) stringFields() []*string {
-	return []*string{&l.Href, &l.Text, &l.Host, &l.Source}
+	return []*string{&l.Href, &l.Text, &l.Joined, &l.Glued, &l.Touching, &l.Apart, &l.Host, &l.Source}
 }

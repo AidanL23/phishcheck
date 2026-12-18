@@ -9,9 +9,11 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+	"golang.org/x/net/publicsuffix"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -344,7 +346,7 @@ func extractHTMLLinks(body string) (links []Link, text string, err error) {
 			continue
 		}
 		if l.Source == SourceHTMLAnchor {
-			l.Text = visibleText(n)
+			l.Text, l.Joined, l.Glued, l.Touching, l.Apart = visibleText(n)
 		}
 		links = append(links, l)
 	}
@@ -394,11 +396,15 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 	var outside, inside strings.Builder
 	open := -1         // index of the anchor whose text is being read, or -1
 	var skip atom.Atom // set inside <script> or <style>
+	// For each block element open in the anchor, whether its style draws it
+	// inline: an end tag has no attributes to tell.
+	var inline []bool
 
 	closeAnchor := func() {
 		if open >= 0 {
-			links[open].Text = strings.Join(strings.Fields(inside.String()), " ")
-			open = -1
+			l := &links[open]
+			l.Text, l.Joined, l.Glued, l.Touching, l.Apart = readings(inside.String())
+			open, inline = -1, inline[:0]
 			inside.Reset()
 		}
 	}
@@ -414,6 +420,15 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 			if t.DataAtom == atom.Script || t.DataAtom == atom.Style {
 				skip = t.DataAtom
 			}
+			if open >= 0 && blockTags[t.DataAtom] {
+				drawn := drawnInline(t.DataAtom, t.Attr)
+				if !voidBlock(t.DataAtom) {
+					inline = append(inline, drawn)
+				}
+				if !drawn {
+					inside.WriteByte(blockGap) // as in appendText
+				}
+			}
 			if t.DataAtom == atom.A {
 				closeAnchor() // anchors don't nest
 			}
@@ -424,7 +439,17 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 				}
 			}
 		case html.EndTagToken:
-			switch t := z.Token(); t.DataAtom {
+			t := z.Token()
+			if open >= 0 && blockTags[t.DataAtom] {
+				drawn := false
+				if n := len(inline); n > 0 && !voidBlock(t.DataAtom) {
+					drawn, inline = inline[n-1], inline[:n-1]
+				}
+				if !drawn {
+					inside.WriteByte(blockGap) // as in appendText
+				}
+			}
+			switch t.DataAtom {
 			case atom.A:
 				closeAnchor()
 			case skip:
@@ -434,7 +459,7 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 			switch {
 			case skip != 0:
 			case open >= 0:
-				inside.Write(z.Text())
+				inside.WriteString(strings.ReplaceAll(string(z.Text()), string(blockGap), ""))
 			default:
 				outside.Write(z.Text())
 				outside.WriteByte(' ')
@@ -444,13 +469,194 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 }
 
 // visibleText joins the text under an anchor and collapses whitespace. Nodes
-// are joined with no separator, because kits split a domain across tags
-// (pay<b>pal</b><span>.com</span>) to dodge text matching, and a space
-// would break it apart again. A link nested inside n keeps its own text.
-func visibleText(n *html.Node) string {
+// inside inline tags are joined with no separator, because kits split a
+// domain across tags (pay<b>pal</b><span>.com</span>) to dodge text matching,
+// and a space would break it apart again. A block element such as <div>, <td>
+// or <br> usually starts a new line or cell on screen, so text gets a space
+// there: otherwise "month.</div><div>Read" reads as the domain month.read
+// (issue #50). But CSS can draw blocks inline, and table cells touch, so
+// joined and glued are readings without some or all of those spaces (see
+// readings). A link nested inside n keeps its own text.
+func visibleText(n *html.Node) (text, joined, glued, touching, apart string) {
 	var b strings.Builder
 	appendText(&b, n, false)
-	return strings.Join(strings.Fields(b.String()), " ")
+	return readings(b.String())
+}
+
+// blockGap marks a block tag's edge in anchor text. The parser drops NUL from
+// text, and the tokenizer path removes it, so an email can't write one.
+const blockGap = '\x00'
+
+// readings returns raw with whitespace collapsed, once with a space at each
+// blockGap and once joined where the text plainly runs on: the next block
+// starts with a dot or hyphen, the last one ends with a hyphen, one word
+// goes on a domain or address after its dot, or a label is split
+// ("www.irs.g</div><div>ov"). CSS can
+// draw "portal.acme</div><div>.com" on one line, but "shipped.</div><div>UPS"
+// and "month.</div><div>Read" are two sentences, not shipped.ups and
+// month.read (#50 and its review). glued has no gap at any block tag, as main
+// read anchor text, for "www.payp</div><div>al.com", and touching also drops
+// the whitespace at block edges, which cells draw as nothing
+// ("payp</td>\n<td>al.com") but inline blocks as a space; the rules trust
+// both only for a brand's own domain. Each is "" when it is one before it.
+// apart lists the domains joined would be without the lone words it pulled
+// in (see apartWords), which the rules also trust for a brand's only.
+func readings(raw string) (text, joined, glued, touching, apart string) {
+	text = strings.Join(strings.Fields(strings.ReplaceAll(raw, string(blockGap), " ")), " ")
+	if !strings.ContainsRune(raw, blockGap) {
+		return text, "", "", "", ""
+	}
+	glued = strings.Join(strings.Fields(strings.ReplaceAll(raw, string(blockGap), "")), " ")
+	var b, t strings.Builder // joined and touching
+	gap := false             // a blockGap since the last text written
+	lastDot := -1            // where in b the last dot is
+	wordStart := 0           // where in b the last word starts
+	alone := true            // that word starts at a block, not after a space in one
+	// The spaces written between lone dotless words a block may have cut
+	// one word into ("payp</div><div>al.c"), since chainStart, and those
+	// to take out again.
+	var cuts, drop []int
+	chainStart := 0
+	var pulled []int // where each word that pulled cut words back in starts
+	for piece := range strings.SplitSeq(raw, string(blockGap)) {
+		// Whitespace at a block's edge or between blocks draws nothing, so
+		// "paypal</td>\n<td>.com" joins as "paypal</td><td>.com" does.
+		piece = strings.TrimSpace(piece)
+		if piece == "" {
+			gap = true
+			continue
+		}
+		t.WriteString(piece)
+		if gap {
+			last, _ := utf8.DecodeLastRuneInString(b.String())
+			first, _ := utf8.DecodeRuneInString(piece)
+			// After a dot, one word is the rest of a domain or address
+			// being written (see domainSoFar): "www.paypal.</div><div>com",
+			// "185.220.</td><td>101.4". A sentence goes on with more words
+			// ("heures.</p><p>se connecter") or a capital ("month.</div>
+			// <div>Read", "30s.</div><div>How?"), or ends in a word that is
+			// no domain ("Mutual.</td><td>185.220.101.4"), so it stays apart
+			// (reviews of PR #53).
+			tld := last == '.' && !strings.ContainsFunc(piece, unicode.IsSpace) && domainSoFar(b.String()[wordStart:], first, alone)
+			// Inside a label still being written: "www.irs.g</div><div>ov".
+			// Not after a whole TLD ("mercadopago.com</div><div>paypal"), a
+			// path or a word with no dot ("Visit</div><div>example.com"),
+			// which main joined into visitexample.com (review of PR #53).
+			// A TLD goes on too while it makes a longer one:
+			// "paypal.c</div><div>o</div><div>m" is .com, not .co.
+			label := b.String()[lastDot+1:]
+			inLabel := lastDot >= 0 && letterOrDigit(last) && letterOrDigit(first) && (openLabel(label, first) || grownTLD(label, piece))
+			if inLabel && len(cuts) > 0 {
+				// Then the words cut before it are this one too:
+				// "payp</div><div>al.c</div><div>om" is paypal.com, not
+				// al.com, and "18</td><td>5.220.1</td><td>01.4" an address.
+				drop, pulled = append(drop, cuts...), append(pulled, chainStart)
+				cuts, wordStart = cuts[:0], chainStart
+			}
+			if first != '.' && first != '-' && last != '-' && !tld && !inLabel {
+				// Letters cut from letters or digits from digits: "Visit"
+				// then "185.220.1" are two words.
+				sameKind := unicode.IsLetter(last) && unicode.IsLetter(first) || unicode.IsDigit(last) && unicode.IsDigit(first)
+				if !alone || !sameKind || strings.Contains(b.String()[wordStart:], ".") {
+					cuts = cuts[:0]
+				} else if len(cuts) == 0 || b.Len()-chainStart > 253 { // no domain is longer
+					cuts, chainStart = append(cuts[:0], b.Len()), wordStart
+				} else {
+					cuts = append(cuts, b.Len())
+				}
+				b.WriteByte(' ')
+				wordStart, alone = b.Len(), true
+			}
+		}
+		if i := strings.LastIndexByte(piece, '.'); i >= 0 {
+			lastDot = b.Len() + i
+		}
+		if i := strings.LastIndexFunc(piece, unicode.IsSpace); i >= 0 {
+			_, n := utf8.DecodeRuneInString(piece[i:])
+			wordStart, alone, cuts = b.Len()+i+n, false, cuts[:0]
+		}
+		b.WriteString(piece)
+		gap = true
+	}
+	s := b.String()
+	if len(drop) > 0 {
+		apart = apartWords(s, drop, pulled)
+		var j strings.Builder
+		from := 0
+		for _, i := range drop {
+			j.WriteString(s[from:i])
+			from = i + 1
+		}
+		j.WriteString(s[from:])
+		s = j.String()
+	}
+	joined = strings.Join(strings.Fields(s), " ")
+	touching = strings.Join(strings.Fields(t.String()), " ")
+	if touching == text || touching == joined || touching == glued {
+		touching = ""
+	}
+	if joined == text {
+		joined = ""
+	}
+	if glued == text || glued == joined {
+		glued = ""
+	}
+	return text, joined, glued, touching, apart
+}
+
+// maxApart caps the words apartWords returns, so a huge anchor can't make
+// one per cut: each copies up to 253 bytes.
+const maxApart = 20
+
+// apartWords returns a line for each word in s that pulled cut words back
+// in, starting at pulled: the word as joined, then the word from after each
+// of its cuts, longest first, with drop taken out. A lone word before a
+// split label may be the domain's start ("payp</div><div>al.c</div><div>om")
+// or a word of its own ("Visit</div><div>paypal.c</div><div>om", "Click
+// </div><div>here</div><div>paypal.c</div><div>om"), and nothing in the text
+// tells which, so joined takes them all and these are the rest: paypal.com
+// then al.com, Visitpaypal.com then paypal.com (review of PR #53). The
+// joined word comes first so the rules can see what the others are part
+// of. At most maxApart words, each cut to 253 bytes, the longest a domain
+// can be.
+func apartWords(s string, drop, pulled []int) string {
+	var lines []string
+	n := 0 // words so far
+	for k, start := range pulled {
+		end := len(s)
+		if k+1 < len(pulled) {
+			end = pulled[k+1]
+		}
+		words := []string{wordAt(s, drop, start)}
+		for i, _ := slices.BinarySearch(drop, start); i < len(drop) && drop[i] < end && n+len(words) < maxApart; i++ {
+			words = append(words, wordAt(s, drop, drop[i]+1))
+		}
+		lines = append(lines, strings.Join(words, " "))
+		if n += len(words); n == maxApart {
+			break
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// wordAt returns the word in s starting at from, with the cuts in drop
+// taken out, cut to 253 bytes.
+func wordAt(s string, drop []int, from int) string {
+	var w strings.Builder
+	next, _ := slices.BinarySearch(drop, from) // the next cut to take out
+	for j := from; j < len(s); {
+		if next < len(drop) && j == drop[next] {
+			j, next = j+1, next+1
+			continue
+		}
+		r, n := utf8.DecodeRuneInString(s[j:])
+		if unicode.IsSpace(r) || w.Len()+n > 253 {
+			break
+		}
+		w.WriteString(s[j : j+n])
+		j += n
+	}
+	return w.String()
 }
 
 // appendText writes the text under n to b, skipping <script> and <style>,
@@ -463,6 +669,8 @@ func visibleText(n *html.Node) string {
 func appendText(b *strings.Builder, n *html.Node, bodyScan bool) {
 	for c := range n.ChildNodes() {
 		switch {
+		case c.Type == html.TextNode && !bodyScan:
+			b.WriteString(strings.ReplaceAll(c.Data, string(blockGap), ""))
 		case c.Type == html.TextNode:
 			b.WriteString(c.Data)
 			if bodyScan {
@@ -472,8 +680,106 @@ func appendText(b *strings.Builder, n *html.Node, bodyScan bool) {
 			// not visible
 		case c.Type == html.ElementNode && c.DataAtom == atom.A && (bodyScan || attr(c.Attr, "href") != ""):
 			// anchor text: handled by that anchor's visibleText
+		case c.Type == html.ElementNode && blockTags[c.DataAtom] && !drawnInline(c.DataAtom, c.Attr):
+			gap := byte(blockGap)
+			if bodyScan {
+				gap = ' '
+			}
+			b.WriteByte(gap)
+			appendText(b, c, bodyScan)
+			b.WriteByte(gap)
 		default:
 			appendText(b, c, bodyScan)
 		}
 	}
+}
+
+// blockTags are the elements a mail client draws on their own line or in
+// their own cell, so text on either side of them never reads as one word.
+var blockTags = map[atom.Atom]bool{
+	atom.Address: true, atom.Article: true, atom.Aside: true, atom.Blockquote: true,
+	atom.Br: true, atom.Center: true, atom.Dd: true, atom.Div: true, atom.Dl: true,
+	atom.Dt: true, atom.Fieldset: true, atom.Figcaption: true, atom.Figure: true,
+	atom.Footer: true, atom.Form: true, atom.H1: true, atom.H2: true, atom.H3: true,
+	atom.H4: true, atom.H5: true, atom.H6: true, atom.Header: true, atom.Hr: true,
+	atom.Li: true, atom.Main: true, atom.Nav: true, atom.Ol: true, atom.P: true,
+	atom.Pre: true, atom.Section: true, atom.Table: true, atom.Tbody: true,
+	atom.Td: true, atom.Tfoot: true, atom.Th: true, atom.Thead: true, atom.Tr: true,
+	atom.Ul: true,
+}
+
+// drawnInline reports whether a block element's style attribute draws it
+// inline ("display:inline", "display: inline-block"), so its text runs on
+// from the text beside it, as "s" and "potify.com" draw spotify.com (review
+// of PR #53). CSS from a class or a <style> sheet isn't read. A <br> or <hr>
+// breaks the line whatever its style.
+func drawnInline(a atom.Atom, attrs []html.Attribute) bool {
+	if voidBlock(a) {
+		return false
+	}
+	display := ""
+	for decl := range strings.SplitSeq(attr(attrs, "style"), ";") {
+		if name, value, ok := strings.Cut(decl, ":"); ok && strings.EqualFold(strings.TrimSpace(name), "display") {
+			display = strings.ToLower(strings.TrimSpace(value)) // the last one wins
+		}
+	}
+	return strings.HasPrefix(display, "inline")
+}
+
+// voidBlock reports whether a is a block tag with no end tag.
+func voidBlock(a atom.Atom) bool { return a == atom.Br || a == atom.Hr }
+
+func letterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// domainSoFar reports whether word, which ends in a dot, is a domain or
+// address being written that a word starting with next goes on: one with a
+// dot already ("www.paypal.", "185.220."), or, alone in its block, digits
+// before digits ("185." then "220") or a label before a lowercase word
+// ("Secure-paypal." then "com"). A sentence ends a block of more words
+// ("Rated 3.", "Your order has shipped.") or is no label before the number
+// ("Mutual." then "185.220.101.4").
+func domainSoFar(word string, next rune, alone bool) bool {
+	w := strings.TrimSuffix(word, ".")
+	if w == "" || len(w) > 253 {
+		return false // no domain is longer, which also keeps this check cheap
+	}
+	if strings.Contains(w, ".") {
+		return unicode.IsLower(next) || unicode.IsDigit(next)
+	}
+	if !alone {
+		return false
+	}
+	digits := !strings.ContainsFunc(w, func(r rune) bool { return !unicode.IsDigit(r) })
+	label := !strings.ContainsFunc(w, func(r rune) bool { return !letterOrDigit(r) && r != '-' })
+	return digits && unicode.IsDigit(next) || label && unicode.IsLower(next)
+}
+
+// grownTLD reports whether label, a whole TLD, and the label piece starts
+// with make a longer one: "co" and "m".
+func grownTLD(label, piece string) bool {
+	end := strings.IndexFunc(piece, func(r rune) bool { return !letterOrDigit(r) && r != '-' })
+	if end < 0 {
+		end = len(piece)
+	}
+	if len(label)+end > 63 {
+		return false // no label is longer, which also keeps this check cheap
+	}
+	_, icann := publicsuffix.PublicSuffix(strings.ToLower(label + piece[:end]))
+	return icann
+}
+
+// openLabel reports whether label, the text after a word's last dot, is a
+// domain label still being written that next goes on: letters, digits and
+// hyphens that are not a whole top-level domain already. "x.com/login" ends
+// in a path, and only a digit goes on an address's number: "185.220.101.4"
+// then "com" or "UPS" are two words.
+func openLabel(label string, next rune) bool {
+	if len(label) > 63 || strings.ContainsFunc(label, func(r rune) bool { return !letterOrDigit(r) && r != '-' }) {
+		return false // no label is longer, which also keeps this check cheap
+	}
+	if !unicode.IsDigit(next) && !strings.ContainsFunc(label, func(r rune) bool { return !unicode.IsDigit(r) }) {
+		return false
+	}
+	_, icann := publicsuffix.PublicSuffix(strings.ToLower(label))
+	return !icann
 }
