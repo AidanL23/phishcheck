@@ -461,6 +461,17 @@ func TestLinkTextJoinedAtBlockTags(t *testing.T) {
 			`<a href="https://example.org/x"><div>Your order has shipped.</div><div>UPS tracking number</div></a>`, nil},
 		{"sentence, then Microsoft", "a@example.org", "",
 			`<a href="https://example.org/x"><p>Read more.</p><p>Microsoft Teams</p></a>`, nil},
+		// Padding of glued sentences can't hide a brand behind the cap:
+		// past 20 other sites the glued reading counts as a brand, as main
+		// flagged it (review of PR #53).
+		{"brand after 20 glued sentences", "a@evil.net", "",
+			`<a href="https://evil.net/x">` + gluedPad(20) + `<div>www.paypal.</div><div>COM</div></a>`,
+			[]found{{high, "text=" + quoteClip(gluedText(20)+"www.paypal.COM") + " href=https://evil.net/x"}}},
+		{"21 glued sentences", "a@evil.net", "",
+			`<a href="https://evil.net/x">` + gluedPad(21) + `</a>`,
+			[]found{{high, "text=" + quoteClip(gluedText(21)) + " href=https://evil.net/x"}}},
+		{"20 glued sentences", "a@evil.net", "",
+			`<a href="https://evil.net/x">` + gluedPad(20) + `</a>`, nil},
 		{"spaced reading fires first", "a@evil.net", "",
 			`<a href="https://evil.net/x"><div>acmebank.com</div><div>paypal</div><div>.com</div></a>`,
 			[]found{{high, `text="acmebank.com paypal .com" href=https://evil.net/x`}}},
@@ -480,6 +491,24 @@ func TestLinkTextJoinedAtBlockTags(t *testing.T) {
 			}
 		})
 	}
+}
+
+// gluedPad returns n blocks that read as sentences, "sitea.</div><div>Com
+// now", but glued as n other sites, and gluedText that glued reading.
+func gluedPad(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "<div>site%c.</div><div>Com now</div>", 'a'+i)
+	}
+	return b.String()
+}
+
+func gluedText(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "site%c.Com now", 'a'+i)
+	}
+	return b.String()
 }
 
 // TestAttachmentRules runs all three attachment rules against one Attachment.

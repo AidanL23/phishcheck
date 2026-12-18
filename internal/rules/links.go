@@ -241,7 +241,9 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 // lookalike letters. A brand's own TLD or name inside another domain doesn't
 // count here: "shipped.</div><div>UPS" and "PayPal.</div><div>Secure" are two
 // sentences, while "www.payp</div><div>al.com" is a split brand that main
-// caught (review of PR #53).
+// caught (review of PR #53). More than maxTextDomains other sites counts as
+// a brand, as in claimsOtherSite, so padding can't hide one behind the cap;
+// main flagged those too (review of PR #53).
 func gluedBrand(text string, sites []string) bool {
 	others := 0
 	for word := range domainWords(strings.ToLower(visible(text))) {
@@ -250,7 +252,7 @@ func gluedBrand(text string, sites []string) bool {
 			continue
 		}
 		if others == maxTextDomains {
-			return false
+			return true
 		}
 		others++
 		if brandDomain(claimed) {
