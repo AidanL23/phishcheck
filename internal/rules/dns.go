@@ -112,6 +112,12 @@ func senderDomains(m *email.Message) (out []sender, dropped bool) {
 // and NXDOMAIN are dropped. The pass must be for this From domain, as
 // trustedDMARCPass checks. This only removes findings: checkName runs
 // unchanged.
+//
+// A subdomain with no records at all then has no finding, while one with an
+// address but no SPF keeps NO_SPF: NXDOMAIN stands in for the SPF check. That
+// is deliberate. Issue #49 asks that such a sender score 0 here, and adding
+// NO_SPF would cost only honest mail, as the owner could send from the
+// registered domain instead (review of PR #53).
 func (r senderDomain) checkDomain(ctx context.Context, s sender, dmarcPass bool) []Finding {
 	out := r.checkName(ctx, s)
 	// DMARC covers only the From domain. Reply-To shares it only when it

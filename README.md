@@ -173,10 +173,10 @@ A Safe Links or ClickTime link is judged by where it sends the click, not by the
 |---|---|---|
 | `SENDER_DOMAIN_NXDOMAIN` | High | MX, address and TXT lookups all come back "not found" |
 | `SENDER_DOMAIN_NO_MX` | Medium or High | No MX record (High if there is no address record either) |
-
-Companies often send from a subdomain such as `news.example.com` that has no records of its own. Attackers do the same with random subdomains of a domain they own, and neither DNS nor DMARC can tell the two apart: whoever owns `example.com` passes DMARC for all its subdomains. But that owner could send from `example.com` itself and never get these findings, so dropping them gives an attacker nothing new. `SENDER_DOMAIN_NXDOMAIN` and `SENDER_DOMAIN_NO_MX` are dropped for a From subdomain only when a trusted Authentication-Results header says DMARC passed for that From domain and the registered domain (`example.com`) has an MX record.
 | `SENDER_DOMAIN_NO_SPF` | Medium | No `v=spf1` TXT record |
 | `DNS_LOOKUP_FAILED` | Info | A domain could not be fully checked; never scored |
+
+Companies often send from a subdomain such as `news.example.com` that has no records of its own. Attackers do the same with random subdomains of a domain they own, and neither DNS nor DMARC can tell the two apart: whoever owns `example.com` passes DMARC for all its subdomains. But that owner could send from `example.com` itself and never get these findings, so dropping them gives an attacker nothing new. `SENDER_DOMAIN_NXDOMAIN` and `SENDER_DOMAIN_NO_MX` are dropped for a From subdomain only when a trusted Authentication-Results header says DMARC passed for that From domain and the registered domain (`example.com`) has an MX record. A subdomain with no records at all then gets no DNS finding, not even `SENDER_DOMAIN_NO_SPF`, which one with an address record but no SPF keeps.
 
 **Attachments** (filename and first bytes; never opened)
 
