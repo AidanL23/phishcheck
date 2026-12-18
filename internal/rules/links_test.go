@@ -276,10 +276,16 @@ func TestLinkTextSenderSite(t *testing.T) {
 			[]email.AuthResult{{DMARC: "pass", DMARCFrom: "dhl.de", Trusted: true}},
 			email.Link{Href: "https://click.dhl.de/t", Host: "click.dhl.de", Text: "paypal.com", Source: email.SourceHTMLAnchor}, high},
 		// Third review: Postfix filters each write a header under one
-		// authserv-id, so a trusted header without a DMARC result is skipped,
-		// but any other DMARC result still counts against the pass.
-		{"trusted dkim-only header beside the pass", sender,
-			[]email.AuthResult{{SPF: "pass", DKIM: "pass", Trusted: true}, pass[0]}, tracked("acmerewards.com"), low},
+		// authserv-id, so a trusted header without a DMARC result beside the
+		// pass doesn't cancel it, but any other DMARC result does. Only the
+		// topmost trusted header can pass: below a DKIM-only one, the pass
+		// may be the sender's own, written as Gmail's (review of PR #53).
+		{"trusted dkim-only header below the pass", sender,
+			[]email.AuthResult{pass[0], {SPF: "pass", DKIM: "pass", Trusted: true}}, tracked("acmerewards.com"), low},
+		{"pass below a trusted dkim-only header", sender,
+			[]email.AuthResult{{SPF: "pass", DKIM: "pass", Trusted: true}, pass[0]}, tracked("acmerewards.com"), high},
+		{"pass below an untrusted header", sender,
+			[]email.AuthResult{{AuthservID: "mx.evil.net", DMARC: "fail"}, pass[0]}, tracked("acmerewards.com"), low},
 		{"trusted dmarc=fail beside the pass", sender,
 			[]email.AuthResult{{DMARC: "fail", DMARCFrom: "mail.acmeshop.com", Trusted: true}, pass[0]}, tracked("acmerewards.com"), high},
 		// One header can judge two From headers: a fail for the other one

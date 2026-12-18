@@ -401,19 +401,24 @@ func TestDNSSubdomainWithoutDMARCPass(t *testing.T) {
 	untrusted.AuthResults[0].Trusted = false
 	mixed := subMsg(sub, org, "pass")
 	mixed.AuthResults = append(mixed.AuthResults, email.AuthResult{DMARC: "fail", Trusted: true})
+	// Only the topmost trusted header can pass: a lower one may be the
+	// sender's own, written as the receiving server's (review of PR #53).
+	passBelow := subMsg(sub, org, "pass")
+	passBelow.AuthResults = append([]email.AuthResult{{SPF: "pass", Trusted: true}}, passBelow.AuthResults...)
 	// DMARC judged another From header: a message can carry two (review).
 	otherFrom := subMsg(sub, org, "pass")
 	otherFrom.AuthResults[0].DMARCFrom = "attacker.test"
 	noHeaderFrom := subMsg(sub, org, "pass")
 	noHeaderFrom.AuthResults[0].DMARCFrom = ""
 	for name, m := range map[string]*email.Message{
-		"no Authentication-Results":          subMsg(sub, org, ""),
-		"untrusted pass":                     untrusted,
-		"trusted fail":                       subMsg(sub, org, "fail"),
-		"trusted none":                       subMsg(sub, org, "none"),
-		"one trusted pass, one trusted fail": mixed,
-		"pass for another From domain":       otherFrom,
-		"pass without header.from":           noHeaderFrom,
+		"no Authentication-Results":            subMsg(sub, org, ""),
+		"untrusted pass":                       untrusted,
+		"trusted fail":                         subMsg(sub, org, "fail"),
+		"trusted none":                         subMsg(sub, org, "none"),
+		"one trusted pass, one trusted fail":   mixed,
+		"pass below a trusted spf-only header": passBelow,
+		"pass for another From domain":         otherFrom,
+		"pass without header.from":             noHeaderFrom,
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &recording{Resolver: r}

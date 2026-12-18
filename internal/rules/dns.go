@@ -132,27 +132,36 @@ func (r senderDomain) checkDomain(ctx context.Context, s sender, dmarcPass bool)
 	return slices.DeleteFunc(out, noMailServer)
 }
 
-// trustedDMARCPass reports whether a trusted Authentication-Results header
-// says dmarc=pass for the From address's registered domain and no trusted one
-// gives another DMARC result. A pass checked against another From header (a
-// message can carry two) proves nothing about this one, nor does a pass with
-// no header.from. A trusted header with no DMARC result is skipped: OpenDKIM,
-// OpenDMARC and policyd-spf each write their own under one authserv-id.
+// trustedDMARCPass reports whether the topmost trusted Authentication-Results
+// header says dmarc=pass for the From address's registered domain, and no
+// trusted one gives another DMARC result. A pass checked against another From
+// header (a message can carry two) proves nothing about this one, nor does a
+// pass with no header.from. Only the topmost can pass, because a pass here
+// removes findings: the receiving server adds its header above the ones the
+// message came with, so a lower one claiming its authserv-id may be the
+// sender's, and Gmail writes its own right above the sender's headers, so no
+// Received field tells them apart (review of PR #53). A server that writes
+// DMARC in a lower header of its own (OpenDMARC under OpenDKIM) gets no pass:
+// its findings stay, as on main. A lower fail still counts: forging one only
+// hurts the sender.
 func trustedDMARCPass(m *email.Message) bool {
 	if m.From == nil || m.From.RegisteredDomain == "" {
 		return false
 	}
-	pass := false
+	top := true // no trusted header seen yet
 	for _, ar := range m.AuthResults {
-		if !ar.Trusted || ar.DMARC == "" {
+		if !ar.Trusted {
 			continue
 		}
-		if ar.DMARC != "pass" || ar.DMARCNotPass || !dmarcFromIs(ar.DMARCFrom, m.From.RegisteredDomain) {
+		if top && ar.DMARC != "pass" {
 			return false
 		}
-		pass = true
+		top = false
+		if ar.DMARC != "" && (ar.DMARC != "pass" || ar.DMARCNotPass || !dmarcFromIs(ar.DMARCFrom, m.From.RegisteredDomain)) {
+			return false
+		}
 	}
-	return pass
+	return !top
 }
 
 // dmarcFromIs reports whether header.from is under the registered domain
