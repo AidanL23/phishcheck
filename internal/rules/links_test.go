@@ -368,6 +368,50 @@ func TestLinkTextJoinedAtBlockTags(t *testing.T) {
 			[]found{{high, `text="paypa1.com" href=https://evil.net/t`}}},
 		{"sentence, then a brand's name as a TLD", "a@example.org", "",
 			`<a href="https://example.org/x"><div>Pay with PayPal.</div><div>Secure</div></a>`, nil},
+		// Any domain split inside a label, with nothing typed between, as
+		// main caught; a word before a domain stays apart, where main read
+		// visitexample.com (review of PR #53).
+		{"domain split inside a label", "a@evil.net", "",
+			`<a href="https://evil.example.net/x">` + inline + `www.irs.g</div>` + inline + `ov/refund</div></a>`,
+			[]found{{high, `text="www.irs.gov/refund" href=https://evil.example.net/x`}}},
+		// A sentence's dot isn't a domain's: the address after it is
+		// still seen (review of PR #53).
+		{"sentence, then an address split across cells", "a@evil.net", "",
+			"<a href=\"https://evil.example.net/x\"><table><tr><td>Mutual.</td>\n<td>185.</td><td>220.101.4</td></tr></table></a>",
+			[]found{{high, `text="Mutual. 185.220.101.4" href=https://evil.example.net/x`}}},
+		// Cells draw touching whatever whitespace the source has, so a
+		// brand split there is a brand on a verified sender's own link too.
+		{"brand split across cells with a newline, on the sender's own verified site", "a@acmeshop.com", "mx.example.com; dmarc=pass header.from=acmeshop.com",
+			"<a href=\"https://click.acmeshop.com/x\"><table><tr><td>payp</td>\n<td>al.com</td></tr></table></a>",
+			[]found{{high, `text="paypal.com" href=https://click.acmeshop.com/x`}}},
+		{"sentence ending in a number, then an address split in cells", "a@evil.net", "",
+			"<a href=\"https://evil.example.net/x\"><table><tr><td>Rated 3.</td>\n<td>18</td><td>5.220.101</td><td>.4</td></tr></table></a>",
+			[]found{{high, `text="Rated 3. 18 5.220.101.4" href=https://evil.example.net/x`}}},
+		{"capitalized label alone, then the rest after its dot", "a@evil.net", "",
+			`<a href="https://paypal.com/x"><div>Log in at</div> <div>Secure-paypal.</div><div>com</div></a>`,
+			[]found{{high, `text="Log in at Secure-paypal.com" href=https://paypal.com/x`}}},
+		// Main's reading, with the source's whitespace, still counts: a
+		// brand after a line break, split across lines (review of PR #53).
+		{"brand split after another domain's line, on the sender's own verified site", "a@acmeshop.com", "mx.example.com; dmarc=pass header.from=acmeshop.com",
+			"<a href=\"https://click.acmeshop.com/x\">acmerewards.com<br>\np<br>\u0410YP<br>Al.co<br>m</a>",
+			[]found{{high, "text=\"acmerewards.com p\u0410YPAl.com\" href=https://click.acmeshop.com/x"}}},
+		{"address split before its last number, then a word", "a@evil.net", "",
+			"<a href=\"https://evil.example.net/x\"><div>185.220.101.</div>\n<div>4</div>\n<div>com</div></a>",
+			[]found{{high, `text="185.220.101.4 com" href=https://evil.example.net/x`}}},
+		// Joining only "al.c" and "om" would read al.com, which neither
+		// drawing shows: the words cut before them join too (review of
+		// PR #53).
+		{"the link's own domain cut twice", "a@evil.net", "",
+			`<a href="https://paypal.com/x"><div>payp</div><div>al.c</div><div>om</div></a>`, nil},
+		{"the link's own domain cut inside its TLD", "a@evil.net", "",
+			`<a href="https://paypal.com/x"><div>paypal.c</div><div>o</div><div>m</div></a>`, nil},
+		{"another domain cut at its start and in its last label", "a@evil.net", "",
+			`<a href="https://evil.example.net/x"><div>po</div><div>rtal.acme-corp.c</div><div>om</div></a>`,
+			[]found{{high, `text="portal.acme-corp.com" href=https://evil.example.net/x`}}},
+		{"a word, then the link's own domain", "a@example.com", "",
+			`<a href="https://example.com/x"><div>Visit</div><div>example.com</div></a>`, nil},
+		{"the link's own domain, then a word", "a@example.com", "",
+			`<a href="https://example.com/x"><div>example.com</div><div>Shop</div></a>`, nil},
 		{"address split after its dot", "a@evil.net", "",
 			`<a href="https://evil.net/x"><table><tr><td>185.220.</td><td>101.4</td></tr></table></a>`,
 			[]found{{high, `text="185.220.101.4" href=https://evil.net/x`}}},

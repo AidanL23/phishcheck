@@ -232,30 +232,74 @@ func TestAnchorTextAtBlockTags(t *testing.T) {
 		`<a href="http://example.com/11"><p>Valable 48 heures.</p><p>se connecter</p></a>` +
 		`<a href="http://example.com/12">paypal.<div>COM</div></a>` +
 		`<a href="http://example.com/13"><table><tr><td>185.220.</td><td>101.4</td></tr></table></a>` +
-		`<a href="http://example.com/14"><div>after 30s.</div><div>How?</div></a>`
+		`<a href="http://example.com/14"><div>after 30s.</div><div>How?</div></a>` +
+		// A label split with nothing typed between joins; a word with no
+		// dot, a whole TLD, a path or a typed space before the next block
+		// doesn't.
+		`<a href="http://example.com/15"><div>www.irs.g</div><div>ov/refund</div></a>` +
+		`<a href="http://example.com/16"><div>Visit</div><div>example.com</div></a>` +
+		`<a href="http://example.com/17"><div>mercadopago.com</div><div>paypal</div></a>` +
+		`<a href="http://example.com/18"><div>x.com/login</div><div>example.com</div></a>` +
+		`<a href="http://example.com/19">acmerewards.com <div>www.paypal</div></a>` +
+		`<a href="http://example.com/20"><div>www.irs.</div><div>Gov</div></a>` +
+		// A sentence before a number stays apart, and only a digit goes
+		// on a number. Touching drops whitespace at block edges too.
+		"<a href=\"http://example.com/21\"><table><tr><td>Mutual.</td>\n<td>185.</td><td>220.101.4</td></tr></table></a>" +
+		"<a href=\"http://example.com/22\"><div>Your order has shipped.</div>\n<div>185.2</div><div>20.101.</div><div>4</div></a>" +
+		"<a href=\"http://example.com/23\"><table><tr><td>payp</td>\n<td>al.com</td></tr></table></a>" +
+		"<a href=\"http://example.com/24\"><table><tr><td>www.irs.g</td>\n<td>ov</td></tr></table></a>" +
+		"<a href=\"http://example.com/25\"><div>185.220.101.</div>\n<div>4</div>\n<div>com</div></a>" +
+		// A label going on joins the lone words a block cut before it too,
+		// up to a whole domain or a phrase.
+		"<a href=\"http://example.com/26\"><div>acmerewards.com</div><div>www.irs.g</div><div>ov</div></a>" +
+		"<a href=\"http://example.com/27\"><div>payp</div><div>al.c</div><div>om</div></a>" +
+		"<a href=\"http://example.com/28\"><div>Click here</div><div>p</div><div>ay</div><div>pal.c</div><div>om</div></a>" +
+		"<a href=\"http://example.com/29\"><table><tr><td>18</td><td>5.220.1</td><td>01.4</td></tr></table></a>" +
+		"<a href=\"http://example.com/30\"><div>Visit</div><div>185.220.1</div><div>01.4</div></a>" +
+		// A TLD goes on to a longer one, but not into a word.
+		"<a href=\"http://example.com/31\"><div>paypal.c</div><div>o</div><div>m</div></a>" +
+		"<a href=\"http://example.com/32\"><div>paypal.co</div><div>m</div></a>" +
+		"<a href=\"http://example.com/33\"><table><tr><td>example.com</td><td>Company</td></tr></table></a>"
 	want := []string{"this month. Read more", "Rated 3. 9 stars", "line one. Read", "paypal.com/login", "paypal.com",
 		"portal.acme-corp .com", "portal.acme- corp -x.com", "Your order has shipped. UPS tracking", "paypal .com",
 		"www.paypal. com/login", "Valable 48 heures. se connecter", "paypal. COM",
-		"185.220. 101.4", "after 30s. How?"}
+		"185.220. 101.4", "after 30s. How?",
+		"www.irs.g ov/refund", "Visit example.com", "mercadopago.com paypal", "x.com/login example.com", "acmerewards.com www.paypal", "www.irs. Gov",
+		"Mutual. 185. 220.101.4", "Your order has shipped. 185.2 20.101. 4", "payp al.com", "www.irs.g ov", "185.220.101. 4 com",
+		"acmerewards.com www.irs.g ov", "payp al.c om", "Click here p ay pal.c om", "18 5.220.1 01.4", "Visit 185.220.1 01.4",
+		"paypal.c o m", "paypal.co m", "example.com Company"}
 	wantJoined := []string{"", "", "", "", "", "portal.acme-corp.com", "portal.acme-corp-x.com", "", "paypal.com",
-		"www.paypal.com/login", "", "", "185.220.101.4", ""}
+		"www.paypal.com/login", "", "", "185.220.101.4", "",
+		"www.irs.gov/refund", "", "", "", "", "",
+		"Mutual. 185.220.101.4", "Your order has shipped. 185.220.101.4", "", "www.irs.gov", "185.220.101.4 com",
+		"acmerewards.com www.irs.gov", "paypal.com", "Click here paypal.com", "185.220.101.4", "Visit 185.220.101.4", "paypal.com", "paypal.com", ""}
 	// Glued has no gap at any block tag, as main read it; "" when it is
 	// Text or Joined.
 	wantGlued := []string{"this month.Read more", "Rated 3.9 stars", "line one.Read", "", "", "", "", "Your order has shipped.UPS tracking",
-		"", "", "Valable 48 heures.se connecter", "paypal.COM", "", "after 30s.How?"}
+		"", "", "Valable 48 heures.se connecter", "paypal.COM", "", "after 30s.How?",
+		"", "Visitexample.com", "mercadopago.compaypal", "x.com/loginexample.com", "", "www.irs.Gov",
+		"", "", "", "", "", "acmerewards.comwww.irs.gov", "", "Click herepaypal.com", "", "Visit185.220.101.4", "", "", "example.comCompany"}
+	// Touching has no whitespace at a block's edge either, as cells draw
+	// it; "" when it is Text, Joined or Glued.
+	wantTouching := []string{"", "", "", "", "", "", "", "",
+		"", "", "", "", "", "",
+		"", "", "", "", "acmerewards.comwww.paypal", "",
+		"Mutual.185.220.101.4", "Your order has shipped.185.220.101.4", "paypal.com", "", "185.220.101.4com", "", "", "", "", "", "", "", ""}
 	for name, html := range map[string]string{
 		"parsed":    body,
 		"tokenized": strings.Repeat("<div>", 600) + body,
 	} {
 		t.Run(name, func(t *testing.T) {
-			var got, joined, glued []string
+			var got, joined, glued, touching []string
 			for _, l := range parseHTML(t, html).Links {
 				got = append(got, l.Text)
 				joined = append(joined, l.Joined)
 				glued = append(glued, l.Glued)
+				touching = append(touching, l.Touching)
 			}
-			if !slices.Equal(got, want) || !slices.Equal(joined, wantJoined) || !slices.Equal(glued, wantGlued) {
-				t.Errorf("texts = %q, want %q\njoined = %q, want %q\nglued = %q, want %q", got, want, joined, wantJoined, glued, wantGlued)
+			if !slices.Equal(got, want) || !slices.Equal(joined, wantJoined) || !slices.Equal(glued, wantGlued) || !slices.Equal(touching, wantTouching) {
+				t.Errorf("texts = %q, want %q\njoined = %q, want %q\nglued = %q, want %q\ntouching = %q, want %q",
+					got, want, joined, wantJoined, glued, wantGlued, touching, wantTouching)
 			}
 		})
 	}

@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
+	"golang.org/x/net/publicsuffix"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -345,7 +346,7 @@ func extractHTMLLinks(body string) (links []Link, text string, err error) {
 			continue
 		}
 		if l.Source == SourceHTMLAnchor {
-			l.Text, l.Joined, l.Glued = visibleText(n)
+			l.Text, l.Joined, l.Glued, l.Touching = visibleText(n)
 		}
 		links = append(links, l)
 	}
@@ -398,7 +399,8 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 
 	closeAnchor := func() {
 		if open >= 0 {
-			links[open].Text, links[open].Joined, links[open].Glued = readings(inside.String())
+			l := &links[open]
+			l.Text, l.Joined, l.Glued, l.Touching = readings(inside.String())
 			open = -1
 			inside.Reset()
 		}
@@ -460,7 +462,7 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 // (issue #50). But CSS can draw blocks inline, and table cells touch, so
 // joined and glued are readings without some or all of those spaces (see
 // readings). A link nested inside n keeps its own text.
-func visibleText(n *html.Node) (text, joined, glued string) {
+func visibleText(n *html.Node) (text, joined, glued, touching string) {
 	var b strings.Builder
 	appendText(&b, n, false)
 	return readings(b.String())
@@ -472,21 +474,32 @@ const blockGap = '\x00'
 
 // readings returns raw with whitespace collapsed, once with a space at each
 // blockGap and once joined where the text plainly runs on: the next block
-// starts with a dot or hyphen, or the last one ends with a hyphen. CSS can
+// starts with a dot or hyphen, the last one ends with a hyphen, one word
+// goes on a domain or address after its dot, or a label is split
+// ("www.irs.g</div><div>ov"). CSS can
 // draw "portal.acme</div><div>.com" on one line, but "shipped.</div><div>UPS"
 // and "month.</div><div>Read" are two sentences, not shipped.ups and
 // month.read (#50 and its review). glued has no gap at any block tag, as main
-// read anchor text, for "www.payp</div><div>al.com"; the rules trust it only
-// for a brand's own domain. joined is "" when it is text, and glued when it
-// is either.
-func readings(raw string) (text, joined, glued string) {
+// read anchor text, for "www.payp</div><div>al.com", and touching also drops
+// the whitespace at block edges, which cells draw as nothing
+// ("payp</td>\n<td>al.com") but inline blocks as a space; the rules trust
+// both only for a brand's own domain. Each is "" when it is one before it.
+func readings(raw string) (text, joined, glued, touching string) {
 	text = strings.Join(strings.Fields(strings.ReplaceAll(raw, string(blockGap), " ")), " ")
 	if !strings.ContainsRune(raw, blockGap) {
-		return text, "", ""
+		return text, "", "", ""
 	}
 	glued = strings.Join(strings.Fields(strings.ReplaceAll(raw, string(blockGap), "")), " ")
-	var b strings.Builder
-	gap := false // a blockGap since the last text written
+	var b, t strings.Builder // joined and touching
+	gap := false             // a blockGap since the last text written
+	lastDot := -1            // where in b the last dot is
+	wordStart := 0           // where in b the last word starts
+	alone := true            // that word starts at a block, not after a space in one
+	// The spaces written between lone dotless words a block may have cut
+	// one word into ("payp</div><div>al.c"), since chainStart, and those
+	// to take out again.
+	var cuts, drop []int
+	chainStart := 0
 	for piece := range strings.SplitSeq(raw, string(blockGap)) {
 		// Whitespace at a block's edge or between blocks draws nothing, so
 		// "paypal</td>\n<td>.com" joins as "paypal</td><td>.com" does.
@@ -495,32 +508,81 @@ func readings(raw string) (text, joined, glued string) {
 			gap = true
 			continue
 		}
+		t.WriteString(piece)
 		if gap {
 			last, _ := utf8.DecodeLastRuneInString(b.String())
 			first, _ := utf8.DecodeRuneInString(piece)
-			// After a dot, one lowercase word is the rest of the domain
-			// ("www.paypal.</div><div>com"), and one starting with a digit
-			// the rest of an address ("185.220.</td><td>101.4"). A sentence
-			// goes on with more words ("heures.</p><p>se connecter") or a
-			// capital ("month.</div><div>Read", "30s.</div><div>How?",
-			// "Mutual.</div><div>INSURANCE"), so it stays apart (reviews of
-			// PR #53).
-			tld := last == '.' && (unicode.IsLower(first) || unicode.IsDigit(first)) && !strings.ContainsFunc(piece, unicode.IsSpace)
-			if first != '.' && first != '-' && last != '-' && !tld {
-				b.WriteByte(' ')
+			// After a dot, one word is the rest of a domain or address
+			// being written (see domainSoFar): "www.paypal.</div><div>com",
+			// "185.220.</td><td>101.4". A sentence goes on with more words
+			// ("heures.</p><p>se connecter") or a capital ("month.</div>
+			// <div>Read", "30s.</div><div>How?"), or ends in a word that is
+			// no domain ("Mutual.</td><td>185.220.101.4"), so it stays apart
+			// (reviews of PR #53).
+			tld := last == '.' && !strings.ContainsFunc(piece, unicode.IsSpace) && domainSoFar(b.String()[wordStart:], first, alone)
+			// Inside a label still being written: "www.irs.g</div><div>ov".
+			// Not after a whole TLD ("mercadopago.com</div><div>paypal"), a
+			// path or a word with no dot ("Visit</div><div>example.com"),
+			// which main joined into visitexample.com (review of PR #53).
+			// A TLD goes on too while it makes a longer one:
+			// "paypal.c</div><div>o</div><div>m" is .com, not .co.
+			label := b.String()[lastDot+1:]
+			inLabel := lastDot >= 0 && letterOrDigit(last) && letterOrDigit(first) && (openLabel(label, first) || grownTLD(label, piece))
+			if inLabel && len(cuts) > 0 {
+				// Then the words cut before it are this one too:
+				// "payp</div><div>al.c</div><div>om" is paypal.com, not
+				// al.com, and "18</td><td>5.220.1</td><td>01.4" an address.
+				drop = append(drop, cuts...)
+				cuts, wordStart = cuts[:0], chainStart
 			}
+			if first != '.' && first != '-' && last != '-' && !tld && !inLabel {
+				// Letters cut from letters or digits from digits: "Visit"
+				// then "185.220.1" are two words.
+				sameKind := unicode.IsLetter(last) && unicode.IsLetter(first) || unicode.IsDigit(last) && unicode.IsDigit(first)
+				if !alone || !sameKind || strings.Contains(b.String()[wordStart:], ".") {
+					cuts = cuts[:0]
+				} else if len(cuts) == 0 || b.Len()-chainStart > 253 { // no domain is longer
+					cuts, chainStart = append(cuts[:0], b.Len()), wordStart
+				} else {
+					cuts = append(cuts, b.Len())
+				}
+				b.WriteByte(' ')
+				wordStart, alone = b.Len(), true
+			}
+		}
+		if i := strings.LastIndexByte(piece, '.'); i >= 0 {
+			lastDot = b.Len() + i
+		}
+		if i := strings.LastIndexFunc(piece, unicode.IsSpace); i >= 0 {
+			_, n := utf8.DecodeRuneInString(piece[i:])
+			wordStart, alone, cuts = b.Len()+i+n, false, cuts[:0]
 		}
 		b.WriteString(piece)
 		gap = true
 	}
-	joined = strings.Join(strings.Fields(b.String()), " ")
+	s := b.String()
+	if len(drop) > 0 {
+		var j strings.Builder
+		from := 0
+		for _, i := range drop {
+			j.WriteString(s[from:i])
+			from = i + 1
+		}
+		j.WriteString(s[from:])
+		s = j.String()
+	}
+	joined = strings.Join(strings.Fields(s), " ")
+	touching = strings.Join(strings.Fields(t.String()), " ")
+	if touching == text || touching == joined || touching == glued {
+		touching = ""
+	}
 	if joined == text {
 		joined = ""
 	}
 	if glued == text || glued == joined {
 		glued = ""
 	}
-	return text, joined, glued
+	return text, joined, glued, touching
 }
 
 // appendText writes the text under n to b, skipping <script> and <style>,
@@ -570,4 +632,59 @@ var blockTags = map[atom.Atom]bool{
 	atom.Pre: true, atom.Section: true, atom.Table: true, atom.Tbody: true,
 	atom.Td: true, atom.Tfoot: true, atom.Th: true, atom.Thead: true, atom.Tr: true,
 	atom.Ul: true,
+}
+
+func letterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// domainSoFar reports whether word, which ends in a dot, is a domain or
+// address being written that a word starting with next goes on: one with a
+// dot already ("www.paypal.", "185.220."), or, alone in its block, digits
+// before digits ("185." then "220") or a label before a lowercase word
+// ("Secure-paypal." then "com"). A sentence ends a block of more words
+// ("Rated 3.", "Your order has shipped.") or is no label before the number
+// ("Mutual." then "185.220.101.4").
+func domainSoFar(word string, next rune, alone bool) bool {
+	w := strings.TrimSuffix(word, ".")
+	if w == "" || len(w) > 253 {
+		return false // no domain is longer, which also keeps this check cheap
+	}
+	if strings.Contains(w, ".") {
+		return unicode.IsLower(next) || unicode.IsDigit(next)
+	}
+	if !alone {
+		return false
+	}
+	digits := !strings.ContainsFunc(w, func(r rune) bool { return !unicode.IsDigit(r) })
+	label := !strings.ContainsFunc(w, func(r rune) bool { return !letterOrDigit(r) && r != '-' })
+	return digits && unicode.IsDigit(next) || label && unicode.IsLower(next)
+}
+
+// grownTLD reports whether label, a whole TLD, and the label piece starts
+// with make a longer one: "co" and "m".
+func grownTLD(label, piece string) bool {
+	end := strings.IndexFunc(piece, func(r rune) bool { return !letterOrDigit(r) && r != '-' })
+	if end < 0 {
+		end = len(piece)
+	}
+	if len(label)+end > 63 {
+		return false // no label is longer, which also keeps this check cheap
+	}
+	_, icann := publicsuffix.PublicSuffix(strings.ToLower(label + piece[:end]))
+	return icann
+}
+
+// openLabel reports whether label, the text after a word's last dot, is a
+// domain label still being written that next goes on: letters, digits and
+// hyphens that are not a whole top-level domain already. "x.com/login" ends
+// in a path, and only a digit goes on an address's number: "185.220.101.4"
+// then "com" or "UPS" are two words.
+func openLabel(label string, next rune) bool {
+	if len(label) > 63 || strings.ContainsFunc(label, func(r rune) bool { return !letterOrDigit(r) && r != '-' }) {
+		return false // no label is longer, which also keeps this check cheap
+	}
+	if !unicode.IsDigit(next) && !strings.ContainsFunc(label, func(r rune) bool { return !unicode.IsDigit(r) }) {
+		return false
+	}
+	_, icann := publicsuffix.PublicSuffix(strings.ToLower(label))
+	return !icann
 }

@@ -158,9 +158,12 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 			}
 		}
 		// Main's reading, with no gap at any block tag, counts for a
-		// brand's own domain only (see gluedBrand).
-		if l.Glued != "" && !brand && gluedBrand(l.Glued, sites) {
-			mismatch, brand, shown = true, true, l.Glued
+		// brand's own domain only (see gluedBrand), as does the one where
+		// cells touch whatever whitespace the source has between them.
+		for _, g := range []string{l.Glued, l.Touching} {
+			if g != "" && !brand && gluedBrand(g, sites) {
+				mismatch, brand, shown = true, true, g
+			}
 		}
 		if !mismatch {
 			continue
