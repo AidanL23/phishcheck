@@ -59,7 +59,7 @@ var brands = []Brand{
 	// Its live country sites: mercadopago.com.ar is one edit from
 	// mercadopago.com.br, so a missing one is a lookalike. Not
 	// mercadopago.com.ve: MercadoLibre left Venezuela's business in 2017,
-	// so it stays one, as the README notes (reviews of PR #53).
+	// so it stays one, as docs/known-limitations.md notes (reviews of PR #53).
 	{Name: "mercadopago", Phrases: []string{"mercado pago", "mercadopago"}, Domains: []string{
 		"mercadopago.com", "mercadopago.com.ar", "mercadopago.com.br", "mercadopago.com.mx", "mercadopago.com.co",
 		"mercadopago.cl", "mercadopago.com.pe", "mercadopago.com.uy", "mercadopago.com.ec", "mercadolivre.com.br",
