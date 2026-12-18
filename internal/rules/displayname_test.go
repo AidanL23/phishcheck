@@ -123,6 +123,8 @@ func TestAddedBrands(t *testing.T) {
 		{"detran in Goias", "Detran-GO", "goias.gov.br", ""},
 		{"receita federal", "Receita Federal - Tributos", "evil.net", "receitafederal"},
 		{"receita federal itself", "Receita Federal", "rfb.gov.br", ""},
+		{"receita federal staff, under the Ministry of Finance", "Receita Federal", "fazenda.gov.br", ""},
+		{"receita federal on a state treasury's domain", "Receita Federal", "fazenda.sp.gov.br", "receitafederal"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &email.Message{From: addr(tt.from, "a@"+tt.domain, tt.domain)}

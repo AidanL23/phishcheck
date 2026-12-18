@@ -68,8 +68,11 @@ var brands = []Brand{
 	// Goiás moved its Detran into the state's own domain. Bahia's, under
 	// ba.gov.br, has no registered domain to match, so it isn't covered.
 	{Name: "detran", Phrases: []string{"detran"}, Domains: []string{"detran.*.gov.br", "goias.gov.br"}},
-	// Receita Federal answers taxpayers from rfb.gov.br addresses.
-	{Name: "receitafederal", Phrases: []string{"receita federal"}, Domains: []string{"rfb.gov.br"}},
+	// Receita Federal answers taxpayers from rfb.gov.br addresses; its staff
+	// also write from receita.fazenda.gov.br, under the Ministry of Finance
+	// it belongs to, whose registered domain is fazenda.gov.br (review of
+	// PR #53). Only the government registers under gov.br.
+	{Name: "receitafederal", Phrases: []string{"receita federal"}, Domains: []string{"rfb.gov.br", "fazenda.gov.br"}},
 }
 
 // ownsDomain reports whether registered is one of b's real domains, or sits
