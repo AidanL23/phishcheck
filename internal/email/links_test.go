@@ -265,7 +265,12 @@ func TestAnchorTextAtBlockTags(t *testing.T) {
 		"<a href=\"http://example.com/34\"><div style=\"display:inline\">s</div><div style=\"display:inline\">potify.com</div></a>" +
 		"<a href=\"http://example.com/35\"><table><tr><td style=\"color:red; DISPLAY: Inline-Block\">s</td><td style=\"display:inline-block\">potify.com</td></tr></table></a>" +
 		"<a href=\"http://example.com/36\"><div style=\"display:inline;display:block\">s</div><div>potify.com</div></a>" +
-		"<a href=\"http://example.com/37\"><div style=\"display:inline\">s<br style=\"display:inline\">potify.com</div></a>"
+		"<a href=\"http://example.com/37\"><div style=\"display:inline\">s<br style=\"display:inline\">potify.com</div></a>" +
+		// A lone word before a split domain may be a word of its own, so
+		// Apart has the domain read from after each word joined on.
+		"<a href=\"http://example.com/38\"><div>Visit</div><div>paypal.c</div><div>om</div></a>" +
+		"<a href=\"http://example.com/39\"><div>Click</div><div>here</div><div>paypal.c</div><div>om</div></a>" +
+		"<a href=\"http://example.com/40\"><div>Visit</div><div>payp</div><div>al.c</div><div>om/login</div></a>"
 	want := []string{"this month. Read more", "Rated 3. 9 stars", "line one. Read", "paypal.com/login", "paypal.com",
 		"portal.acme-corp .com", "portal.acme- corp -x.com", "Your order has shipped. UPS tracking", "paypal .com",
 		"www.paypal. com/login", "Valable 48 heures. se connecter", "paypal. COM",
@@ -274,44 +279,83 @@ func TestAnchorTextAtBlockTags(t *testing.T) {
 		"Mutual. 185. 220.101.4", "Your order has shipped. 185.2 20.101. 4", "payp al.com", "www.irs.g ov", "185.220.101. 4 com",
 		"acmerewards.com www.irs.g ov", "payp al.c om", "Click here p ay pal.c om", "18 5.220.1 01.4", "Visit 185.220.1 01.4",
 		"paypal.c o m", "paypal.co m", "example.com Company",
-		"spotify.com", "spotify.com", "s potify.com", "s potify.com"}
+		"spotify.com", "spotify.com", "s potify.com", "s potify.com",
+		"Visit paypal.c om", "Click here paypal.c om", "Visit payp al.c om/login"}
 	wantJoined := []string{"", "", "", "", "", "portal.acme-corp.com", "portal.acme-corp-x.com", "", "paypal.com",
 		"www.paypal.com/login", "", "", "185.220.101.4", "",
 		"www.irs.gov/refund", "", "", "", "", "",
 		"Mutual. 185.220.101.4", "Your order has shipped. 185.220.101.4", "", "www.irs.gov", "185.220.101.4 com",
 		"acmerewards.com www.irs.gov", "paypal.com", "Click here paypal.com", "185.220.101.4", "Visit 185.220.101.4", "paypal.com", "paypal.com", "",
-		"", "", "", ""}
+		"", "", "", "",
+		"Visitpaypal.com", "Clickherepaypal.com", "Visitpaypal.com/login"}
 	// Glued has no gap at any block tag, as main read it; "" when it is
 	// Text or Joined.
 	wantGlued := []string{"this month.Read more", "Rated 3.9 stars", "line one.Read", "", "", "", "", "Your order has shipped.UPS tracking",
 		"", "", "Valable 48 heures.se connecter", "paypal.COM", "", "after 30s.How?",
 		"", "Visitexample.com", "mercadopago.compaypal", "x.com/loginexample.com", "", "www.irs.Gov",
 		"", "", "", "", "", "acmerewards.comwww.irs.gov", "", "Click herepaypal.com", "", "Visit185.220.101.4", "", "", "example.comCompany",
-		"", "", "spotify.com", "spotify.com"}
+		"", "", "spotify.com", "spotify.com",
+		"", "", ""}
 	// Touching has no whitespace at a block's edge either, as cells draw
 	// it; "" when it is Text, Joined or Glued.
 	wantTouching := []string{"", "", "", "", "", "", "", "",
 		"", "", "", "", "", "",
 		"", "", "", "", "acmerewards.comwww.paypal", "",
 		"Mutual.185.220.101.4", "Your order has shipped.185.220.101.4", "paypal.com", "", "185.220.101.4com", "", "", "", "", "", "", "", "",
-		"", "", "", ""}
+		"", "", "", "",
+		"", "", ""}
+	// Apart has a line for each word that pulled lone words in: that
+	// word, then the word from after each, longest first; "" when none.
+	wantApart := []string{"", "", "", "", "", "", "", "",
+		"", "", "", "", "", "",
+		"", "", "", "", "", "",
+		"", "", "", "", "", "", "paypal.com al.com", "paypal.com aypal.com pal.com", "185.220.101.4 5.220.101.4", "", "", "", "",
+		"", "", "", "",
+		"Visitpaypal.com paypal.com", "Clickherepaypal.com herepaypal.com paypal.com", "Visitpaypal.com/login paypal.com/login al.com/login"}
 	for name, html := range map[string]string{
 		"parsed":    body,
 		"tokenized": strings.Repeat("<div>", 600) + body,
 	} {
 		t.Run(name, func(t *testing.T) {
-			var got, joined, glued, touching []string
+			var got, joined, glued, touching, apart []string
 			for _, l := range parseHTML(t, html).Links {
 				got = append(got, l.Text)
 				joined = append(joined, l.Joined)
 				glued = append(glued, l.Glued)
 				touching = append(touching, l.Touching)
+				apart = append(apart, l.Apart)
 			}
-			if !slices.Equal(got, want) || !slices.Equal(joined, wantJoined) || !slices.Equal(glued, wantGlued) || !slices.Equal(touching, wantTouching) {
-				t.Errorf("texts = %q, want %q\njoined = %q, want %q\nglued = %q, want %q\ntouching = %q, want %q",
-					got, want, joined, wantJoined, glued, wantGlued, touching, wantTouching)
+			if !slices.Equal(got, want) || !slices.Equal(joined, wantJoined) || !slices.Equal(glued, wantGlued) || !slices.Equal(touching, wantTouching) || !slices.Equal(apart, wantApart) {
+				t.Errorf("texts = %q, want %q\njoined = %q, want %q\nglued = %q, want %q\ntouching = %q, want %q\napart = %q, want %q",
+					got, want, joined, wantJoined, glued, wantGlued, touching, wantTouching, apart, wantApart)
 			}
 		})
+	}
+}
+
+// TestApartCapped: Apart keeps 20 words (maxApart), each joined word before
+// the words from after its cuts, one line each, and each word at most 253
+// bytes, so a huge anchor can't copy itself once per cut.
+func TestApartCapped(t *testing.T) {
+	const maxApart = 20
+	var b strings.Builder
+	b.WriteString(`<a href="http://example.com/">`)
+	for i := range maxApart {
+		fmt.Fprintf(&b, "<div>w</div><div>%c.c</div><div>om</div>", 'a'+i)
+	}
+	b.WriteString(`</a><a href="http://example.com/"><div>w</div><div>` + strings.Repeat("x", 300) + `.c</div><div>om</div></a>`)
+	// One word cut 25 times stops at 20 too.
+	b.WriteString(`<a href="http://example.com/">` + strings.Repeat("<div>p</div>", 25) + `<div>q.c</div><div>om</div></a>`)
+	links := parseHTML(t, b.String()).Links
+	lines := strings.Split(links[0].Apart, "\n")
+	if n := len(strings.Fields(links[0].Apart)); n != maxApart || len(lines) != maxApart/2 || lines[0] != "wa.com a.com" || lines[9] != "wj.com j.com" {
+		t.Errorf("apart = %d words in %d lines %q, want %d in %d: wa.com a.com to wj.com j.com", n, len(lines), lines, maxApart, maxApart/2)
+	}
+	if got, want := links[1].Apart, "w"+strings.Repeat("x", 252)+" "+strings.Repeat("x", 253); got != want {
+		t.Errorf("apart = %q, want %q", got, want)
+	}
+	if words := strings.Fields(links[2].Apart); len(words) != maxApart || words[0] != strings.Repeat("p", 25)+"q.com" || words[19] != strings.Repeat("p", 6)+"q.com" {
+		t.Errorf("apart = %q, want %d words from %sq.com", words, maxApart, strings.Repeat("p", 25))
 	}
 }
 

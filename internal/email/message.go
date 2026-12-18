@@ -58,6 +58,7 @@ type Link struct {
 	Joined   string // Text with no gap at a block tag where the text plainly runs on (see readings), which CSS can draw inline; "" when it is Text
 	Glued    string // Text with no gap at any block tag, as main read it; "" when it is Text or Joined
 	Touching string // Glued with no whitespace at a block's edge either, as cells draw it; "" when it is Text, Joined or Glued
+	Apart    string // a line for each word Joined pulled lone words into: that word, then the word from after each, longest first ("Visit</div><div>paypal.c</div><div>om": Visitpaypal.com paypal.com); at most 20 words; "" when it pulled none
 	Host     string // lowercased hostname, no port, brackets or trailing dot; empty for mailto:, cid:, relative or unparseable
 	Source   string // where it came from: one of the Source constants
 }
@@ -135,5 +136,5 @@ func (at *Attachment) stringFields() []*string {
 // Source is always one of our constants, but the coverage test counts every
 // string field, and cleaning it costs nothing.
 func (l *Link) stringFields() []*string {
-	return []*string{&l.Href, &l.Text, &l.Joined, &l.Glued, &l.Touching, &l.Host, &l.Source}
+	return []*string{&l.Href, &l.Text, &l.Joined, &l.Glued, &l.Touching, &l.Apart, &l.Host, &l.Source}
 }

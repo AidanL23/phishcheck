@@ -159,8 +159,11 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 		}
 		// Main's reading, with no gap at any block tag, counts for a
 		// brand's own domain only (see gluedBrand), as does the one where
-		// cells touch whatever whitespace the source has between them.
-		for _, g := range []string{l.Glued, l.Touching} {
+		// cells touch whatever whitespace the source has between them, and
+		// each domain the joined reading would be without a lone word it
+		// glued on: "Visit</div><div>paypal.c</div><div>om" joins as
+		// Visitpaypal.com but may read paypal.com (review of PR #53).
+		for _, g := range append([]string{l.Glued, l.Touching}, apartReadings(l, sites)...) {
 			if g != "" && !brand && gluedBrand(g, sites) {
 				mismatch, brand, shown = true, true, g
 			}
@@ -262,6 +265,40 @@ func gluedBrand(text string, sites []string) bool {
 		}
 	}
 	return false
+}
+
+// apartReadings returns the words of l.Apart to check for a brand: on each
+// line, the words after the joined one, leaving out each that ends a longer
+// reading naming one of sites. Then the lone words before it were the start
+// of that site's domain, not words of their own, and "p</div><div>aypal.c
+// </div><div>om" on a link to paypal.com is paypal.com, not the lookalike
+// aypal.com, also after "Visit</div><div>".
+func apartReadings(l email.Link, sites []string) []string {
+	if l.Apart == "" {
+		return nil
+	}
+	var own []string
+	for word := range domainWords(strings.ToLower(visible(l.Apart))) {
+		if claimed, ok := claimedSite(word); ok && (slices.Contains(sites, claimed) || sameBrand(claimed, sites[len(sites)-1])) {
+			own = append(own, word)
+		}
+	}
+	var out []string
+	for line := range strings.Lines(l.Apart) {
+		for i, w := range strings.Fields(line) {
+			if i == 0 {
+				continue // the joined word: Joined already counts
+			}
+			ends := false
+			for word := range domainWords(strings.ToLower(visible(w))) {
+				ends = ends || slices.ContainsFunc(own, func(o string) bool { return strings.HasSuffix(o, word) })
+			}
+			if !ends {
+				out = append(out, w)
+			}
+		}
+	}
+	return out
 }
 
 // brandDomain reports whether rd is in a listed brand's Domains.

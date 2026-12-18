@@ -346,7 +346,7 @@ func extractHTMLLinks(body string) (links []Link, text string, err error) {
 			continue
 		}
 		if l.Source == SourceHTMLAnchor {
-			l.Text, l.Joined, l.Glued, l.Touching = visibleText(n)
+			l.Text, l.Joined, l.Glued, l.Touching, l.Apart = visibleText(n)
 		}
 		links = append(links, l)
 	}
@@ -403,7 +403,7 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 	closeAnchor := func() {
 		if open >= 0 {
 			l := &links[open]
-			l.Text, l.Joined, l.Glued, l.Touching = readings(inside.String())
+			l.Text, l.Joined, l.Glued, l.Touching, l.Apart = readings(inside.String())
 			open, inline = -1, inline[:0]
 			inside.Reset()
 		}
@@ -477,7 +477,7 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 // (issue #50). But CSS can draw blocks inline, and table cells touch, so
 // joined and glued are readings without some or all of those spaces (see
 // readings). A link nested inside n keeps its own text.
-func visibleText(n *html.Node) (text, joined, glued, touching string) {
+func visibleText(n *html.Node) (text, joined, glued, touching, apart string) {
 	var b strings.Builder
 	appendText(&b, n, false)
 	return readings(b.String())
@@ -499,10 +499,12 @@ const blockGap = '\x00'
 // the whitespace at block edges, which cells draw as nothing
 // ("payp</td>\n<td>al.com") but inline blocks as a space; the rules trust
 // both only for a brand's own domain. Each is "" when it is one before it.
-func readings(raw string) (text, joined, glued, touching string) {
+// apart lists the domains joined would be without the lone words it pulled
+// in (see apartWords), which the rules also trust for a brand's only.
+func readings(raw string) (text, joined, glued, touching, apart string) {
 	text = strings.Join(strings.Fields(strings.ReplaceAll(raw, string(blockGap), " ")), " ")
 	if !strings.ContainsRune(raw, blockGap) {
-		return text, "", "", ""
+		return text, "", "", "", ""
 	}
 	glued = strings.Join(strings.Fields(strings.ReplaceAll(raw, string(blockGap), "")), " ")
 	var b, t strings.Builder // joined and touching
@@ -515,6 +517,7 @@ func readings(raw string) (text, joined, glued, touching string) {
 	// to take out again.
 	var cuts, drop []int
 	chainStart := 0
+	var pulled []int // where each word that pulled cut words back in starts
 	for piece := range strings.SplitSeq(raw, string(blockGap)) {
 		// Whitespace at a block's edge or between blocks draws nothing, so
 		// "paypal</td>\n<td>.com" joins as "paypal</td><td>.com" does.
@@ -547,7 +550,7 @@ func readings(raw string) (text, joined, glued, touching string) {
 				// Then the words cut before it are this one too:
 				// "payp</div><div>al.c</div><div>om" is paypal.com, not
 				// al.com, and "18</td><td>5.220.1</td><td>01.4" an address.
-				drop = append(drop, cuts...)
+				drop, pulled = append(drop, cuts...), append(pulled, chainStart)
 				cuts, wordStart = cuts[:0], chainStart
 			}
 			if first != '.' && first != '-' && last != '-' && !tld && !inLabel {
@@ -577,6 +580,7 @@ func readings(raw string) (text, joined, glued, touching string) {
 	}
 	s := b.String()
 	if len(drop) > 0 {
+		apart = apartWords(s, drop, pulled)
 		var j strings.Builder
 		from := 0
 		for _, i := range drop {
@@ -597,7 +601,62 @@ func readings(raw string) (text, joined, glued, touching string) {
 	if glued == text || glued == joined {
 		glued = ""
 	}
-	return text, joined, glued, touching
+	return text, joined, glued, touching, apart
+}
+
+// maxApart caps the words apartWords returns, so a huge anchor can't make
+// one per cut: each copies up to 253 bytes.
+const maxApart = 20
+
+// apartWords returns a line for each word in s that pulled cut words back
+// in, starting at pulled: the word as joined, then the word from after each
+// of its cuts, longest first, with drop taken out. A lone word before a
+// split label may be the domain's start ("payp</div><div>al.c</div><div>om")
+// or a word of its own ("Visit</div><div>paypal.c</div><div>om", "Click
+// </div><div>here</div><div>paypal.c</div><div>om"), and nothing in the text
+// tells which, so joined takes them all and these are the rest: paypal.com
+// then al.com, Visitpaypal.com then paypal.com (review of PR #53). The
+// joined word comes first so the rules can see what the others are part
+// of. At most maxApart words, each cut to 253 bytes, the longest a domain
+// can be.
+func apartWords(s string, drop, pulled []int) string {
+	var lines []string
+	n := 0 // words so far
+	for k, start := range pulled {
+		end := len(s)
+		if k+1 < len(pulled) {
+			end = pulled[k+1]
+		}
+		words := []string{wordAt(s, drop, start)}
+		for i, _ := slices.BinarySearch(drop, start); i < len(drop) && drop[i] < end && n+len(words) < maxApart; i++ {
+			words = append(words, wordAt(s, drop, drop[i]+1))
+		}
+		lines = append(lines, strings.Join(words, " "))
+		if n += len(words); n == maxApart {
+			break
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// wordAt returns the word in s starting at from, with the cuts in drop
+// taken out, cut to 253 bytes.
+func wordAt(s string, drop []int, from int) string {
+	var w strings.Builder
+	next, _ := slices.BinarySearch(drop, from) // the next cut to take out
+	for j := from; j < len(s); {
+		if next < len(drop) && j == drop[next] {
+			j, next = j+1, next+1
+			continue
+		}
+		r, n := utf8.DecodeRuneInString(s[j:])
+		if unicode.IsSpace(r) || w.Len()+n > 253 {
+			break
+		}
+		w.WriteString(s[j : j+n])
+		j += n
+	}
+	return w.String()
 }
 
 // appendText writes the text under n to b, skipping <script> and <style>,
