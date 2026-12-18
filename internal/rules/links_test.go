@@ -70,9 +70,14 @@ func TestLinkRules(t *testing.T) {
 		{"mismatch: upper-case domain", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "PAYPAL.COM"),
 			one(high, `text="PAYPAL.COM" href=http://evil.net/x`)},
 		// #50: a browser reads "3.9" as 3.0.0.9 in the address bar, but in text
-		// it is a number. Only a four-part address names an IP.
-		{"mismatch: decimal numbers are not IPs", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "Rated 3.9 - $15.50 an hour, course 2.05"), nil},
+		// it is a number. A four-part address names an IP, and a three-part
+		// one whose last part no thousands group has (review of PR #53).
+		{"mismatch: decimal numbers are not IPs", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "Rated 3.9 - $15.50 an hour, course 2.05, pi 3.14159, R$ 12.500"), nil},
 		{"mismatch: three-part version is not an IP", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "Release 1.2.3"), nil},
+		{"mismatch: thousands groups and dates are not an IP", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "R$ 1.234.567 am 01.11.2025"), nil},
+		{"mismatch: three-part IP in text", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "185.220.26132"),
+			one(high, `text="185.220.26132" href=http://evil.net/x`)},
+		{"mismatch: three-part IP is the href IP", linkTextMismatch{}, anchor("http://185.220.102.20/x", "185.220.102.20", "185.220.26132"), nil},
 		{"mismatch: dotted-quad IP in text", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "185.220.101.4"),
 			one(high, `text="185.220.101.4" href=http://evil.net/x`)},
 		{"mismatch: four-part hex IP in text", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "0xb9.0xdc.0x65.04"),
@@ -563,12 +568,15 @@ func TestClaimedSiteSkipsShortIPs(t *testing.T) {
 			b.WriteString(pieces[r.Intn(len(pieces))])
 		}
 		w := b.String()
-		if _, isIP := ipHost(w); !isIP || strings.Count(strings.TrimSuffix(w, "."), ".") == 3 {
+		trimmed := strings.TrimSuffix(w, ".")
+		dots := strings.Count(trimmed, ".")
+		last := trimmed[strings.LastIndexByte(trimmed, '.')+1:]
+		if _, isIP := ipHost(w); !isIP || dots == 3 || dots == 2 && len(last) >= 5 {
 			continue
 		}
 		accepted++
 		if site, ok := claimedSite(w); ok {
-			t.Fatalf("claimedSite(%q) = %q, but a number that isn't four parts must not count", w, site)
+			t.Fatalf("claimedSite(%q) = %q, but a number that isn't four parts, or three with a long last one, must not count", w, site)
 		}
 	}
 	if accepted < 1000 {

@@ -324,10 +324,14 @@ func siteOf(host string) string {
 // "3.9" as 3.0.0.9, but a reader sees a number: "Rated 3.9", "$15.50" (#50).
 func claimedSite(word string) (site string, ok bool) {
 	word = strings.TrimSuffix(word, ".")
-	// Only a four-part address counts as an IP (#50). Any other number, such
-	// as 3.9, ends in a label no public suffix has, so the check below
-	// rejects it too, without the cost of parsing it.
-	if strings.Count(word, ".") == 3 {
+	// Only a four-part address counts as an IP (#50), or a three-part one
+	// whose last part has five characters or more, which no thousands group
+	// or year has: 185.220.26132 opens 185.220.102.20, while 1.234.567 is a
+	// number and 01.11.2025 a date.
+	// Any other number, such as 3.9 or 3.14159, ends in a label no public
+	// suffix has, so the check below rejects it too, without the cost of
+	// parsing it.
+	if dots := strings.Count(word, "."); dots == 3 || dots == 2 && len(word)-strings.LastIndexByte(word, '.')-1 >= 5 {
 		if ip, ok := ipHost(word); ok {
 			return ip.String(), true
 		}
