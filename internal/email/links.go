@@ -396,12 +396,15 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 	var outside, inside strings.Builder
 	open := -1         // index of the anchor whose text is being read, or -1
 	var skip atom.Atom // set inside <script> or <style>
+	// For each block element open in the anchor, whether its style draws it
+	// inline: an end tag has no attributes to tell.
+	var inline []bool
 
 	closeAnchor := func() {
 		if open >= 0 {
 			l := &links[open]
 			l.Text, l.Joined, l.Glued, l.Touching = readings(inside.String())
-			open = -1
+			open, inline = -1, inline[:0]
 			inside.Reset()
 		}
 	}
@@ -418,7 +421,13 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 				skip = t.DataAtom
 			}
 			if open >= 0 && blockTags[t.DataAtom] {
-				inside.WriteByte(blockGap) // as in appendText
+				drawn := drawnInline(t.DataAtom, t.Attr)
+				if !voidBlock(t.DataAtom) {
+					inline = append(inline, drawn)
+				}
+				if !drawn {
+					inside.WriteByte(blockGap) // as in appendText
+				}
 			}
 			if t.DataAtom == atom.A {
 				closeAnchor() // anchors don't nest
@@ -432,7 +441,13 @@ func tokenizeHTMLLinks(body string) (links []Link, text string) {
 		case html.EndTagToken:
 			t := z.Token()
 			if open >= 0 && blockTags[t.DataAtom] {
-				inside.WriteByte(blockGap) // as in appendText
+				drawn := false
+				if n := len(inline); n > 0 && !voidBlock(t.DataAtom) {
+					drawn, inline = inline[n-1], inline[:n-1]
+				}
+				if !drawn {
+					inside.WriteByte(blockGap) // as in appendText
+				}
 			}
 			switch t.DataAtom {
 			case atom.A:
@@ -606,7 +621,7 @@ func appendText(b *strings.Builder, n *html.Node, bodyScan bool) {
 			// not visible
 		case c.Type == html.ElementNode && c.DataAtom == atom.A && (bodyScan || attr(c.Attr, "href") != ""):
 			// anchor text: handled by that anchor's visibleText
-		case c.Type == html.ElementNode && blockTags[c.DataAtom]:
+		case c.Type == html.ElementNode && blockTags[c.DataAtom] && !drawnInline(c.DataAtom, c.Attr):
 			gap := byte(blockGap)
 			if bodyScan {
 				gap = ' '
@@ -633,6 +648,27 @@ var blockTags = map[atom.Atom]bool{
 	atom.Td: true, atom.Tfoot: true, atom.Th: true, atom.Thead: true, atom.Tr: true,
 	atom.Ul: true,
 }
+
+// drawnInline reports whether a block element's style attribute draws it
+// inline ("display:inline", "display: inline-block"), so its text runs on
+// from the text beside it, as "s" and "potify.com" draw spotify.com (review
+// of PR #53). CSS from a class or a <style> sheet isn't read. A <br> or <hr>
+// breaks the line whatever its style.
+func drawnInline(a atom.Atom, attrs []html.Attribute) bool {
+	if voidBlock(a) {
+		return false
+	}
+	display := ""
+	for decl := range strings.SplitSeq(attr(attrs, "style"), ";") {
+		if name, value, ok := strings.Cut(decl, ":"); ok && strings.EqualFold(strings.TrimSpace(name), "display") {
+			display = strings.ToLower(strings.TrimSpace(value)) // the last one wins
+		}
+	}
+	return strings.HasPrefix(display, "inline")
+}
+
+// voidBlock reports whether a is a block tag with no end tag.
+func voidBlock(a atom.Atom) bool { return a == atom.Br || a == atom.Hr }
 
 func letterOrDigit(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 

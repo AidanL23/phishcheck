@@ -408,6 +408,11 @@ func TestLinkTextJoinedAtBlockTags(t *testing.T) {
 		{"another domain cut at its start and in its last label", "a@evil.net", "",
 			`<a href="https://evil.example.net/x"><div>po</div><div>rtal.acme-corp.c</div><div>om</div></a>`,
 			[]found{{high, `text="portal.acme-corp.com" href=https://evil.example.net/x`}}},
+		// A block styled inline draws inline, so the letter split off
+		// joins the domain (review of PR #53).
+		{"first letter split off in inline-styled divs", "a@evil.net", "",
+			`<a href="https://potify.com/x"><div style="display:inline">s</div><div style="display:inline">potify.com</div></a>`,
+			[]found{{high, `text="spotify.com" href=https://potify.com/x`}}},
 		{"a word, then the link's own domain", "a@example.com", "",
 			`<a href="https://example.com/x"><div>Visit</div><div>example.com</div></a>`, nil},
 		{"the link's own domain, then a word", "a@example.com", "",

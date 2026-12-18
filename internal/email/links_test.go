@@ -259,7 +259,13 @@ func TestAnchorTextAtBlockTags(t *testing.T) {
 		// A TLD goes on to a longer one, but not into a word.
 		"<a href=\"http://example.com/31\"><div>paypal.c</div><div>o</div><div>m</div></a>" +
 		"<a href=\"http://example.com/32\"><div>paypal.co</div><div>m</div></a>" +
-		"<a href=\"http://example.com/33\"><table><tr><td>example.com</td><td>Company</td></tr></table></a>"
+		"<a href=\"http://example.com/33\"><table><tr><td>example.com</td><td>Company</td></tr></table></a>" +
+		// A block styled inline draws as inline: no gap. The last display
+		// wins, and a <br> breaks the line whatever its style.
+		"<a href=\"http://example.com/34\"><div style=\"display:inline\">s</div><div style=\"display:inline\">potify.com</div></a>" +
+		"<a href=\"http://example.com/35\"><table><tr><td style=\"color:red; DISPLAY: Inline-Block\">s</td><td style=\"display:inline-block\">potify.com</td></tr></table></a>" +
+		"<a href=\"http://example.com/36\"><div style=\"display:inline;display:block\">s</div><div>potify.com</div></a>" +
+		"<a href=\"http://example.com/37\"><div style=\"display:inline\">s<br style=\"display:inline\">potify.com</div></a>"
 	want := []string{"this month. Read more", "Rated 3. 9 stars", "line one. Read", "paypal.com/login", "paypal.com",
 		"portal.acme-corp .com", "portal.acme- corp -x.com", "Your order has shipped. UPS tracking", "paypal .com",
 		"www.paypal. com/login", "Valable 48 heures. se connecter", "paypal. COM",
@@ -267,24 +273,28 @@ func TestAnchorTextAtBlockTags(t *testing.T) {
 		"www.irs.g ov/refund", "Visit example.com", "mercadopago.com paypal", "x.com/login example.com", "acmerewards.com www.paypal", "www.irs. Gov",
 		"Mutual. 185. 220.101.4", "Your order has shipped. 185.2 20.101. 4", "payp al.com", "www.irs.g ov", "185.220.101. 4 com",
 		"acmerewards.com www.irs.g ov", "payp al.c om", "Click here p ay pal.c om", "18 5.220.1 01.4", "Visit 185.220.1 01.4",
-		"paypal.c o m", "paypal.co m", "example.com Company"}
+		"paypal.c o m", "paypal.co m", "example.com Company",
+		"spotify.com", "spotify.com", "s potify.com", "s potify.com"}
 	wantJoined := []string{"", "", "", "", "", "portal.acme-corp.com", "portal.acme-corp-x.com", "", "paypal.com",
 		"www.paypal.com/login", "", "", "185.220.101.4", "",
 		"www.irs.gov/refund", "", "", "", "", "",
 		"Mutual. 185.220.101.4", "Your order has shipped. 185.220.101.4", "", "www.irs.gov", "185.220.101.4 com",
-		"acmerewards.com www.irs.gov", "paypal.com", "Click here paypal.com", "185.220.101.4", "Visit 185.220.101.4", "paypal.com", "paypal.com", ""}
+		"acmerewards.com www.irs.gov", "paypal.com", "Click here paypal.com", "185.220.101.4", "Visit 185.220.101.4", "paypal.com", "paypal.com", "",
+		"", "", "", ""}
 	// Glued has no gap at any block tag, as main read it; "" when it is
 	// Text or Joined.
 	wantGlued := []string{"this month.Read more", "Rated 3.9 stars", "line one.Read", "", "", "", "", "Your order has shipped.UPS tracking",
 		"", "", "Valable 48 heures.se connecter", "paypal.COM", "", "after 30s.How?",
 		"", "Visitexample.com", "mercadopago.compaypal", "x.com/loginexample.com", "", "www.irs.Gov",
-		"", "", "", "", "", "acmerewards.comwww.irs.gov", "", "Click herepaypal.com", "", "Visit185.220.101.4", "", "", "example.comCompany"}
+		"", "", "", "", "", "acmerewards.comwww.irs.gov", "", "Click herepaypal.com", "", "Visit185.220.101.4", "", "", "example.comCompany",
+		"", "", "spotify.com", "spotify.com"}
 	// Touching has no whitespace at a block's edge either, as cells draw
 	// it; "" when it is Text, Joined or Glued.
 	wantTouching := []string{"", "", "", "", "", "", "", "",
 		"", "", "", "", "", "",
 		"", "", "", "", "acmerewards.comwww.paypal", "",
-		"Mutual.185.220.101.4", "Your order has shipped.185.220.101.4", "paypal.com", "", "185.220.101.4com", "", "", "", "", "", "", "", ""}
+		"Mutual.185.220.101.4", "Your order has shipped.185.220.101.4", "paypal.com", "", "185.220.101.4com", "", "", "", "", "", "", "", "",
+		"", "", "", ""}
 	for name, html := range map[string]string{
 		"parsed":    body,
 		"tokenized": strings.Repeat("<div>", 600) + body,
