@@ -56,8 +56,10 @@ var brands = []Brand{
 		Domains: []string{"ledger.com", "ledger.fr", "ledgerwallet.com"}},
 	{Name: "trustwallet", Phrases: []string{"trust wallet", "trustwallet"}, Domains: []string{"trustwallet.com"}},
 	{Name: "metamask", Phrases: []string{"metamask"}, Domains: []string{"metamask.io", "metamask.com"}},
-	// Every country site: mercadopago.com.ar is one edit from
-	// mercadopago.com.br, so leaving it out would make it a lookalike.
+	// Its live country sites: mercadopago.com.ar is one edit from
+	// mercadopago.com.br, so a missing one is a lookalike. Not
+	// mercadopago.com.ve: MercadoLibre left Venezuela's business in 2017,
+	// so it stays one, as the README notes (reviews of PR #53).
 	{Name: "mercadopago", Phrases: []string{"mercado pago", "mercadopago"}, Domains: []string{
 		"mercadopago.com", "mercadopago.com.ar", "mercadopago.com.br", "mercadopago.com.mx", "mercadopago.com.co",
 		"mercadopago.cl", "mercadopago.com.pe", "mercadopago.com.uy", "mercadopago.com.ec", "mercadolivre.com.br",
@@ -520,10 +522,27 @@ func foldLookalikes(s string) string {
 	return eachWord(s, foldWord)
 }
 
+// foldDomain is foldLookalikes for a domain, where a label needs no Latin
+// letter: "аррӏе.com", all Cyrillic, draws as apple.com (review of PR #53).
+// Only the exact brand domain it folds to counts, so a real Cyrillic domain
+// would have to spell one letter for letter.
+func foldDomain(s string) string {
+	if isASCII(s) {
+		return s
+	}
+	return eachWord(s, func(word string) string { return foldLetters(word, false) })
+}
+
 // foldWord changes a word only if it has a Latin letter and every other letter
 // is a lookalike: names really written in Cyrillic or Greek, and mixes like
 // "Webинар", stay as they are.
 func foldWord(word string) string {
+	return foldLetters(word, true)
+}
+
+// foldLetters folds word if every letter is Latin or a lookalike, and, with
+// needLatin, at least one is Latin.
+func foldLetters(word string, needLatin bool) string {
 	if isASCII(word) {
 		return word
 	}
@@ -539,7 +558,7 @@ func foldWord(word string) string {
 		allLatin = false
 		return r
 	}, word)
-	if hasLatin && allLatin {
+	if (hasLatin || !needLatin) && allLatin {
 		return folded
 	}
 	return word

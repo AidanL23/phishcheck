@@ -168,7 +168,7 @@ func (r urlLookalikeDomain) Check(_ context.Context, m *email.Message) []Finding
 		// Letters from another alphabet that fold to a brand's own domain:
 		// "cryptо.com" with a Cyrillic о. crypto.com isn't in lookalikeTargets,
 		// and two swapped letters are two edits from any target (#44).
-		if folded := foldLookalikes(rd); folded != rd && ownedByAnyBrand(folded) {
+		if folded := foldDomain(rd); folded != rd && ownedByAnyBrand(folded) {
 			near(folded, "Link domain spells a well-known brand's domain with letters from another alphabet")
 		}
 	}
