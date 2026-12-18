@@ -72,6 +72,33 @@ func TestParseNameReadings(t *testing.T) {
 	}
 }
 
+// TestParseWrittenName: when net/mail decodes some encoded-words and leaves
+// the rest, WrittenName decodes the name as written in the header, where the
+// space between two encoded-words goes; "" otherwise (review of PR #53).
+func TestParseWrittenName(t *testing.T) {
+	for _, tt := range []struct{ name, from, want string }{
+		{"good word, then unpadded base64", "=?utf-8?Q?Meta?= =?utf-8?B?TWFzaw?=", "MetaMask"},
+		{"all decoded by net/mail", "=?utf-8?Q?Meta?= =?utf-8?B?TWFzaw==?=", ""},
+		{"quoted, read by Name already", `"=?utf-8?Q?Meta?= =?utf-8?B?TWFzaw?="`, ""},
+		{"plain", "Jane Doe", ""},
+		// Thunderbird shows raw bytes past ASCII in Q as written, which Go
+		// rejects (review of PR #53).
+		{"Q with a raw UTF-8 letter", "=?utf-8?Q?P\u0430y?= =?utf-8?Q?Pal?=", "P\u0430yPal"},
+		{"Q with a raw byte, quoted", "\"=?utf-8?Q?a@x.\u3164?= =?utf-8?Q?com?=\"", "a@x.\u3164com"},
+		{"Q with a raw byte, recovered", "=?utf-8?Q?a@x.\u3164?= =?utf-8?Q?com?= x\x01y", "a@x.\u3164com x\x01y"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := Parse([]byte("From: "+tt.from+" <a@b.com>\r\n\r\nbody\r\n"), Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.From.WrittenName != tt.want {
+				t.Errorf("WrittenName = %q, want %q (Name %q)", m.From.WrittenName, tt.want, m.From.Name)
+			}
+		})
+	}
+}
+
 // TestParseMalformedEncodedWords: a word that can't be decoded stays as
 // written, and the words around it are still decoded, as Thunderbird shows
 // them (#43). Inside quotes too, where net/mail decodes nothing.
@@ -98,6 +125,10 @@ func TestParseMalformedEncodedWords(t *testing.T) {
 		// Name keeps the space between them, but Thunderbird's reading,
 		// from the header as written, doesn't (review of PR #53).
 		{"good word, then unpadded base64", "=?utf-8?Q?Pay?= =?utf-8?B?UGFsIFN1cHBvcnQ?=", "Pay Pal Support", "PayPal Suppo"},
+		{"good word, then unpadded base64 cut short", "=?utf-8?Q?Meta?= =?utf-8?B?TWFzaw?=", "Meta Mask", "MetaMas"},
+		// Go rejects Q with raw bytes past ASCII, so a strict client's
+		// reading keeps it encoded; WrittenName has the lenient one.
+		{"Q with a raw UTF-8 letter", "=?utf-8?Q?P\u0430y?= =?utf-8?Q?Pal?=", "=?utf-8?Q?P\u0430y?= Pal", "=?utf-8?Q?P\u0430y?=Pal"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m, err := Parse([]byte("From: "+tt.from+" <a@b.com>\r\n\r\nbody\r\n"), Options{})

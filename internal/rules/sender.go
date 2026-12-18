@@ -63,9 +63,12 @@ func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) [
 	own := m.From.RegisteredDomain
 	name := m.From.StdName
 	fires := len(otherDomains(name, own)) > 0
-	if !fires && m.From.Name != name {
-		name = shortened(m.From.Name)
-		fires = slices.ContainsFunc(otherDomains(name, own), func(d string) bool { return !gluedToOwn(d, own) })
+	// The decoded readings too, where words net/mail kept apart may join.
+	for _, alt := range []string{m.From.Name, m.From.WrittenName} {
+		if !fires && alt != "" && alt != m.From.StdName {
+			name = shortened(alt)
+			fires = slices.ContainsFunc(otherDomains(name, own), func(d string) bool { return !gluedToOwn(d, own) })
+		}
 	}
 	if !fires {
 		return nil
@@ -134,6 +137,9 @@ func nameReadings(a *email.Address) []string {
 	}
 	if a.CutName != "" {
 		out = append(out, shortened(a.CutName))
+	}
+	if a.WrittenName != "" {
+		out = append(out, shortened(a.WrittenName))
 	}
 	return out
 }
@@ -248,6 +254,9 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 	}
 	if m.From.CutName != "" {
 		add(m.From.CutName, brandsInName(m.From.CutName))
+	}
+	if m.From.WrittenName != "" {
+		add(m.From.WrittenName, brandsInName(m.From.WrittenName))
 	}
 	for _, name := range nameReadings(m.From) {
 		add(name, disguisedBrands(name))

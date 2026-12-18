@@ -548,14 +548,15 @@ func foldWord(word string) string {
 //
 // An unassigned1252 character counts only between two ASCII letters. UTF-8
 // labeled ISO-8859-1 puts them after a letter such as Ã or Ñ: "Ícaro" arrives
-// as "Ã\u008dcaro", and "с" as "Ñ\u0081", in honest names.
+// as "Ã\u008dcaro", and "с" as "Ñ\u0081", in honest names. A run of them
+// counts as one: "Pay\u0081\u008dPal" (review of PR #53).
 func splitByInvisible(s string) bool {
 	afterLetter, hidden, unassigned := false, false, false
 	prev := rune(0)
 	for _, r := range s {
 		switch {
 		case strings.ContainsRune(unassigned1252, r):
-			unassigned = afterLetter && asciiLetter(prev)
+			unassigned = unassigned || afterLetter && asciiLetter(prev)
 		case invisible(r) || control(r):
 			hidden = afterLetter
 		case wordChar(r):

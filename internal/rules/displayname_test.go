@@ -418,6 +418,9 @@ func TestNameGapsAndJoins(t *testing.T) {
 		{"filler inside a brand's domain", "\"service@pay\u3164pal.com\" <x@evil.net>", []string{embedded, brand, obfuscated}},
 		{"filler inside the sender's own TLD", "\"alerts@secure.co\u3164m\" <x@secure.co>", []string{embedded, obfuscated}},
 		{"unassigned Windows-1252 code in a brand", "Pay\u0081Pal <a@evil.net>", []string{brand, obfuscated}},
+		{"two unassigned Windows-1252 codes in a brand", "Pay\u0081\u008dPal <a@evil.net>", []string{brand, obfuscated}},
+		{"the same unassigned code twice in a brand", "Pay\u0081\u0081Pal <a@evil.net>", []string{brand, obfuscated}},
+		{"unassigned run after a non-ASCII letter", "\u00c3\u0081\u008dcaro <a@x.com>", nil},
 		{"Windows-1252 apostrophe", "Dick\u0092s Sporting Goods <a@dicks.com>", nil},
 		{"two fillers in a brand", "Wells\u3164Far\u3164go <a@evil.net>", []string{brand, obfuscated}},
 		{"superscript TM", "PayPal\u1d40\u1d39 <a@evil.net>", []string{brand}},
@@ -480,6 +483,10 @@ func TestNameGapsAndJoins(t *testing.T) {
 		// net/mail decodes the first word and leaves the unpadded one; the
 		// name is decoded from the header as written (review of PR #53).
 		{"brand across a good word and unpadded base64", "=?utf-8?Q?Pay?= =?utf-8?B?UGFsIFN1cHBvcnQ?= <a@evil.net>", []string{brand}},
+		{"brand across a good word and unpadded base64, cut short", "=?utf-8?Q?Meta?= =?utf-8?B?TWFzaw?= <a@evil.example.net>", []string{brand}},
+		{"address across unpadded base64 and a good word", "=?utf-8?B?YUBwYXk?= =?utf-8?Q?pal.com?= <a@evil.example.net>", []string{embedded, brand}},
+		{"address across Q words, a raw filler in one", "=?utf-8?Q?a@x.\u3164?= =?utf-8?Q?com?= <a@evil.example.net>", []string{embedded}},
+		{"address across Q words, a raw filler in one, quoted", "\"=?utf-8?Q?a@x.\u3164\u3164?= =?utf-8?Q?com?=\" <a@evil.example.net>", []string{embedded}},
 		{"circled R after a brand, its own sender", "\"PayPal\u24c7\" <service@paypal.com>", nil},
 		{"circled R starting a brand", "\"\u24c7eceita Federal\" <a@evil.net>", []string{brand}},
 		{"circled R inside a brand", "\"Me\u24c7cado Pago\" <a@evil.net>", []string{brand}},

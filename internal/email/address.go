@@ -145,12 +145,18 @@ func parseFrom(m *Message, field, raw string) *Address {
 	out := newAddress(m, field, raw, a)
 	// net/mail decodes the encoded-words it can and leaves the rest, so
 	// "=?Q?Pay?= =?B?UGFs?=" (unpadded) becomes "Pay =?B?UGFs?=", and decoding
-	// that keeps the space Thunderbird drops between two encoded-words. So
-	// CutName, Thunderbird's reading, is cut from the phrase as written, as
-	// recoverAddress does (review of PR #53). Only a phrase with no quotes,
-	// escapes or comments, which net/mail would read differently.
+	// that keeps the space clients drop between two encoded-words. So
+	// WrittenName, a lenient client's reading, decodes the phrase as written,
+	// and CutName, Thunderbird's, is cut from it, as recoverAddress does
+	// (reviews of PR #53).
+	// Name stays: read from the header, it joins words net/mail kept apart.
+	// Only a phrase with no quotes, escapes or comments, which net/mail would
+	// read differently.
 	if lt := strings.LastIndexByte(raw, '<'); lt >= 0 && strings.Contains(a.Name, "=?") {
 		if phrase := strings.TrimSpace(raw[:lt]); !strings.ContainsAny(phrase, `"\()`) {
+			if written := looseName(phrase); written != out.Name {
+				out.WrittenName = written
+			}
 			if cut := cutName(phrase); cut != out.Name {
 				out.CutName = cut
 			}
@@ -210,13 +216,19 @@ func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
 // Thunderbird does: a word that fails stays as written and the others are
 // still decoded, so one bad word can't hide the name (#43). Whitespace
 // between two encoded-words is dropped (RFC 2047 §6.2), even if one failed.
-func decodeName(s string) string { return decodeWords(s, false) }
+func decodeName(s string) string { return decodeWords(s, false, false) }
 
 // cutName decodes s as decodeName does, but drops the incomplete last group
 // of base64 that lost its padding, as Thunderbird does.
-func cutName(s string) string { return decodeWords(s, true) }
+func cutName(s string) string { return decodeWords(s, true, false) }
 
-func decodeWords(s string, cut bool) string {
+// looseName decodes s as decodeName does, but reads Q with raw bytes past
+// ASCII, which Go rejects, with them as written, as Thunderbird does. A
+// strict client shows that word encoded, as decodeName leaves it, and
+// either reading can hide a brand or an address (review of PR #53).
+func looseName(s string) string { return decodeWords(s, false, true) }
+
+func decodeWords(s string, cut, loose bool) string {
 	var b strings.Builder
 	afterWord := false // the last thing written was an encoded-word
 	for {
@@ -234,7 +246,7 @@ func decodeWords(s string, cut bool) string {
 		if !afterWord || strings.TrimLeft(s[:i], " \t\r\n") != "" {
 			b.WriteString(s[:i])
 		}
-		b.WriteString(decodeWord(s[i:i+n], cut))
+		b.WriteString(decodeWord(s[i:i+n], cut, loose))
 		s = s[i+n:]
 		afterWord = true
 	}
@@ -267,12 +279,25 @@ func encodedWordLen(s string) int {
 // padding is decoded in full, or with cut, without the incomplete last group
 // as Thunderbird shows it. Clients differ, and either reading can hide a
 // brand: in full, "Secure PayPal" loses no letters, while Thunderbird cuts
-// "DHLto" to "DHL" (review of PR #53).
-func decodeWord(word string, cut bool) string {
+// "DHLto" to "DHL" (review of PR #53). With loose, see looseName.
+func decodeWord(word string, cut, loose bool) string {
 	parts := strings.Split(word, "?") // "=", charset, encoding, text, "="
 	charset, _, _ := strings.Cut(parts[1], "*")
 	if dec, err := addrParser.WordDecoder.Decode("=?" + charset + "?" + parts[2] + "?" + parts[3] + "?="); err == nil {
 		return dec
+	}
+	if loose && (parts[2] == "Q" || parts[2] == "q") && strings.ContainsFunc(parts[3], func(r rune) bool { return r > '~' }) {
+		var text strings.Builder
+		for i := range len(parts[3]) {
+			if c := parts[3][i]; c > '~' {
+				fmt.Fprintf(&text, "=%02X", c)
+			} else {
+				text.WriteByte(c)
+			}
+		}
+		if dec, err := addrParser.WordDecoder.Decode("=?" + charset + "?Q?" + text.String() + "?="); err == nil {
+			return dec
+		}
 	}
 	if parts[2] == "B" || parts[2] == "b" {
 		text := strings.ReplaceAll(parts[3], "=", "")
@@ -303,6 +328,9 @@ func newAddress(m *Message, field, raw string, a *mail.Address) *Address {
 	}
 	if out.CutName == out.Name {
 		out.CutName = ""
+	}
+	if loose := looseName(a.Name); loose != out.Name {
+		out.WrittenName = loose
 	}
 	out.Domain = addressDomain(a.Address)
 	rd, err := RegisteredDomain(out.Domain)
