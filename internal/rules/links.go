@@ -244,8 +244,14 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 // caught (review of PR #53). More than maxTextDomains other sites counts as
 // a brand, as in claimsOtherSite, so padding can't hide one behind the cap;
 // main flagged those too. Each word counts once: a partner named in every
-// cell is one site (reviews of PR #53).
+// cell is one site. A lookalike made by gluing a cell onto the front of
+// the link's own domain is no lure: "Step 1</td>\n<td>paypal.com" glues to
+// 1paypal.com on a link to paypal.com. Any other lookalike of it still is,
+// as the same text in one piece would be ("pa</td><td>ypa1.com"), and so
+// is a brand glued from pieces ("pay</td><td>pal.com" on a link to
+// pal.com) (reviews of PR #53).
 func gluedBrand(text string, sites []string) bool {
+	own := func(d string) bool { return slices.Contains(sites, d) || sameBrand(d, sites[len(sites)-1]) }
 	var seen []string // the words naming another site, each once
 	for word := range domainWords(strings.ToLower(visible(text))) {
 		claimed, ok := claimedSite(word)
@@ -260,10 +266,10 @@ func gluedBrand(text string, sites []string) bool {
 			return true
 		}
 		u := idnHost(claimed).unicode
-		if oneEditTarget(u) != "" {
+		if target := oneEditTarget(u); target != "" && !(own(target) && strings.HasSuffix(u, target)) {
 			return true
 		}
-		if folded := foldLookalikes(u); folded != u && brandDomain(folded) {
+		if folded := foldDomain(u); folded != u && brandDomain(folded) {
 			return true
 		}
 	}
@@ -326,7 +332,7 @@ func namesAnyBrand(host, rd string) bool {
 	if oneEditTarget(rd) != "" {
 		return true
 	}
-	if folded := foldLookalikes(rd); folded != rd && ownedByAnyBrand(folded) {
+	if folded := foldDomain(rd); folded != rd && ownedByAnyBrand(folded) {
 		return true
 	}
 	for _, b := range brands {

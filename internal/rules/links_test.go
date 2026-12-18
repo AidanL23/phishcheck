@@ -143,6 +143,12 @@ func TestLinkRules(t *testing.T) {
 		{"lookalike: two letters from another alphabet", urlLookalikeDomain{}, link("http://p\u0430yp\u0430l.com/", "p\u0430yp\u0430l.com"),
 			one(high, "xn--pypl-53dc.com (decodes to p\u0430yp\u0430l.com, spelled \"p\\u0430yp\\u0430l.com\") ~ paypal.com")},
 		{"lookalike: mercado pago's other country", urlLookalikeDomain{}, link("http://www.mercadopago.com.ar/", "www.mercadopago.com.ar"), nil},
+		// A label with no Latin letter folds too: all Cyrillic, it draws as
+		// apple.com. A real Cyrillic name or TLD doesn't (review of PR #53).
+		{"lookalike: all Cyrillic", urlLookalikeDomain{}, link("http://\u0430\u0440\u0440\u04cf\u0435.com/", "\u0430\u0440\u0440\u04cf\u0435.com"),
+			one(high, "xn--80ak6aa92e.com (decodes to \u0430\u0440\u0440\u04cf\u0435.com, spelled \"\\u0430\\u0440\\u0440\\u04cf\\u0435.com\") ~ apple.com")},
+		{"lookalike: all Cyrillic under .рф", urlLookalikeDomain{}, link("http://\u0430\u0440\u0440\u04cf\u0435.\u0440\u0444/", "\u0430\u0440\u0440\u04cf\u0435.\u0440\u0444"), nil},
+		{"lookalike: Cyrillic word", urlLookalikeDomain{}, link("http://\u0441\u043e\u0441\u043e.com/", "\u0441\u043e\u0441\u043e.com"), nil},
 
 		{"brand", urlBrandInUnrelatedDomain{}, link("http://paypal-secure.net/", "paypal-secure.net"),
 			one(medium, "paypal-secure.net (brand: paypal, registered domain: paypal-secure.net)")},
@@ -252,6 +258,7 @@ func TestLinkTextSenderSite(t *testing.T) {
 			email.Link{Href: safeLinks, Host: "nam02.safelinks.protection.outlook.com", Text: "acmerewards.com", Source: email.SourceHTMLAnchor},
 			low},
 		{"no Authentication-Results", sender, nil, tracked("acmerewards.com"), high},
+		{"brand spelled all in Cyrillic", sender, pass, tracked("\u0440\u0430\u0443\u0440\u0430\u04cf.com"), high},
 		{"untrusted dmarc=pass", sender, []email.AuthResult{{AuthservID: "mx.evil.net", DMARC: "pass", DMARCFrom: "mail.acmeshop.com"}}, tracked("acmerewards.com"), high},
 		// The pass must be for this From: a message can carry two, and DMARC
 		// may have judged the other one (review).
@@ -481,6 +488,22 @@ func TestLinkTextJoinedAtBlockTags(t *testing.T) {
 		{"a partner in 21 cells, on the sender's own verified site", "a@acmeshop.com", "mx.example.com; dmarc=pass header.from=acmeshop.com",
 			`<a href="https://click.acmeshop.com/x"><div>this month.</div><div>Read more</div><table><tr>` + strings.Repeat("<td>partner.org </td>", 21) + `</tr></table></a>`,
 			[]found{{low, "text=" + quoteClip("this month. Read more"+strings.Repeat(" partner.org", 21)) + " href=https://click.acmeshop.com/x"}}},
+		// A lookalike of the link's own site is no lure: "Step 1" glued to
+		// paypal.com on a link to paypal.com. The brand's own domain glued
+		// from pieces still is, on a link to pal.com (review of PR #53).
+		{"a cell glued onto the link's own domain", "a@example.org", "",
+			"<a href=\"https://www.paypal.com/x\"><table><tr><td>Step 1</td>\n<td>paypal.com</td></tr></table></a>", nil},
+		{"a cell glued onto the link's own domain, touching", "a@example.org", "",
+			`<a href="https://www.paypal.com/x"><table><tr><td>Step 1</td><td>paypal.com</td></tr></table></a>`, nil},
+		{"a lookalike of the link's own domain split across cells", "a@example.org", "",
+			`<a href="https://www.paypal.com/x"><table><tr><td>pa</td><td>ypa1.com</td></tr></table></a>`,
+			[]found{{high, `text="paypa1.com" href=https://www.paypal.com/x`}}},
+		{"a brand glued from cells, on a link to its tail", "a@example.org", "",
+			`<a href="https://pal.com/x"><table><tr><td>pay</td><td>pal.com</td></tr></table></a>`,
+			[]found{{high, `text="paypal.com" href=https://pal.com/x`}}},
+		{"brand in Cyrillic split across cells, on the sender's own verified site", "a@acmeshop.com", "mx.example.com; dmarc=pass header.from=acmeshop.com",
+			"<a href=\"https://click.acmeshop.com/x\"><table><tr><td>\u0440\u0430\u0443\u0440</td><td>\u0430\u04cf.com</td></tr></table></a>",
+			[]found{{high, "text=\"\u0440\u0430\u0443\u0440\u0430\u04cf.com\" href=https://click.acmeshop.com/x"}}},
 		{"spaced reading fires first", "a@evil.net", "",
 			`<a href="https://evil.net/x"><div>acmebank.com</div><div>paypal</div><div>.com</div></a>`,
 			[]found{{high, `text="acmebank.com paypal .com" href=https://evil.net/x`}}},
