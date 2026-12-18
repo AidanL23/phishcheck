@@ -243,18 +243,19 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 // sentences, while "www.payp</div><div>al.com" is a split brand that main
 // caught (review of PR #53). More than maxTextDomains other sites counts as
 // a brand, as in claimsOtherSite, so padding can't hide one behind the cap;
-// main flagged those too (review of PR #53).
+// main flagged those too. Each word counts once: a partner named in every
+// cell is one site (reviews of PR #53).
 func gluedBrand(text string, sites []string) bool {
-	others := 0
+	var seen []string // the words naming another site, each once
 	for word := range domainWords(strings.ToLower(visible(text))) {
 		claimed, ok := claimedSite(word)
-		if !ok || slices.Contains(sites, claimed) || sameBrand(claimed, sites[len(sites)-1]) {
+		if !ok || slices.Contains(sites, claimed) || slices.Contains(seen, word) || sameBrand(claimed, sites[len(sites)-1]) {
 			continue
 		}
-		if others == maxTextDomains {
+		if len(seen) == maxTextDomains {
 			return true
 		}
-		others++
+		seen = append(seen, word)
 		if brandDomain(claimed) {
 			return true
 		}
