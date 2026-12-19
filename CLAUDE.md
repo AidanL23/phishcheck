@@ -4,9 +4,9 @@ A phishing email analyzer. You hand it a suspicious `.eml` file through a CLI. I
 
 ## Where the plan lives
 
-- The "PhishCheck v2 Checklist" page (a claude.ai artifact) is the source of truth: the v1.1 issue fixes in phases, then choosing the version 2 features. Read its tasks and ticks (`progress.json`) through the Artifact tool. I tick it myself; don't edit the ticks. When a task finishes, tell me which boxes it covers. Don't put its link in committed files.
-- The 7-day build guide and its checklist are retired. They and the day reviews are history; don't update or sync them.
-- You write the Go. I do the Docker work, the legitimate-mail corpus, PR merges, closing issues and releases, unless I ask you to.
+- The "PhishCheck Roadmap" page (a claude.ai artifact) is the source of truth: the phases, their target versions and who does each task. Read its tasks and ticks (`progress.json`) through the Artifact tool. I tick it myself; don't edit the ticks. When a task finishes, tell me which boxes it covers. Don't put its link in committed files.
+- The "PhishCheck v2 Checklist", the 7-day build guide and its checklist are retired. They and the day reviews are history; don't update or sync them.
+- You write the Go and publish releases. I do the Docker, Kubernetes and security hands-on tasks, the legitimate-mail corpus, PR merges and closing issues. On my tasks, explain and review; don't do them for me unless I ask.
 - Committed docs: `docs/TESTING.md` (what each test covers), `docs/queue-failure-model.md`, `docs/crash-demo.md` (the Docker crash recovery demo), `docs/review/CHECKLIST.md` (the review list) and `docs/review/YYYY-MM-DD-*.md` (past reviews).
 
 When I ask you to work on a phase or a task, read the matching issue first. If the issue and the code disagree, say so before changing either.
@@ -89,6 +89,16 @@ Each checklist phase has a "Done when" line; that is its success criterion.
 - Build the phase the checklist names, in the order it gives. Do not jump ahead.
 - One branch per phase (`feat/<topic>` or `fix/<topic>`), merged into `main` by a squash-merged PR with a description of what changed, why, and how it was tested.
 - Small conventional commits with a scope where it helps: `feat(queue):`, `fix(api):`, `build:`, `test:`, `docs:`, `ci:`, `chore:`. Imperative mood, subject under 72 characters, body says why.
+
+## Versions and releases
+
+[Semantic Versioning](https://semver.org). The kind of change picks the number, not how many changes there are.
+
+- **Patch** (0.2.0 → 0.2.1): bug fixes, false-positive fixes, docs.
+- **Minor** (0.2.x → 0.3.0): a new command, feature or detection rule. Before 1.0.0, breaking changes too.
+- **Major**: from 1.0.0 on, any breaking change to commands, `--json` output, the API or settings.
+- The CLI, server and images share one version. A published tag never moves; fix a bad release with the next patch.
+- Every PR that changes something a user would notice adds a line to `CHANGELOG.md` under "Unreleased". Changes to scores or verdicts are always listed.
 
 ## Verifying
 

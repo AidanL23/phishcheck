@@ -34,6 +34,6 @@ What still gets flagged: links through Proofpoint and Amazon SES, which aren't u
 ## 8. What would I build next, and in what order?
 First I worked through the GitHub issues, because new features don't help if the verdicts can't be trusted. I fixed detection gaps such as unusual IP addresses, wrapped links and disguised names, then the queue losing jobs. Last, I collected legitimate mail, measured the false positives and fixed the main causes.
 
-What's left there: pass the trusted-server setting through Docker Compose, so the default setup gets the lower false-positive rate, unwrap Proofpoint links (issue #24), and grow the legitimate sample beyond one inbox (issue #19). The largest remaining gap is that 39% of the phishing set still scores CLEAN, partly because no rule reads the wording.
+What's left there: pass the trusted-server setting through Docker Compose (issue #55), so the default setup gets the lower false-positive rate, unwrap Proofpoint links (issue #24), and grow the legitimate sample beyond one inbox (issue #19). The largest remaining gap is that 39% of the phishing set still scores CLEAN, partly because no rule reads the wording.
 
-After that: Postgres history, TLS and authentication, then reputation enrichment. If others needed access sooner, TLS and authentication would come first.
+After that, in order: a command that analyzes an email without the server, Postgres history, TLS and authentication, and a web UI. Kubernetes is optional, because one machine is enough for the mail this handles. A full security audit comes last, before 1.0.0. If others needed access sooner, TLS and authentication would come first.
