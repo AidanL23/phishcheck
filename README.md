@@ -282,6 +282,7 @@ Unit tests cover parsing, every rule, scoring, and the queue's acknowledge and r
 
 ## More documentation
 
+- [Changelog](CHANGELOG.md): what changed in each version
 - [Design decisions](docs/design-decisions.md): why it is built this way
 - [Known limitations in detail](docs/known-limitations.md): known gaps and false alarms
 - [Queue failure model](docs/queue-failure-model.md) and [crash demo](docs/crash-demo.md): what happens when a worker dies
