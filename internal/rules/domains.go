@@ -27,7 +27,7 @@ func (urlPunycode) ID() string { return "URL_PUNYCODE" }
 func (r urlPunycode) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
 	for _, l := range m.Links {
-		d := destinationOf(l)
+		d := destinationOf(m, l)
 		h := idnHost(d.host)
 		if !h.idn {
 			continue
@@ -142,7 +142,7 @@ func domainName(rd string) string {
 func (r urlLookalikeDomain) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
 	for _, l := range m.Links {
-		d := destinationOf(l)
+		d := destinationOf(m, l)
 		if _, isIP := ipHost(d.host); d.host == "" || isIP {
 			continue // an IP has no name to imitate; URL_IP_HOST covers it
 		}
@@ -214,7 +214,7 @@ func (urlBrandInUnrelatedDomain) ID() string { return "URL_BRAND_IN_UNRELATED_DO
 func (r urlBrandInUnrelatedDomain) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
 	for _, l := range m.Links {
-		d := destinationOf(l)
+		d := destinationOf(m, l)
 		if _, isIP := ipHost(d.host); d.host == "" || isIP {
 			continue
 		}
@@ -306,7 +306,7 @@ var shorteners = map[string]bool{
 func (r urlShortener) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
 	for _, l := range m.Links {
-		d := destinationOf(l)
+		d := destinationOf(m, l)
 		rd, err := email.RegisteredDomain(d.host)
 		if err != nil || !shorteners[rd] {
 			continue

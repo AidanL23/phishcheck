@@ -173,7 +173,7 @@ Companies often send from a subdomain with no records of its own, such as `news.
 | `URL_SHORTENER` | Low | The link goes through one of 10 URL shorteners |
 
 - **`LINK_TEXT_MISMATCH` is Low** when the link goes to the sender's own domain, your trusted server says DMARC passed for it, and the text names no listed brand. Marketing mail does this with its click trackers.
-- **Outlook Safe Links and Symantec ClickTime** links are judged by where they send the click.
+- **Outlook Safe Links, Symantec ClickTime and Proofpoint URL Defense** links are judged by where they send the click.
 - **Hosts and link text** are read as a browser shows them, so invisible characters, fullwidth letters and a brand's domain split across HTML blocks don't hide it.
 
 ### Attachments
@@ -258,7 +258,6 @@ The ones most likely to matter. [Known limitations in detail](docs/known-limitat
 - An attacker whose own domain passes DMARC can show an unlisted brand, such as Spotify, in a link's text and get 5 points instead of 25.
 
 **Legitimate mail it flags**
-- Links rewritten by Proofpoint URL Defense trigger `LINK_TEXT_MISMATCH` when their text names a site ([#24](https://github.com/AidanL23/phishcheck/issues/24)).
 - Bounces from a Microsoft 365 tenant's `postmaster@<tenant>.onmicrosoft.com` look like a new tenant.
 - A sender whose domain has no MX or address record is `SUSPICIOUS` on that alone, unless the subdomain exception applies.
 

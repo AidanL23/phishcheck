@@ -17,6 +17,28 @@ type Message struct {
 	Attachments []Attachment  // metadata only; content bytes are never kept
 	ParseErrors []string      // non-fatal problems, surfaced as INFO findings
 	RawSHA256   string        // hex SHA-256 of the exact bytes submitted
+
+	unwrapped map[string]unwrapped // Unwrap's answers, by href
+}
+
+type unwrapped struct {
+	target, host string
+	ok           bool
+}
+
+// Unwrap is the package's Unwrap, worked out once per href. Every link rule
+// asks it about every link, and a huge link takes seconds to decode. Not safe
+// for concurrent use, as rules run one at a time.
+func (m *Message) Unwrap(href string) (target, host string, ok bool) {
+	if u, seen := m.unwrapped[href]; seen {
+		return u.target, u.host, u.ok
+	}
+	target, host, ok = Unwrap(href)
+	if m.unwrapped == nil {
+		m.unwrapped = make(map[string]unwrapped)
+	}
+	m.unwrapped[href] = unwrapped{target, host, ok}
+	return target, host, ok
 }
 
 // Address is one parsed mailbox from From, Reply-To or Return-Path.
