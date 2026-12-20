@@ -14,6 +14,8 @@ The README lists the limitations most likely to matter. This page has the rest: 
 
 ### Links that aren't compared
 
+- Only one gateway is unwrapped. A link that Outlook rewrote and Proofpoint rewrote again is judged on Outlook's domain, so the real site isn't checked, and text that names it gives `LINK_TEXT_MISMATCH`.
+- A Proofpoint link is judged as written, on Proofpoint's own domain, when it can't be decoded, when a v2 link holds a `%` or `+`, which Proofpoint never writes there, or when Proofpoint's published decoder and a browser would read its target as different sites, as with `http://paypal.com%2F@evil.net/` in a v3 link.
 - 1000 different links placed first push later ones past the cap.
 - `<base>` and meta refresh links aren't extracted.
 - A domain split across two nested links isn't compared.

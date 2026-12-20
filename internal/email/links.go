@@ -89,6 +89,26 @@ func capLinks(links []Link) []Link {
 	return links[:min(len(links), maxLinks)]
 }
 
+// cleanHref is the first part of ParseURL: href without the characters a
+// browser drops, and with "\" as "/" in http URLs. web is whether it is one.
+func cleanHref(href string) (cleaned, scheme string, web bool) {
+	href = strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
+	href = tabsAndNewlines.Replace(href)
+
+	// Before looking for the host: "\" ends it, so http://evil.net\@good.com
+	// goes to evil.net.
+	scheme = urlScheme.FindString(href)
+	web = strings.EqualFold(scheme, "http:") || strings.EqualFold(scheme, "https:")
+	if web {
+		end := strings.IndexAny(href, "?#")
+		if end < 0 {
+			end = len(href)
+		}
+		href = strings.ReplaceAll(href[:end], `\`, "/") + href[end:]
+	}
+	return href, scheme, web
+}
+
 // ParseURL is url.Parse for an href as a browser reads it. url.Parse rejects
 // several things a browser opens, which would leave the link with no Host and
 // every URL rule silent. As browsers do, it trims control characters and
@@ -97,20 +117,7 @@ func capLinks(links []Link) []Link {
 // "@" and after the host. A host that is still invalid stays an error, as is
 // one that only folds into an invalid one.
 func ParseURL(href string) (*url.URL, error) {
-	href = strings.TrimFunc(href, func(r rune) bool { return r <= ' ' })
-	href = tabsAndNewlines.Replace(href)
-
-	// Before looking for the host: "\" ends it, so http://evil.net\@good.com
-	// goes to evil.net.
-	scheme := urlScheme.FindString(href)
-	web := strings.EqualFold(scheme, "http:") || strings.EqualFold(scheme, "https:")
-	if web {
-		end := strings.IndexAny(href, "?#")
-		if end < 0 {
-			end = len(href)
-		}
-		href = strings.ReplaceAll(href[:end], `\`, "/") + href[end:]
-	}
+	href, scheme, web := cleanHref(href)
 
 	var b strings.Builder
 	b.WriteString(scheme)

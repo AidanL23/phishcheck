@@ -9,6 +9,8 @@ Changes to scores or verdicts are always listed.
 ### Fixed
 
 - The Docker Compose workers now receive `PHISHCHECK_TRUSTED_AUTHSERV` from the shell. Before, setting it had no effect there. Scores and verdicts in Docker change only if you set it: for example, `auth-fail.eml` goes from 0 to 45 with `mx.example.com` trusted. (#55)
+- Links rewritten by Proofpoint URL Defense (v1, v2 and v3) are now judged by where they lead. Scores change for mail with these links: the URL rules now check the real site, and link text that names it no longer gives `LINK_TEXT_MISMATCH`. (#24)
+- An email no longer fails analysis when an Outlook Safe Links or Symantec ClickTime link hides a URL with invalid UTF-8. When such a link repeats its target and one copy holds a `;`, it is now judged as written, as other repeats already were. (#24)
 
 ## 0.2.0 and earlier
 

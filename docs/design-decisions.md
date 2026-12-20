@@ -29,13 +29,13 @@ On 113 legitimate emails from my own inbox, 4 (3.5%) were flagged, down from 33 
 
 Both fixes trust whoever owns the sending domain, and an attacker can own one too. Such an attacker can show a brand outside my list and get 5 points instead of 25.
 
-What still gets flagged: links through Proofpoint and Amazon SES, which aren't unwrapped, and subdomains with no DNS records when there is no DMARC result. The sample is small and one person's inbox, so the rate is rough.
+What still gets flagged: links through Amazon SES, which aren't unwrapped, and subdomains with no DNS records when there is no DMARC result. The sample is small and one person's inbox, so the rate is rough.
 
 ## 8. What would I build next, and in what order?
 First I worked through the GitHub issues, because new features don't help if the verdicts can't be trusted. I fixed detection gaps such as unusual IP addresses, wrapped links and disguised names, then the queue losing jobs. Last, I collected legitimate mail, measured the false positives and fixed the main causes.
 
 The Docker setup can now be given a trusted server too, so it can reach the lower false-positive rate. It still trusts none by default, because only the user knows which server received their mail.
 
-What's left there: unwrap Proofpoint links (issue #24), and grow the legitimate sample beyond one inbox (issue #19). The largest remaining gap is that 39% of the phishing set still scores CLEAN, partly because no rule reads the wording.
+What's left there: grow the legitimate sample beyond one inbox (issue #19). The largest remaining gap is that 39% of the phishing set still scores CLEAN, partly because no rule reads the wording.
 
 After that, in order: a command that analyzes an email without the server, Postgres history, TLS and authentication, and a web UI. Kubernetes is optional, because one machine is enough for the mail this handles. A full security audit comes last, before 1.0.0. If others needed access sooner, TLS and authentication would come first.

@@ -20,15 +20,15 @@ import (
 // Every rule reads m.Links only. Nothing is fetched or resolved.
 
 // destination is where a click on a link ends up: the link as written, or the
-// URL a Safe Links or ClickTime gateway sends it on to. The host rules judge
-// this, since the gateway's own domain says nothing about the link.
+// URL a Safe Links, ClickTime or Proofpoint gateway sends it on to. The host
+// rules judge this, since the gateway's own domain says nothing about the link.
 type destination struct {
 	href, host string
 	gateway    string // the wrapper's host; "" if the link isn't wrapped
 }
 
-func destinationOf(l email.Link) destination {
-	target, host, ok := email.Unwrap(l.Href)
+func destinationOf(m *email.Message, l email.Link) destination {
+	target, host, ok := m.Unwrap(l.Href)
 	if !ok {
 		return destination{href: l.Href, host: l.Host}
 	}
@@ -135,11 +135,11 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 			continue
 		}
 		// The sites this text may honestly name: where the href's host is and,
-		// for a Safe Links or ClickTime link, where the gateway sends the click.
+		// for a gateway link (see email.Unwrap), where the gateway sends the click.
 		// Text naming either is fine, so this only removes findings and can
 		// never add one that fired before.
 		sites := []string{siteOf(l.Host)}
-		target, targetHost, wrapped := email.Unwrap(l.Href)
+		target, targetHost, wrapped := m.Unwrap(l.Href)
 		if wrapped {
 			sites = append(sites, siteOf(targetHost))
 		}
@@ -404,7 +404,7 @@ func (urlIPHost) ID() string { return "URL_IP_HOST" }
 func (r urlIPHost) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
 	for _, l := range m.Links {
-		d := destinationOf(l)
+		d := destinationOf(m, l)
 		ip, ok := ipHost(d.host)
 		if !ok {
 			continue
@@ -510,7 +510,7 @@ func (urlCredentialsInURL) ID() string { return "URL_CREDENTIALS_IN_URL" }
 func (r urlCredentialsInURL) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
 	for _, l := range m.Links {
-		d := destinationOf(l)
+		d := destinationOf(m, l)
 		if d.gateway != "" {
 			// A username on the wrapper itself fools the reader too.
 			out = r.appendFinding(out, destination{href: l.Href, host: l.Host})
