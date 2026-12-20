@@ -93,11 +93,12 @@ Settings are environment variables. The defaults work for a local run.
 **Set the trusted server for real mail.** Without it, the `AUTH_*_FAIL` rules never fire and far more legitimate mail is flagged (see [Results](#results)). Its value is the first word of the `Authentication-Results` header your own server adds, such as `mx.google.com` for Gmail:
 
 ```bash
-PHISHCHECK_TRUSTED_AUTHSERV=mx.google.com go run ./cmd/worker
+PHISHCHECK_TRUSTED_AUTHSERV=mx.google.com docker compose -f deploy/docker-compose.yml up --build -d --wait   # Docker
+PHISHCHECK_TRUSTED_AUTHSERV=mx.google.com go run ./cmd/worker                                                # go run
 ```
 
 - **Check first** that your server strips incoming headers that claim its name. Otherwise an attacker can forge a pass.
-- **The Compose file doesn't pass this setting to its workers yet**, so use the `go run` setup above.
+- **Set it every time you run `up`.** Running `up` again without it recreates the workers with no trusted server. A value left exported in your shell reaches them too.
 
 ## Results
 
