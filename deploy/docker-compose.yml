@@ -43,6 +43,11 @@ services:
       # "0s" afterwards. Fixed here, not read from the shell, so a value left
       # exported from a local demo can't reach the containers.
       PHISHCHECK_DEBUG_SLEEP: "0s"
+      # The receiving server whose SPF, DKIM and DMARC results to believe.
+      # Empty trusts none. A value left exported in your shell also reaches the
+      # workers. Only safe if the receiving server removes incoming headers that
+      # use its own name.
+      PHISHCHECK_TRUSTED_AUTHSERV: ${PHISHCHECK_TRUSTED_AUTHSERV:-}
     depends_on:
       redis: { condition: service_healthy }
     deploy:
