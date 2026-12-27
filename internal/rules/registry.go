@@ -12,11 +12,13 @@ func All() []Rule {
 		displayNameObfuscated{},
 		senderNoTLD{},
 		senderDefaultTenant{},
+		senderDomainUnrelated{},
 		returnPathMismatch{},
 		// Header rules (§3.6): Authentication-Results.
 		authDMARCFail,
 		authSPFFail,
 		authDKIMFail,
+		authSenderUnverified{},
 		authResultsUntrusted{},
 		authResultsMissing{},
 		// Link rules (§4.2): where a click really goes.

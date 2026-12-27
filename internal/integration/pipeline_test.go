@@ -192,8 +192,8 @@ func TestPipelineLookalike(t *testing.T) {
 	if r.GetWorkerId() != "integration-worker" {
 		t.Errorf("worker_id = %q", r.GetWorkerId())
 	}
-	if r.GetVerdict() != pb.Verdict_VERDICT_SUSPICIOUS || r.GetScore() != 25 {
-		t.Errorf("verdict %v score %d, want SUSPICIOUS 25", r.GetVerdict(), r.GetScore())
+	if r.GetVerdict() != pb.Verdict_VERDICT_SUSPICIOUS || r.GetScore() != 30 {
+		t.Errorf("verdict %v score %d, want SUSPICIOUS 30", r.GetVerdict(), r.GetScore())
 	}
 	if len(r.GetFindings()) == 0 || r.GetFindings()[0].GetRuleId() != "URL_LOOKALIKE_DOMAIN" {
 		t.Errorf("findings = %v, want URL_LOOKALIKE_DOMAIN first", r.GetFindings())

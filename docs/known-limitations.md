@@ -35,6 +35,8 @@ The README lists the limitations most likely to matter. This page has the rest: 
 ### DNS and authentication
 
 - A domain whose name servers drop queries gets only an Info note, so it avoids the DNS findings.
+- `SENDER_DOMAIN_UNRELATED` is easy to avoid once known: naming the sending domain anywhere in the text, even hidden, or in any link's host or path is enough. It also stays quiet for mail without a link, free mailboxes, a sender name with no Latin letters, and an address built from a full name (`bob.lee@`). Text hidden with CSS counts as shown.
+- `AUTH_SENDER_UNVERIFIED` needs a server that writes `dmarc=none`, as Microsoft does. Gmail leaves DMARC out when a domain has no policy, so the rule stays quiet there. It also stays quiet when the header has no DKIM result, which may be in another header, and for a phisher who set up SPF or DKIM on a domain of their own.
 - Trusting Authentication-Results is safe only if the server named in `PHISHCHECK_TRUSTED_AUTHSERV` strips incoming headers that carry its own authserv-id (RFC 8601 §5). If it doesn't, and it writes no header of its own, an attacker can add one with that ID claiming `pass`.
 
 ## Honest mail that is flagged
@@ -45,6 +47,10 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - **`mercadopago.com.ve` gets `URL_LOOKALIKE_DOMAIN`**, as one letter from mercadopago.com.pe. MercadoLibre left its Venezuelan business in 2017, so it isn't listed among Mercado Pago's country sites.
 - **Names that mix alphabets in one word**, such as `SMSка`, get `DISPLAY_NAME_OBFUSCATED`. Alone that scores 10, still `CLEAN`.
 - **A link whose own domain is split inside a word across cells or blocks**, such as `<td>s</td><td>potify.com</td>` on a link to spotify.com, gets `LINK_TEXT_MISMATCH` (High), because it reads as potify.com. A `display:inline` style makes no difference. The text without gaps can't clear it, or `www.chase.com</div><div>.evil.net` would pass on a link to evil.net. A split at a dot, or across inline tags such as `<span>`, is fine.
+- **Small honest senders with no SPF, DKIM or DMARC** get `AUTH_SENDER_UNVERIFIED` (15 points), and one more finding makes them `SUSPICIOUS`. How often that happens in real work mail isn't known: the legitimate emails I tune on have almost none. In 110 simulated emails (written by AI, not real mail) it flagged 1.
+- **A small shop whose domain doesn't fit its name**, with a mail service that rewrites every link and no mention of the domain in the text, gets `SENDER_DOMAIN_UNRELATED` (20 points). That was 1 of 170 simulated honest emails (written by AI, not real mail) and none of 166 real ones. In one more simulated email its 5 points were the last ones needed, after a failed SPF check and a link shortener.
+- **A small shop that mails from a domain unlike its name** and links to its own site and to others, such as Facebook, also gets the full 20 points. Links only to its own site get 5.
+- **Internal mail from a company's role mailbox**, such as `IT Helpdesk <it@contoso.com>` with a logo and a link to a form, gets `SENDER_DOMAIN_UNRELATED` (20 points) if it never names the company, because colleagues rarely do. PhishCheck doesn't read the recipient's address, so it can't tell that both are at one company.
 - **Honest sender names in Cyrillic or Greek are barely tested.** None of the 166 legitimate emails used for tuning has one, so false alarms on them are checked only with made-up names. 52 of the phishing emails do.
 - **A server that writes its DMARC result in a lower header of its own**, below another under the same ID (OpenDMARC under OpenDKIM), gets no DMARC pass. Its findings stay as they would without one.
 

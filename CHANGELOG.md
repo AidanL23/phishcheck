@@ -6,6 +6,11 @@ Changes to scores or verdicts are always listed.
 
 ## [Unreleased]
 
+### Added
+
+- `AUTH_SENDER_UNVERIFIED` fires when your trusted server found nothing that backs up the From domain: SPF and DKIM didn't pass for it, and it has no DMARC policy. It is Medium (15 points), or Low (5) when another domain signed the mail, and the points of the SPF, DKIM and no-SPF-record findings count toward it. Scores rise for such mail. (#69)
+- `SENDER_DOMAIN_UNRELATED` fires when a mail has a link and the sender's domain appears nowhere in it: not in the sender's name, the subject, the text or any link. It is High (20 points), or Low (5) for a plain note, a mailbox such as `bob@` from Bob Lee, or links only to the site of the sender's name. It needs no trusted server and no brand list. Many phishing emails that scored `CLEAN` are now `SUSPICIOUS`. (#70)
+
 ## [0.2.3] - 2026-12-26
 
 ### Changed

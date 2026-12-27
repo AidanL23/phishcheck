@@ -3,6 +3,7 @@ package email
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // AuthResult is one parsed Authentication-Results header (RFC 8601).
@@ -12,10 +13,13 @@ type AuthResult struct {
 	SPF          string // "pass", "fail", "softfail", ...; "" if absent
 	DKIM         string
 	DMARC        string
-	DMARCFrom    string // the dmarc result's header.from, lowercased: the From domain DMARC judged; "" if absent
-	DMARCNotPass bool   // some dmarc result in this header was not a pass, even if DMARC is one
-	DMARCFailed  bool   // some dmarc result in this header was fail, even if DMARC is a pass
-	Encoded      bool   // the whole header was encoded-words, so a pass in it is no proof (see ParseAuthResults)
+	DMARCFrom    string   // the dmarc result's header.from, lowercased: the From domain DMARC judged; "" if absent
+	DMARCNotPass bool     // some dmarc result in this header was not a pass, even if DMARC is one
+	DMARCFailed  bool     // some dmarc result in this header was fail, even if DMARC is a pass
+	SPFPassed    []string // domains SPF passed for (smtp.mailfrom), lowercased; "" is one the header doesn't name
+	DKIMPassed   []string // domains with a DKIM signature that passed (header.d or header.i), lowercased; "" as in SPFPassed
+	Unchecked    []string // domains whose SPF or DKIM check gave temperror, lowercased; "" as in SPFPassed
+	Encoded      bool     // the whole header was encoded-words, so a pass in it is no proof (see ParseAuthResults)
 	Trusted      bool
 	Raw          string // the value, decoded if it was encoded; used as evidence
 }
@@ -23,7 +27,17 @@ type AuthResult struct {
 // stringFields lists every string in a, for Message.stringFields.
 // The bools (DMARCNotPass, DMARCFailed, Encoded and Trusted) hold no text, so they are not listed.
 func (a *AuthResult) stringFields() []*string {
-	return []*string{&a.AuthservID, &a.SPF, &a.DKIM, &a.DMARC, &a.DMARCFrom, &a.Raw}
+	out := []*string{&a.AuthservID, &a.SPF, &a.DKIM, &a.DMARC, &a.DMARCFrom, &a.Raw}
+	for i := range a.SPFPassed {
+		out = append(out, &a.SPFPassed[i])
+	}
+	for i := range a.DKIMPassed {
+		out = append(out, &a.DKIMPassed[i])
+	}
+	for i := range a.Unchecked {
+		out = append(out, &a.Unchecked[i])
+	}
+	return out
 }
 
 // RFC 8601 allows whitespace around "=".
@@ -60,7 +74,7 @@ func ParseAuthResults(value, trustedAuthserv string) AuthResult {
 	}
 
 	for _, clause := range clauses[1:] {
-		fields := strings.Fields(spacesAroundEquals.ReplaceAllString(clause, "="))
+		fields := fieldsQuoted(spacesAroundEquals.ReplaceAllString(clause, "="))
 		if len(fields) == 0 {
 			continue
 		}
@@ -75,8 +89,20 @@ func ParseAuthResults(value, trustedAuthserv string) AuthResult {
 		switch strings.ToLower(method) {
 		case "spf":
 			ar.SPF = better(ar.SPF, result)
+			switch domain := domainOf(fields[1:], "smtp.mailfrom"); result {
+			case "pass":
+				ar.SPFPassed = append(ar.SPFPassed, domain)
+			case "temperror":
+				ar.Unchecked = append(ar.Unchecked, domain)
+			}
 		case "dkim":
 			ar.DKIM = better(ar.DKIM, result)
+			switch domain := domainOf(fields[1:], "header.d", "header.i"); result {
+			case "pass":
+				ar.DKIMPassed = append(ar.DKIMPassed, domain)
+			case "temperror":
+				ar.Unchecked = append(ar.Unchecked, domain)
+			}
 		case "dmarc":
 			// A pass for one From beside a fail for another (two From
 			// headers) is no proof for the message (review of PR #53).
@@ -122,6 +148,43 @@ func property(fields []string, key string) string {
 		k, v, ok := strings.Cut(f, "=")
 		if ok && strings.EqualFold(k, key) {
 			return strings.ToLower(strings.Trim(v, `"`))
+		}
+	}
+	return ""
+}
+
+// fieldsQuoted is strings.Fields, but spaces inside double quotes don't split.
+// The sender chooses the text in smtp.mailfrom="x@acme.com y"@evil.net, and
+// can put a quote in it as \".
+func fieldsQuoted(s string) []string {
+	quoted, escaped := false, false
+	return strings.FieldsFunc(s, func(r rune) bool {
+		switch {
+		case escaped:
+			escaped = false
+		case r == '\\' && quoted:
+			escaped = true
+		case r == '"':
+			quoted = !quoted
+		}
+		return !quoted && unicode.IsSpace(r)
+	})
+}
+
+// domainOf returns the domain in the first of keys that has one, given as a
+// domain or an address, or "".
+func domainOf(fields []string, keys ...string) string {
+	for _, key := range keys {
+		v := property(fields, key)
+		if at := strings.LastIndexByte(v, '@'); at >= 0 {
+			v = v[at+1:]
+		} else if eq := strings.LastIndexByte(v, '='); eq >= 0 {
+			// An empty value takes in the next property, because spaces
+			// around "=" are dropped: "smtp.mailfrom= smtp.helo=x.com".
+			v = v[eq+1:]
+		}
+		if v != "" {
+			return v
 		}
 	}
 	return ""

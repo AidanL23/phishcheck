@@ -29,6 +29,20 @@ var ruleWeights = map[string]int32{
 	"URL_LOOKALIKE_DOMAIN":          25,
 }
 
+// mediumWeights is the same for a rule's MEDIUM findings.
+var mediumWeights = map[string]int32{
+	"AUTH_SENDER_UNVERIFIED": 15,
+}
+
+// sameProblem lists, for a rule, the rules that report the same problem from
+// another side. Their points count toward its weight, so one badly set up
+// domain isn't scored twice: many small honest senders have one (#69).
+var sameProblem = map[string][]string{
+	"AUTH_SENDER_UNVERIFIED": {"AUTH_SPF_FAIL", "AUTH_DKIM_FAIL", "SENDER_DOMAIN_NO_SPF"},
+	// These already say that the name, or any mail, doesn't belong there (#70).
+	"SENDER_DOMAIN_UNRELATED": {"DISPLAY_NAME_BRAND_MISMATCH", "SENDER_DEFAULT_TENANT_DOMAIN"},
+}
+
 // Score thresholds: below suspiciousAt is clean.
 const (
 	suspiciousAt     = 20
@@ -41,7 +55,7 @@ const ruleCapFactor = 2
 
 // Result is the score of one email's findings.
 type Result struct {
-	Points  []int32 // Points[i] is what findings[i] added, after the cap
+	Points  []int32 // Points[i] is what findings[i] added, after the cap and sameProblem
 	Total   int32   // the sum of Points
 	Verdict pb.Verdict
 }
@@ -55,10 +69,13 @@ func weight(f Finding) int32 {
 	if w, ok := ruleWeights[f.RuleID]; ok && f.Severity == pb.Severity_SEVERITY_HIGH {
 		return w
 	}
+	if w, ok := mediumWeights[f.RuleID]; ok && f.Severity == pb.Severity_SEVERITY_MEDIUM {
+		return w
+	}
 	return severityWeights[f.Severity]
 }
 
-// Score applies the weights and the per-rule cap. It does not reorder or
+// Score applies the weights, the per-rule cap and sameProblem. It does not reorder or
 // modify findings.
 func Score(findings []Finding) Result {
 	res := Result{Points: make([]int32, len(findings))}
@@ -86,6 +103,17 @@ func Score(findings []Finding) Result {
 		used[f.RuleID] += p
 		res.Points[i] = p
 		res.Total += p
+	}
+	for i, f := range findings {
+		var counted int32
+		for j, other := range findings {
+			if !other.ReplyTo && slices.Contains(sameProblem[f.RuleID], other.RuleID) {
+				counted += res.Points[j]
+			}
+		}
+		cut := min(counted, res.Points[i])
+		res.Points[i] -= cut
+		res.Total -= cut
 	}
 	res.Verdict = verdictFor(res.Total)
 	return res

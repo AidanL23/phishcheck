@@ -104,9 +104,9 @@ func TestRulesOnSamples(t *testing.T) {
 		// Link and attachment samples (4.5). Their A-R header passes under the trusted
 		// ID, so every finding here comes from the body or the attachment.
 		{"link-mismatch", "link-mismatch.eml", "", trusted, []string{"LINK_TEXT_MISMATCH"}},
-		{"ip-url", "ip-url.eml", "", trusted, []string{"URL_IP_HOST"}},
-		{"punycode", "punycode.eml", "", trusted, []string{"URL_PUNYCODE", "URL_LOOKALIKE_DOMAIN"}},
-		{"lookalike", "lookalike.eml", "", trusted, []string{"URL_LOOKALIKE_DOMAIN"}},
+		{"ip-url", "ip-url.eml", "", trusted, []string{"SENDER_DOMAIN_UNRELATED", "URL_IP_HOST"}},
+		{"punycode", "punycode.eml", "", trusted, []string{"SENDER_DOMAIN_UNRELATED", "URL_PUNYCODE", "URL_LOOKALIKE_DOMAIN"}},
+		{"lookalike", "lookalike.eml", "", trusted, []string{"SENDER_DOMAIN_UNRELATED", "URL_LOOKALIKE_DOMAIN"}},
 		{"double-ext", "attachment-double-ext.eml", "", trusted,
 			[]string{"ATTACHMENT_RISKY_TYPE", "ATTACHMENT_DOUBLE_EXTENSION"}},
 		{"html-attachment", "attachment-html.eml", "", trusted, []string{"ATTACHMENT_RISKY_TYPE"}},
@@ -118,7 +118,7 @@ func TestRulesOnSamples(t *testing.T) {
 		{"brand-in-unrelated", "", htmlMail + `<a href="https://paypal.com.verify-login.example.net/">Read more</a>`, trusted,
 			[]string{"URL_BRAND_IN_UNRELATED_DOMAIN", "AUTH_RESULTS_MISSING"}},
 		{"shortener", "", htmlMail + `<a href="https://bit.ly/abc123">Read more</a>`, trusted,
-			[]string{"URL_SHORTENER", "AUTH_RESULTS_MISSING"}},
+			[]string{"SENDER_DOMAIN_UNRELATED", "AUTH_RESULTS_MISSING", "URL_SHORTENER"}},
 		{"content-mismatch", "", disguisedExe, trusted,
 			[]string{"ATTACHMENT_CONTENT_MISMATCH", "AUTH_RESULTS_MISSING"}},
 
@@ -195,15 +195,19 @@ func TestRulesOnSamples(t *testing.T) {
 // from the bytes. TestRulesOnSamples above checks which rules fire.
 func TestSampleEvidence(t *testing.T) {
 	const high, medium = "SEVERITY_HIGH", "SEVERITY_MEDIUM"
+	unrelated := func(from string) string {
+		return `SENDER_DOMAIN_UNRELATED SEVERITY_LOW "example.org" is not mentioned; From: ` + from
+	}
 	const cyrillic = "xn--pypal-4ve.com (decodes to p\u0430ypal.com, spelled \"p\\u0430ypal.com\")"
 	want := map[string][]string{
 		"link-mismatch.eml": {"LINK_TEXT_MISMATCH " + high + ` text="https://www.paypal.com/" href=http://account-check.example.net/x`},
-		"ip-url.eml":        {"URL_IP_HOST " + high + " http://203.0.113.50/login"},
+		"ip-url.eml":        {unrelated(`"Help Desk" <helpdesk@helpdesk.example.org>`), "URL_IP_HOST " + high + " http://203.0.113.50/login"},
 		"punycode.eml": {
+			unrelated(`"Account Security" <security@secure-notices.example.org>`),
 			"URL_PUNYCODE " + medium + " " + cyrillic,
 			"URL_LOOKALIKE_DOMAIN " + high + " " + cyrillic + " ~ paypal.com",
 		},
-		"lookalike.eml": {"URL_LOOKALIKE_DOMAIN " + high + " paypa1.com ~ paypal.com"},
+		"lookalike.eml": {unrelated(`"Payment Alerts" <alerts@payment-alerts.example.org>`), "URL_LOOKALIKE_DOMAIN " + high + " paypa1.com ~ paypal.com"},
 		"attachment-double-ext.eml": {
 			"ATTACHMENT_RISKY_TYPE " + high + ` "invoice.pdf.exe" (application/octet-stream)`,
 			"ATTACHMENT_DOUBLE_EXTENSION " + high + ` "invoice.pdf.exe" (application/octet-stream)`,

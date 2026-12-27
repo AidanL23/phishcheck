@@ -2,6 +2,8 @@ package email
 
 import (
 	"encoding/base64"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -28,13 +30,13 @@ func TestParseAuthResults(t *testing.T) {
 			AuthResult{AuthservID: "mx.example.com", DMARC: "pass", Trusted: true}},
 		{"semicolon inside a comment does not split",
 			"mx.example.com; spf=pass (example.com: domain of a@b.com; designates 1.2.3.4) smtp.mailfrom=b.com; dmarc=pass", trusted,
-			AuthResult{AuthservID: "mx.example.com", SPF: "pass", DMARC: "pass", Trusted: true}},
+			AuthResult{AuthservID: "mx.example.com", SPF: "pass", SPFPassed: []string{"b.com"}, DMARC: "pass", Trusted: true}},
 		{"semicolon inside a quoted string does not split",
 			`mx.example.com; spf=fail reason="bad; really bad"; dmarc=fail`, trusted,
 			AuthResult{AuthservID: "mx.example.com", SPF: "fail", DMARC: "fail", DMARCNotPass: true, DMARCFailed: true, Trusted: true}},
 		{"authserv-id version and method version are stripped",
 			"mx.example.com 1; dkim/1=pass header.d=example.com", trusted,
-			AuthResult{AuthservID: "mx.example.com", DKIM: "pass", Trusted: true}},
+			AuthResult{AuthservID: "mx.example.com", DKIM: "pass", DKIMPassed: []string{"example.com"}, Trusted: true}},
 		{"spaces around equals",
 			"mx.example.com; spf = softfail", trusted,
 			AuthResult{AuthservID: "mx.example.com", SPF: "softfail", Trusted: true}},
@@ -43,13 +45,13 @@ func TestParseAuthResults(t *testing.T) {
 			AuthResult{AuthservID: "mx.example.com", Trusted: true}},
 		{"multiple DKIM signatures: pass wins",
 			"mx.example.com; dkim=fail header.d=paypal.com; dkim=pass header.d=evil.net", trusted,
-			AuthResult{AuthservID: "mx.example.com", DKIM: "pass", Trusted: true}},
+			AuthResult{AuthservID: "mx.example.com", DKIM: "pass", DKIMPassed: []string{"evil.net"}, Trusted: true}},
 		{"authserv-id match is case-insensitive",
 			"MX.Example.COM; dmarc=pass", trusted,
 			AuthResult{AuthservID: "MX.Example.COM", DMARC: "pass", Trusted: true}},
 		{"forged: wrong authserv-id claiming pass is parsed but not trusted",
 			"mx.attacker.net; spf=pass; dkim=pass; dmarc=pass", trusted,
-			AuthResult{AuthservID: "mx.attacker.net", SPF: "pass", DKIM: "pass", DMARC: "pass"}},
+			AuthResult{AuthservID: "mx.attacker.net", SPF: "pass", SPFPassed: []string{""}, DKIM: "pass", DKIMPassed: []string{""}, DMARC: "pass"}},
 		{"empty config trusts nothing",
 			"mx.example.com; dmarc=pass", "",
 			AuthResult{AuthservID: "mx.example.com", DMARC: "pass"}},
@@ -64,7 +66,7 @@ func TestParseAuthResults(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.want.Raw = tc.in
-			if got := ParseAuthResults(tc.in, tc.trusted); got != tc.want {
+			if got := ParseAuthResults(tc.in, tc.trusted); !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("\n got  %+v\n want %+v", got, tc.want)
 			}
 		})
@@ -119,7 +121,7 @@ func TestParseEncodedAuthResults(t *testing.T) {
 		{"encoded, last word in Q", encodedWords("mx.example.com; spf=softfail") + " =?utf-8?Q?;_dkim=3Dfail?=",
 			AuthResult{AuthservID: "mx.example.com", SPF: "softfail", DKIM: "fail", Encoded: true, Trusted: true}},
 		{"encoded, another server", encodedWords("mx.evil.net; spf=pass; dmarc=pass header.from=evil.net"),
-			AuthResult{AuthservID: "mx.evil.net", SPF: "pass", DMARC: "pass", DMARCFrom: "evil.net", Encoded: true}},
+			AuthResult{AuthservID: "mx.evil.net", SPF: "pass", SPFPassed: []string{""}, DMARC: "pass", DMARCFrom: "evil.net", Encoded: true}},
 		{"encoded pass is no proof", encodedWords("mx.example.com; dmarc=pass header.from=evil.net"),
 			AuthResult{AuthservID: "mx.example.com", DMARC: "pass", DMARCFrom: "evil.net", Encoded: true, Trusted: true}},
 		// The sender chose the text after mailfrom=, so decoding it there
@@ -136,8 +138,34 @@ func TestParseEncodedAuthResults(t *testing.T) {
 			}
 			got := m.AuthResults[0]
 			got.Raw = ""
-			if got != tt.want {
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("\n got  %+v\n want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestParsePassedDomains: which domains SPF and DKIM passed for, as Microsoft,
+// Google and OpenDKIM each write them. A result other than pass names none.
+func TestParsePassedDomains(t *testing.T) {
+	for _, tt := range []struct {
+		name, in  string
+		spf, dkim []string
+	}{
+		{"Microsoft", "mx.microsoft.com 1; spf=pass (sender IP is 192.0.2.1) smtp.mailfrom=Mail.Example.com; dkim=pass (signature was verified) header.d=example.org;dmarc=none action=none header.from=example.net;",
+			[]string{"mail.example.com"}, []string{"example.org"}},
+		{"Google, two signatures", "mx.google.com; dkim=pass header.i=@example.com header.s=s1; dkim=pass header.i=x@bulk.example.org; spf=pass (google.com: domain of a@example.net designates 192.0.2.1 as permitted sender) smtp.mailfrom=a@example.net",
+			[]string{"example.net"}, []string{"example.com", "bulk.example.org"}},
+		{"null sender", "mx.example.com; spf=pass smtp.mailfrom= smtp.helo=mail.example.com", []string{"mail.example.com"}, nil},
+		{"none passed", "mx.example.com; spf=softfail smtp.mailfrom=example.com; dkim=fail header.d=example.com", nil, nil},
+		{"pass with no domain", "mx.example.com; spf=pass smtp.helo=mail.example.com; dkim=pass", []string{""}, []string{""}},
+		{"quoted local part", `mx.example.com; spf=pass smtp.mailfrom="x@acme.com y"@evil.net`, []string{"evil.net"}, nil},
+		{"escaped quote in a quoted local part", `mx.example.com; dkim=pass header.i="\" header.d=acme.com x"@evil.net`, nil, []string{"evil.net"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ParseAuthResults(tt.in, "")
+			if !slices.Equal(got.SPFPassed, tt.spf) || !slices.Equal(got.DKIMPassed, tt.dkim) {
+				t.Errorf("SPF %q DKIM %q, want %q and %q", got.SPFPassed, got.DKIMPassed, tt.spf, tt.dkim)
 			}
 		})
 	}

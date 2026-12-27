@@ -27,16 +27,17 @@ submitted lookalike.eml: 834 bytes, sha256 b92e389aac58…
 QUEUED   0.0s
 RUNNING  +1.4ms    (ceb57f08074f-1951)
 DONE     +36.4ms
-verdict   LIKELY_PHISHING (score 55)
+verdict   LIKELY_PHISHING (score 60)
 file      lookalike.eml
 sha256    b92e389aac5839c9caffb85a50e9b89aebafaab171bbc72e569a68f6629ac821
 job       96ea19af-58c1-4a87-81b7-aa27159e8bd4
 worker    ceb57f08074f-1951 at 2026-12-18 01:37:29
 
-findings (3)
-  HIGH  SENDER_DOMAIN_NXDOMAIN  +30  From domain "payment-alerts.example.org": no MX, address or TXT records
-  HIGH  URL_LOOKALIKE_DOMAIN    +25  paypa1.com ~ paypal.com
-  INFO  AUTH_RESULTS_UNTRUSTED  +0   mx.example.com; spf=pass smtp.mailfrom=payment-alerts.example.org; dkim=pass header.d=payment-alerts…
+findings (4)
+  HIGH  SENDER_DOMAIN_NXDOMAIN   +30  From domain "payment-alerts.example.org": no MX, address or TXT records
+  HIGH  URL_LOOKALIKE_DOMAIN     +25  paypa1.com ~ paypal.com
+  LOW   SENDER_DOMAIN_UNRELATED  +5   "example.org" is not mentioned; From: "Payment Alerts" <alerts@payment-alerts.example.org>
+  INFO  AUTH_RESULTS_UNTRUSTED   +0   mx.example.com; spf=pass smtp.mailfrom=payment-alerts.example.org; dkim=pass header.d=payment-alerts…
 ```
 
 <!-- Heads off a question: how a missing domain "passed" auth -->
@@ -125,11 +126,11 @@ Each finding adds points by severity, and the total sets the verdict.
 | Severity | Points | | Total score | Verdict |
 |---|---|---|---|---|
 | High | 20, 25 or 30 | | 50 and up | `LIKELY_PHISHING` |
-| Medium | 10 | | 20 to 49 | `SUSPICIOUS` |
+| Medium | 10 or 15 | | 20 to 49 | `SUSPICIOUS` |
 | Low | 5 | | 0 to 19 | `CLEAN` |
 | Info | 0 | | | |
 
-High findings are worth 20 unless marked below. One rule adds at most twice its weight, so many copies of one problem can't decide the verdict alone.
+High findings are worth 20 and Medium ones 10 unless marked below. One rule adds at most twice its weight, so many copies of one problem can't decide the verdict alone.
 
 ### Sender and headers
 
@@ -141,9 +142,11 @@ High findings are worth 20 unless marked below. One rule adds at most twice its 
 | `REPLY_TO_MISMATCH` | Medium | Replies go to a different domain than From |
 | `RETURN_PATH_MISMATCH` | Low | Bounces go to a different domain than From. Bulk mailers do this too, so it only adds to other findings |
 | `SENDER_DEFAULT_TENANT_DOMAIN` | High | From is on `*.onmicrosoft.com`, the default domain of a new Microsoft 365 tenant |
+| `SENDER_DOMAIN_UNRELATED` | High or Low | The mail has a link, and the sender's domain appears nowhere in it: not in the sender's name, the subject, the text or any link. Low for a plain note, a mailbox such as `bob@` from Bob Lee, or links only to the site of the sender's name. Free mailboxes and full-name addresses such as `bob.lee@` are skipped. Points from `DISPLAY_NAME_BRAND_MISMATCH` and `SENDER_DEFAULT_TENANT_DOMAIN` count toward it |
 | `SENDER_DOMAIN_NO_TLD` | Low | The From or Reply-To domain is a single label, as in `no-reply@mailer` |
 | `AUTH_DMARC_FAIL` | High (25) | Your trusted server says `dmarc=fail` |
 | `AUTH_SPF_FAIL`, `AUTH_DKIM_FAIL` | Medium | Your trusted server says SPF failed or soft-failed, or DKIM failed |
+| `AUTH_SENDER_UNVERIFIED` | Medium (15) or Low | Your trusted server found nothing that backs up the From domain: SPF and DKIM didn't pass for it, and it says `dmarc=none`. Quiet when a check of that domain couldn't be made. Low when another domain's DKIM passed. Points from `AUTH_SPF_FAIL`, `AUTH_DKIM_FAIL` and `SENDER_DOMAIN_NO_SPF` count toward it, so one problem isn't scored twice |
 | `AUTH_RESULTS_UNTRUSTED` | Info | An Authentication-Results header isn't from the trusted server, so it is shown but ignored |
 | `AUTH_RESULTS_MISSING` | Info | There is no Authentication-Results header |
 
