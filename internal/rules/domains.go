@@ -57,23 +57,30 @@ func (r urlPunycode) Check(_ context.Context, m *email.Message) []Finding {
 }
 
 // plainPunycode reports whether h is on site, a sender's own, and is
-// international only because site is. The sender may name anything below it,
-// so xn--pypal-4ve.com.evil.net doesn't count, nor does a site with a brand's
-// name in it once its lookalike letters and accents are plain: "p\u0430ypal-secure.com".
+// international only because site is. At most one name may stand below it, as
+// in shop.bücher.de, because the sender may write anything there, also
+// paypal.com. Nor does h count if a brand can be read in it once its
+// lookalike letters and accents are plain, even run into another word.
 func plainPunycode(h hostForms, site string) bool {
 	rd := siteOf(h.ascii)
-	if !sameDomain(rd, site) || strings.Contains("."+strings.TrimSuffix(h.ascii, rd), ".xn--") {
+	below := strings.TrimSuffix(strings.TrimSuffix(h.ascii, rd), ".")
+	if !sameDomain(rd, site) || strings.Contains(below, ".") || strings.HasPrefix(below, "xn--") || len(below) > 63 {
 		return false
 	}
-	plain := foldDomain(strings.Map(func(r rune) rune {
+	// Letter by letter, unlike foldDomain: a wrong match only keeps the
+	// finding as it was.
+	plain := strings.Map(func(r rune) rune {
 		if unicode.Is(unicode.Mn, r) {
 			return -1
 		}
+		if l, ok := lookalikes[r]; ok {
+			return l
+		}
 		return r
-	}, norm.NFD.String(idnHost(rd).unicode)))
-	return !namesAnyBrand(plain, siteOf(plain)) && !slices.ContainsFunc(brands, func(b Brand) bool {
-		// Run into another word too, but not a short name such as "ups".
-		return len(b.Name) >= minLookalikeLabel && strings.Contains(plain, b.Name)
+	}, norm.NFD.String(idnHost(rd).unicode))
+	return !namesAnyBrand(below+"."+plain, plain) && !slices.ContainsFunc(brands, func(b Brand) bool {
+		// Not a short name such as "ups", which is in many words.
+		return len(b.Name) >= minLookalikeLabel && (strings.Contains(below+"."+plain, b.Name) || levenshtein(below, b.Name) == 1)
 	})
 }
 

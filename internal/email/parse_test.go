@@ -163,6 +163,7 @@ func TestParseUnbracketedAddress(t *testing.T) {
 		// With nothing usable outside the quotes, the address is in them.
 		{`"PayPal <service@evil.net>"`, "PayPal", "service@evil.net"},
 		{`PayPal" <x@evil.net>"`, "PayPal", "x@evil.net"},
+		{"PayPal (<service@paypal.com>) x@evil.net", "PayPal (<service@paypal.com>)", "x@evil.net"},
 		{`PayPal < "<x@evil.net>"`, "PayPal < ", "x@evil.net"},
 		{"PayPal Support\u00a0service@evil.net", "PayPal Support", "service@evil.net"},
 		{"PayPal Support\u3000service@evil.net", "PayPal Support", "service@evil.net"},
@@ -194,6 +195,9 @@ func TestParseBrokenReplyToList(t *testing.T) {
 		{`"Jane jane@old.com, Acme" <jane@b.com >`, []string{"jane@b.com"}},
 		{`"Jane, <jane@b.com >, <pay@evil.net>`, []string{"jane@b.com", "pay@evil.net"}},
 		{`"Pay <pay@evil.net>"`, []string{"pay@evil.net"}},
+		{"Jane (home, <jane@old.com>) <jane@b.com >", []string{"jane@b.com"}},
+		{"Jane (a (b, <jane@old.com>) c) <jane@b.com >, x@y.com (Pay, me)", []string{"jane@b.com", "x@y.com"}},
+		{"Jane :( <jane@b.com >, <pay@evil.net>", []string{"jane@b.com", "pay@evil.net"}},
 		{"nobody, <x y>", []string{""}},
 	} {
 		m, err := Parse([]byte("From: a@b.com\r\nReply-To: "+tt.in+"\r\n\r\nbody\r\n"), Options{})

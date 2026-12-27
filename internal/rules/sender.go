@@ -54,6 +54,10 @@ func (displayNameEmbeddedAddress) ID() string { return "DISPLAY_NAME_EMBEDDED_AD
 // like "@раураl.com" is caught too; the local part isn't needed.
 var embeddedDomain = regexp.MustCompile(`@((?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+)`)
 
+// endingDomain is embeddedDomain at the end of a broken address, as in
+// "service@paypal.com.".
+var endingDomain = regexp.MustCompile(embeddedDomain.String() + `[\s.]*$`)
+
 func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) []Finding {
 	// Only From: it's the name the reader sees. No real domain, nothing to compare.
 	if m.From == nil || m.From.RegisteredDomain == "" {
@@ -205,7 +209,7 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 	// <service @paypal.com>. It counts only for the brand: that mail is broken,
 	// not an imitation. With two, which one is meant isn't clear.
 	unread := ""
-	if found := embeddedDomain.FindStringSubmatch(strings.ToLower(m.From.Unread)); found != nil && strings.Count(m.From.Unread, "@") == 1 {
+	if found := endingDomain.FindStringSubmatch(strings.ToLower(m.From.Unread)); found != nil && strings.Count(m.From.Unread, "@") == 1 {
 		unread, _ = email.RegisteredDomain(found[1]) // "" if it has none
 	}
 	var out []Finding

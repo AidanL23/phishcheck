@@ -75,6 +75,9 @@ func TestLinkRules(t *testing.T) {
 			one(high, `text="https://evil.zip/login" href=http://evil.net/x`)},
 		{"mismatch: path on a .zip site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "evil.zip/login"),
 			one(high, `text="evil.zip/login" href=http://evil.net/x`)},
+		{"mismatch: port on a .zip site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "evil.zip:8080"),
+			one(high, `text="evil.zip:8080" href=http://evil.net/x`)},
+		{"mismatch: a time and a file", linkTextMismatch{}, anchor("https://gitlab.com/x", "gitlab.com", "10:30 backup.zip: 3 files"), nil},
 		{"mismatch: www on a .zip site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "www.evil.zip"),
 			one(high, `text="www.evil.zip" href=http://evil.net/x`)},
 		{"mismatch: address on a .md site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "help@bank.md"),
@@ -399,6 +402,12 @@ func TestPunycodeSenderSite(t *testing.T) {
 		{"brand lookalike with a word added", "xn--pypal-secure-x9j.com", "xn--pypal-secure-x9j.com", pass("xn--pypal-secure-x9j.com"), medium},
 		{"brand with an accent and a word added", "p\u00e0ypal-secure.com", "p\u00e0ypal-secure.com", pass("p\u00e0ypal-secure.com"), medium},
 		{"brand run into a word", "p\u0430ypalsecure.com", "p\u0430ypalsecure.com", pass("p\u0430ypalsecure.com"), medium},
+		{"one ordinary name below", "xn--bcher-kva.de", "shop.xn--bcher-kva.de", pass("xn--bcher-kva.de"), low},
+		{"brand's domain below", "xn--bcher-kva.de", "paypal.com.xn--bcher-kva.de", pass("xn--bcher-kva.de"), medium},
+		{"imitated domain below", "xn--bcher-kva.de", "paypa1.com.xn--bcher-kva.de", pass("xn--bcher-kva.de"), medium},
+		{"brand below", "xn--bcher-kva.de", "paypal-login.xn--bcher-kva.de", pass("xn--bcher-kva.de"), medium},
+		{"imitated brand below", "xn--bcher-kva.de", "paypa1.xn--bcher-kva.de", pass("xn--bcher-kva.de"), medium},
+		{"brand run into a Cyrillic word", "\u0440\u0430\u0443\u0440\u0430l\u0431\u0435\u0437.com", "\u0440\u0430\u0443\u0440\u0430l\u0431\u0435\u0437.com", pass("\u0440\u0430\u0443\u0440\u0430l\u0431\u0435\u0437.com"), medium},
 		{"lookalike not in the table", "m\u0131crosoft-login.com", "m\u0131crosoft-login.com", pass("m\u0131crosoft-login.com"), low},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"iter"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -194,9 +195,9 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 	// Words naming another site, each once: a repeat, or the same word in
 	// the second reading, says nothing new (review of PR #53).
 	var seen []string
-	pathOrAddress := strings.ContainsAny(read, "/@")
+	notFiles := siteText.MatchString(read)
 	for word := range domainWords(read) {
-		if !pathOrAddress && fileName(word) {
+		if !notFiles && fileName(word) {
 			continue
 		}
 		claimed, ok := claimedSite(word)
@@ -224,11 +225,15 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 	return mismatch, false
 }
 
+// siteText is what a web or email address has and a file name doesn't: a path,
+// an "@" or a port.
+var siteText = regexp.MustCompile(`[/@]|\pL:\d`)
+
 // fileName reports whether word, a domain-shaped word in link text, reads as a
 // file: "backup.zip", "README.md" (#72). These endings are also top-level
 // domains, but few sites use them. .pl and .rs are left out, as Poland and
 // Serbia have many. With a second dot it counts as a site ("www.evil.zip"),
-// and so does text with a "/" or "@".
+// and so does text with siteText in it.
 func fileName(word string) bool {
 	name, ext, _ := strings.Cut(word, ".")
 	return name != "" && slices.Contains([]string{"zip", "mov", "cab", "md", "py", "sh", "tf"}, ext)

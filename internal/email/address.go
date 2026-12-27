@@ -206,7 +206,7 @@ func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
 // rules and that text returned as unread. With no "<", text that has an "@",
 // decoded or not, may be the address itself, so it is no name.
 //
-// What is in quotes is not the address, as `"PayPal <service@paypal.com>"
+// What is in quotes or a comment is not the address, as `"PayPal <service@paypal.com>"
 // x@evil.net` is from evil.net, unless none can be read outside them.
 func recoverMailbox(raw string) (name, address, unread string) {
 	raw = strings.TrimRightFunc(raw, func(r rune) bool { return r == '<' || unicode.IsSpace(r) })
@@ -220,7 +220,7 @@ func recoverMailbox(raw string) (name, address, unread string) {
 }
 
 // readMailbox is recoverMailbox with the address looked for in text, which is
-// raw or raw with the quoted parts blanked.
+// raw or raw with quotes and comments blanked.
 func readMailbox(raw, text string) (name, address, unread string) {
 	recoverName := func(phrase string) string {
 		return decodeName(strings.Trim(strings.TrimSpace(phrase), `"`))
@@ -234,12 +234,13 @@ func readMailbox(raw, text string) (name, address, unread string) {
 			spec = raw[lt+1 : lt+gt]
 		}
 	case strings.Count(text, "@") == 1:
-		word := 0 // where the last word starts
+		text = strings.TrimRightFunc(text, unicode.IsSpace) // a comment after it
+		word := 0                                           // where the last word starts
 		if i := strings.LastIndexFunc(text, unicode.IsSpace); i >= 0 {
 			_, n := utf8.DecodeRuneInString(text[i:])
 			word = i + n
 		}
-		phrase, spec = raw[:word], raw[word:]
+		phrase, spec = raw[:word], raw[word:len(text)]
 	case !strings.Contains(text, "@"):
 		if name = recoverName(raw); strings.Contains(name, "@") {
 			name = ""
@@ -256,9 +257,9 @@ func readMailbox(raw, text string) (name, address, unread string) {
 	return "", "", ""
 }
 
-// blankQuoted returns s with each byte inside double quotes as "_", so an
-// index in one is an index in the other. A quote that nothing closes quotes
-// nothing.
+// blankQuoted returns s with each byte inside double quotes as "_" and each
+// (comment) as spaces, so an index in one is an index in the other. A quote or
+// parenthesis that nothing closes is plain text.
 func blankQuoted(s string) string {
 	b := []byte(s)
 	open := -1 // where the open quote is
@@ -273,6 +274,26 @@ func blankQuoted(s string) string {
 			open = -1
 		case s[i] == '\\' && open >= 0:
 			i++ // the next character is quoted, even a quote
+		}
+	}
+	var parens []int      // where each open parenthesis is
+	var comments [][2]int // the outermost pairs so far
+	for i, c := range b {
+		switch {
+		case c == '(':
+			parens = append(parens, i)
+		case c == ')' && len(parens) > 0:
+			from := parens[len(parens)-1]
+			parens = parens[:len(parens)-1]
+			for len(comments) > 0 && comments[len(comments)-1][0] > from {
+				comments = comments[:len(comments)-1] // inside this one
+			}
+			comments = append(comments, [2]int{from, i})
+		}
+	}
+	for _, c := range comments {
+		for i := c[0]; i <= c[1]; i++ {
+			b[i] = ' '
 		}
 	}
 	return string(b)
