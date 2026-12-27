@@ -11,6 +11,8 @@ Changes to scores or verdicts are always listed.
 - `AUTH_SENDER_UNVERIFIED` fires when your trusted server found nothing that backs up the From domain: SPF and DKIM didn't pass for it, and it has no DMARC policy. It is Medium (15 points), or Low (5) when another domain signed the mail, and the points of the SPF, DKIM and no-SPF-record findings count toward it. Scores rise for such mail. (#69)
 - `SENDER_DOMAIN_UNRELATED` fires when a mail has a link and the sender's domain appears nowhere in it: not in the sender's name, the subject, the text or any link. It is High (20 points), or Low (5) for a plain note or when a link fits the sender's name. It needs no trusted server and no brand list. Many phishing emails that scored `CLEAN` are now `SUSPICIOUS`. (#70)
 
+## [0.2.3] - 2026-12-26
+
 ### Changed
 
 - The link-text and sender-name checks no longer look for several rare disguises that caught nothing in 9,160 real emails, whose scores are all unchanged. Mail that uses one can score lower: a domain split across table cells or blocks gives `LINK_TEXT_MISMATCH` only when it is a listed brand's own, and some names with broken encoding or unusual blank characters are missed. [Known limitations](docs/known-limitations.md) lists them. (#67)
@@ -41,6 +43,7 @@ Changes to scores or verdicts are always listed.
 
 See the [release notes on GitHub](https://github.com/AidanL23/phishcheck/releases).
 
-[Unreleased]: https://github.com/AidanL23/phishcheck/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/AidanL23/phishcheck/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/AidanL23/phishcheck/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/AidanL23/phishcheck/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/AidanL23/phishcheck/compare/v0.2.0...v0.2.1
