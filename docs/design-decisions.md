@@ -29,6 +29,8 @@ On 113 legitimate emails from my own inbox, 4 (3.5%) were flagged, down from 33 
 
 Both fixes trust whoever owns the sending domain, and an attacker can own one too. Such an attacker can show a brand outside my list and get 5 points instead of 25.
 
+**Senders nothing backs up.** `AUTH_SENDER_UNVERIFIED` is worth 15 points, not enough alone. None of my 166 legitimate emails trips it, but almost none of them is work mail, so I also had 110 honest emails written by AI that didn't know the rules. **Those are simulated, not real mail**, and never count toward the rates above. They showed that a small firm with no SPF record was scored for it twice. Counting one problem once took the simulated false alarms from 7 to 1, and still flags 451 more of the 8,994 phishing emails I tune on.
+
 What still gets flagged: links through Amazon SES, which aren't unwrapped, and subdomains with no DNS records when there is no DMARC result. The sample is small and one person's inbox, so the rate is rough.
 
 ## 8. What would I build next, and in what order?

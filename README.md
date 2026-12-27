@@ -125,11 +125,11 @@ Each finding adds points by severity, and the total sets the verdict.
 | Severity | Points | | Total score | Verdict |
 |---|---|---|---|---|
 | High | 20, 25 or 30 | | 50 and up | `LIKELY_PHISHING` |
-| Medium | 10 | | 20 to 49 | `SUSPICIOUS` |
+| Medium | 10 or 15 | | 20 to 49 | `SUSPICIOUS` |
 | Low | 5 | | 0 to 19 | `CLEAN` |
 | Info | 0 | | | |
 
-High findings are worth 20 unless marked below. One rule adds at most twice its weight, so many copies of one problem can't decide the verdict alone.
+High findings are worth 20 and Medium ones 10 unless marked below. One rule adds at most twice its weight, so many copies of one problem can't decide the verdict alone.
 
 ### Sender and headers
 
@@ -144,6 +144,7 @@ High findings are worth 20 unless marked below. One rule adds at most twice its 
 | `SENDER_DOMAIN_NO_TLD` | Low | The From or Reply-To domain is a single label, as in `no-reply@mailer` |
 | `AUTH_DMARC_FAIL` | High (25) | Your trusted server says `dmarc=fail` |
 | `AUTH_SPF_FAIL`, `AUTH_DKIM_FAIL` | Medium | Your trusted server says SPF failed or soft-failed, or DKIM failed |
+| `AUTH_SENDER_UNVERIFIED` | Medium (15) or Low | Your trusted server found nothing that backs up the From domain: SPF and DKIM didn't pass for it, and it says `dmarc=none`. Low when another domain's DKIM passed. Points from `AUTH_SPF_FAIL`, `AUTH_DKIM_FAIL` and `SENDER_DOMAIN_NO_SPF` count toward it, so one problem isn't scored twice |
 | `AUTH_RESULTS_UNTRUSTED` | Info | An Authentication-Results header isn't from the trusted server, so it is shown but ignored |
 | `AUTH_RESULTS_MISSING` | Info | There is no Authentication-Results header |
 

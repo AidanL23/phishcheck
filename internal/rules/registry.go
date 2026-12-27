@@ -17,6 +17,7 @@ func All() []Rule {
 		authDMARCFail,
 		authSPFFail,
 		authDKIMFail,
+		authSenderUnverified{},
 		authResultsUntrusted{},
 		authResultsMissing{},
 		// Link rules (§4.2): where a click really goes.

@@ -6,6 +6,10 @@ Changes to scores or verdicts are always listed.
 
 ## [Unreleased]
 
+### Added
+
+- `AUTH_SENDER_UNVERIFIED` fires when your trusted server found nothing that backs up the From domain: SPF and DKIM didn't pass for it, and it has no DMARC policy. It is Medium (15 points), or Low (5) when another domain signed the mail, and the points of the SPF, DKIM and no-SPF-record findings count toward it. Scores rise for such mail. (#69)
+
 ### Changed
 
 - The link-text and sender-name checks no longer look for several rare disguises that caught nothing in 9,160 real emails, whose scores are all unchanged. Mail that uses one can score lower: a domain split across table cells or blocks gives `LINK_TEXT_MISMATCH` only when it is a listed brand's own, and some names with broken encoding or unusual blank characters are missed. [Known limitations](docs/known-limitations.md) lists them. (#67)

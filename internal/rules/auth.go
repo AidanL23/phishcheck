@@ -78,6 +78,52 @@ var authDKIMFail = authFail{
 	fails:  []string{"fail"},
 }
 
+// authSenderUnverified fires when the trusted server checked SPF, DKIM and
+// DMARC and none of them backs up the From domain (#69). A forged domain that
+// never published a DMARC record gives dmarc=none, not a fail, so the fail
+// rules above say nothing about it. MEDIUM, worth 15: small honest senders are
+// set up this badly too, so it takes another problem to reach SUSPICIOUS (see
+// sameProblem). LOW
+// when another domain's DKIM passed, as mail services sign for customers who
+// set nothing up.
+type authSenderUnverified struct{}
+
+func (authSenderUnverified) ID() string { return "AUTH_SENDER_UNVERIFIED" }
+
+func (r authSenderUnverified) Check(_ context.Context, m *email.Message) []Finding {
+	// No registered domain (a copier's "scan@printers") can't be verified.
+	if m.From == nil || m.From.RegisteredDomain == "" {
+		return nil
+	}
+	// The topmost trusted header only, as in trustedDMARCPass.
+	i := slices.IndexFunc(m.AuthResults, func(ar email.AuthResult) bool { return ar.Trusted })
+	if i < 0 {
+		return nil
+	}
+	ar := m.AuthResults[i]
+	// Microsoft writes no SPF result for mail inside one organization, and
+	// dmarc=bestguesspass when SPF or DKIM passed without a DMARC record.
+	// Gmail writes no DMARC result without a record, so it stays quiet there.
+	if ar.SPF == "" || ar.DMARC != "none" {
+		return nil
+	}
+	backsFrom := func(d string) bool { return dmarcFromIs(d, m.From.RegisteredDomain) }
+	if slices.ContainsFunc(ar.SPFPassed, backsFrom) || slices.ContainsFunc(ar.DKIMPassed, backsFrom) {
+		return nil
+	}
+	f := Finding{
+		RuleID:      r.ID(),
+		Severity:    pb.Severity_SEVERITY_MEDIUM,
+		Description: "Nothing shows this mail is from the From domain: SPF and DKIM didn't pass for it, and it has no DMARC policy",
+		Evidence:    arEvidence(ar),
+	}
+	if len(ar.DKIMPassed) > 0 {
+		f.Severity = pb.Severity_SEVERITY_LOW
+		f.Description = "Only another domain signed this mail: SPF and DKIM didn't pass for the From domain, and it has no DMARC policy"
+	}
+	return []Finding{f}
+}
+
 // authResultsUntrusted reports each A-R header the analyzer did not believe,
 // with its claims as evidence, so an analyst sees a forged "dmarc=pass" instead
 // of it silently vanishing. INFO: an untrusted header is normal (every hop can
