@@ -98,8 +98,9 @@ func (r senderDomainUnrelated) Check(_ context.Context, m *email.Message) []Find
 	// only to the site of the sender's name: a small shop whose mail comes from
 	// another domain. One such link among others proves nothing, as phishing
 	// copies a brand's whole footer. All the honest mail this fired on while
-	// tuning, but one, was of these kinds.
-	if fitting == web || oneWord || !designed && anchors < 3 {
+	// tuning, but one, was of these kinds. Milder also between colleagues, who
+	// rarely name their own company.
+	if internalMail(m) || fitting == web || oneWord || !designed && anchors < 3 {
 		f.Severity = pb.Severity_SEVERITY_LOW
 	}
 	return []Finding{f}

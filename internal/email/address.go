@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/mail"
 	"net/textproto"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -55,6 +56,34 @@ func parseAddresses(m *Message, h textproto.MIMEHeader) {
 		m.ParseErrors = slices.Insert(m.ParseErrors, 0, fmt.Sprintf(
 			"Reply-To: %d addresses dropped; kept the first %d, then only those a rule could still score",
 			lim.dropped, maxReplyTo))
+	}
+}
+
+// maxRecipients is how many different addresses parseRecipients keeps: enough
+// to tell who the mail is for, however long the list is.
+const maxRecipients = 50
+
+// recipientAddress finds an address wherever it stands, so that a broken list
+// still shows who the mail is for.
+var recipientAddress = regexp.MustCompile(`[^\s<>()",;:@]+@[^\s<>()",;:@]+`)
+
+// parseRecipients reads the addresses in To and Cc. The sender writes both, so
+// they say who the mail claims to be for.
+func parseRecipients(m *Message, h textproto.MIMEHeader) {
+	seen := map[string]bool{}
+	for _, raw := range slices.Concat(h.Values("To"), h.Values("Cc")) {
+		rest := decodeName(raw)
+		for len(m.Recipients) < maxRecipients {
+			at := recipientAddress.FindStringIndex(rest)
+			if at == nil {
+				break
+			}
+			if a := strings.ToLower(rest[at[0]:at[1]]); !seen[a] {
+				seen[a] = true
+				m.Recipients = append(m.Recipients, a)
+			}
+			rest = rest[at[1]:]
+		}
 	}
 }
 

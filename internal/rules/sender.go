@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -272,30 +273,86 @@ func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Find
 // senderNoTLD fires on a From or Reply-To such as no-reply@teuiokskhhxkpq:
 // a single label can't be a sender on the internet. The DNS rules skip these,
 // having no registered domain to look up. LOW: internal hosts send as
-// root@localhost.
+// root@localhost. HIGH for a From when the mail also leads out of the reader's
+// company (#71), which a copier's or a server's rarely does.
 type senderNoTLD struct{}
 
 func (senderNoTLD) ID() string { return "SENDER_DOMAIN_NO_TLD" }
 
 func (r senderNoTLD) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
-	check := func(header string, a *email.Address) {
+	check := func(header string, a *email.Address, severity pb.Severity) {
 		// "[" is an IP literal, which has no TLD by design.
 		if a == nil || a.Domain == "" || strings.Contains(a.Domain, ".") || strings.HasPrefix(a.Domain, "[") {
 			return
 		}
 		out = append(out, Finding{
 			RuleID:      r.ID(),
-			Severity:    pb.Severity_SEVERITY_LOW,
+			Severity:    severity,
 			Description: "Sender address has a domain with no top-level domain, which cannot exist on the internet",
 			Evidence:    fmt.Sprintf("%s: %q", header, clipAddress(a.Address)),
 		})
 	}
-	check("From", m.From)
+	from := pb.Severity_SEVERITY_LOW
+	if linksOutside(m) {
+		from = pb.Severity_SEVERITY_HIGH
+	}
+	check("From", m.From, from)
 	for _, rt := range m.ReplyTo {
-		check("Reply-To", rt)
+		check("Reply-To", rt, pb.Severity_SEVERITY_LOW)
 	}
 	return out
+}
+
+// senderUnreadable fires on a From that holds no address, such as
+// "Blast <>" or <noreply@theskimm,com>, in a mail with a link to click (#71).
+// Every rule about the sender's domain is blind to it, and honest software
+// writes a valid From. HIGH: alone it reaches SUSPICIOUS.
+type senderUnreadable struct{}
+
+func (senderUnreadable) ID() string { return "SENDER_ADDRESS_UNREADABLE" }
+
+func (r senderUnreadable) Check(_ context.Context, m *email.Message) []Finding {
+	if m.From == nil || m.From.Address != "" || exchangeAddress(m.From.Unread) || !linksOutside(m) {
+		return nil
+	}
+	return []Finding{{
+		RuleID:      r.ID(),
+		Severity:    pb.Severity_SEVERITY_HIGH,
+		Description: "The From header has no address that can be read, so nothing shows who sent this mail",
+		Evidence:    "From: " + quoteClip(m.From.Raw),
+	}}
+}
+
+// exchangeAddress reports whether s is how Exchange names a mailbox of the
+// reader's own organization, "/O=CONTOSO/OU=.../CN=BLEE". Outlook saves
+// colleagues' mail with it.
+func exchangeAddress(s string) bool {
+	return strings.HasPrefix(strings.ToLower(s), "/o=")
+}
+
+// linksOutside reports whether the mail has a link to click that leads to a
+// public site outside the companies it is addressed to. A server's alert links
+// to an intranet host, an IP address or the company's own site.
+func linksOutside(m *email.Message) bool {
+	return slices.ContainsFunc(m.Links, func(l email.Link) bool {
+		if l.Source == email.SourceHTMLImg {
+			return false
+		}
+		host := destinationOf(m, l).host
+		if _, isIP := ipHost(host); isIP {
+			return false
+		}
+		site, ok := claimedSite(host) // not ok for a made-up TLD: backup1.contoso.local
+		return ok && !slices.ContainsFunc(m.Recipients, func(to string) bool { return onDomain(to, site) })
+	})
+}
+
+// onDomain reports whether an address is on a registered domain or below it.
+func onDomain(address, registered string) bool {
+	_, domain, _ := strings.Cut(address, "@")
+	rd, err := email.RegisteredDomain(domain)
+	return err == nil && sameDomain(rd, registered)
 }
 
 // senderDefaultTenant fires on a From address on *.onmicrosoft.com, the
