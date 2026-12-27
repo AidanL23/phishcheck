@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -61,23 +60,14 @@ func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) [
 		return nil
 	}
 	own := m.From.RegisteredDomain
-	name := m.From.StdName
-	fires := len(otherDomains(name, own)) > 0
-	// The decoded readings too, where words net/mail kept apart may join.
-	for _, alt := range []string{m.From.Name, m.From.WrittenName} {
-		if !fires && alt != "" && alt != m.From.StdName {
-			name = shortened(alt)
-			fires = slices.ContainsFunc(otherDomains(name, own), func(d string) bool { return !gluedToOwn(d, own) })
-		}
-	}
-	if !fires {
+	if len(otherDomains(m.From.Name, own)) == 0 {
 		return nil
 	}
 	return []Finding{{
 		RuleID:      r.ID(),
 		Severity:    pb.Severity_SEVERITY_HIGH,
 		Description: "Display name contains an email address from a different domain than the real sender",
-		Evidence:    fromEvidence(name, m.From.Address),
+		Evidence:    fromEvidence(m.From.Name, m.From.Address),
 	}}
 }
 
@@ -99,7 +89,7 @@ func otherDomains(name, own string) []string {
 			return r
 		}, name))
 	}
-	for i, read := range readings {
+	for _, read := range readings {
 		// visible() first, so "john＠paypal.com" (fullwidth @) still matches.
 		for _, match := range embeddedDomain.FindAllStringSubmatch(strings.ToLower(visible(read)), -1) {
 			claimed, err := email.RegisteredDomain(match[1])
@@ -107,7 +97,7 @@ func otherDomains(name, own string) []string {
 				claimed = match[1] // not a registrable domain; compare it as written
 			}
 			// Same domain is legitimate: Outlook sends "jane@x.com" <jane@x.com>.
-			if claimed != own && (i == 0 || !gluedToOwn(match[1], own)) {
+			if claimed != own && !gluedToOwn(match[1], own) {
 				out = append(out, match[1])
 			}
 		}
@@ -126,22 +116,6 @@ func gluedToOwn(domain, own string) bool {
 	}
 	suffix, icann := publicsuffix.PublicSuffix(domain)
 	return !icann && !strings.Contains(suffix, ".")
-}
-
-// nameReadings returns a's name as the disguise checks read it: one reading, or
-// more if the encoding is malformed, since clients then show different names.
-func nameReadings(a *email.Address) []string {
-	out := []string{shortened(a.Name)}
-	if a.StdName != a.Name {
-		out = append(out, shortened(a.StdName))
-	}
-	if a.CutName != "" {
-		out = append(out, shortened(a.CutName))
-	}
-	if a.WrittenName != "" {
-		out = append(out, shortened(a.WrittenName))
-	}
-	return out
 }
 
 // maxNameBytes is how much of a name the disguise checks read. No client shows
@@ -246,21 +220,9 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 			})
 		}
 	}
-	add(m.From.StdName, brandsInName(m.From.StdName))
-	if m.From.Name != m.From.StdName {
-		// The decoded name too: in quotes, StdName is still encoded, and an
-		// unassigned character such as U+2065 is a word gap only here (#44).
-		add(m.From.Name, brandsInName(m.From.Name))
-	}
-	if m.From.CutName != "" {
-		add(m.From.CutName, brandsInName(m.From.CutName))
-	}
-	if m.From.WrittenName != "" {
-		add(m.From.WrittenName, brandsInName(m.From.WrittenName))
-	}
-	for _, name := range nameReadings(m.From) {
-		add(name, disguisedBrands(name))
-	}
+	add(m.From.Name, brandsInName(m.From.Name))
+	name := shortened(m.From.Name)
+	add(name, disguisedBrands(name))
 	return out
 }
 
@@ -276,23 +238,21 @@ func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Find
 	if m.From == nil || m.From.Address == "" {
 		return nil
 	}
-	for _, name := range nameReadings(m.From) {
-		seen := asRead(name)
-		plain := foldLookalikes(seen)
-		if plain == seen && !splitByInvisible(name) {
-			continue
-		}
-		return []Finding{{
-			RuleID:      r.ID(),
-			Severity:    pb.Severity_SEVERITY_MEDIUM,
-			Description: "Display name is disguised with invisible characters or lookalike letters from another alphabet",
-			// %+q spells out the lookalikes too, which %q prints as they look.
-			// Address first, so clipping a long disguise doesn't cut it off.
-			// Cut: a disguised name can be 64 KB, and %+q spells it out longer.
-			Evidence: fmt.Sprintf("<%s> reads as %q, spelled %+q", clipAddress(m.From.Address), cut(plain), cut(name)),
-		}}
+	name := shortened(m.From.Name)
+	seen := asRead(name)
+	plain := foldLookalikes(seen)
+	if plain == seen && !splitByInvisible(name) {
+		return nil
 	}
-	return nil
+	return []Finding{{
+		RuleID:      r.ID(),
+		Severity:    pb.Severity_SEVERITY_MEDIUM,
+		Description: "Display name is disguised with invisible characters or lookalike letters from another alphabet",
+		// %+q spells out the lookalikes too, which %q prints as they look.
+		// Address first, so clipping a long disguise doesn't cut it off.
+		// Cut: a disguised name can be 64 KB, and %+q spells it out longer.
+		Evidence: fmt.Sprintf("<%s> reads as %q, spelled %+q", clipAddress(m.From.Address), cut(plain), cut(name)),
+	}}
 }
 
 // senderNoTLD fires on a From or Reply-To such as no-reply@teuiokskhhxkpq:

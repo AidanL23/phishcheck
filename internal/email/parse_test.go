@@ -44,56 +44,29 @@ func TestParseDecodesQuotedName(t *testing.T) {
 	}
 }
 
-// TestParseNameReadings: Name decodes every encoded-word, StdName only those
-// net/mail accepts. The name rules check both.
-func TestParseNameReadings(t *testing.T) {
-	for _, tt := range []struct{ name, from, want, std string }{
-		{"plain", "Jane Doe", "Jane Doe", "Jane Doe"},
-		{"encoded", "=?UTF-8?B?UGF5UGFs?=", "PayPal", "PayPal"},
-		{"character split across words", "=?UTF-8?B?Q2Fmww==?= =?UTF-8?Q?=A9_Nord?=", "Café Nord", "Café Nord"},
-		{"quoted", `"=?UTF-8?B?UGF5UGFs?="`, "PayPal", "=?UTF-8?B?UGF5UGFs?="},
-		{"unquoted, then quoted", `=?UTF-8?B?UGF5UGFs?= "=?UTF-8?Q?Support?="`, "PayPal Support", "PayPal =?UTF-8?Q?Support?="},
-		{"encoded part inside a word", "Conseil Sant=?UTF-8?B?w6k=?=", "Conseil Santé", "Conseil Sant=?UTF-8?B?w6k=?="},
-		{"encoded twice", "=?UTF-8?Q?PayPal=3D=3Futf-8=3Fq=3Fx=3F=3D?=", "PayPalx", "PayPal=?utf-8?q?x?="},
-		{"unknown charset after a good word", "=?UTF-8?B?UGF5UGFs?= =?bogus?Q?x?=", "PayPal", "PayPal"},
+// TestParseNameDecoding: every encoded-word in a name is decoded, also where
+// net/mail leaves it as written.
+func TestParseNameDecoding(t *testing.T) {
+	for _, tt := range []struct{ name, from, want string }{
+		{"plain", "Jane Doe", "Jane Doe"},
+		{"encoded", "=?UTF-8?B?UGF5UGFs?=", "PayPal"},
+		{"character split across words", "=?UTF-8?B?Q2Fmww==?= =?UTF-8?Q?=A9_Nord?=", "Café Nord"},
+		{"quoted", `"=?UTF-8?B?UGF5UGFs?="`, "PayPal"},
+		{"unquoted, then quoted", `=?UTF-8?B?UGF5UGFs?= "=?UTF-8?Q?Support?="`, "PayPal Support"},
+		{"encoded part inside a word", "Conseil Sant=?UTF-8?B?w6k=?=", "Conseil Santé"},
+		{"encoded twice", "=?UTF-8?Q?PayPal=3D=3Futf-8=3Fq=3Fx=3F=3D?=", "PayPalx"},
+		{"unknown charset after a good word", "=?UTF-8?B?UGF5UGFs?= =?bogus?Q?x?=", "PayPal"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m, err := Parse([]byte("From: "+tt.from+" <a@b.com>\r\nReply-To: x@y.com, "+tt.from+" <a@b.com>\r\n\r\nbody\r\n"), Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if m.From.Name != tt.want || m.From.StdName != tt.std {
-				t.Errorf("From = %q and %q, want %q and %q", m.From.Name, m.From.StdName, tt.want, tt.std)
+			if m.From.Name != tt.want {
+				t.Errorf("From = %q, want %q", m.From.Name, tt.want)
 			}
 			if len(m.ReplyTo) != 2 || m.ReplyTo[1].Name != tt.want {
 				t.Errorf("ReplyTo = %+v, want a second address named %q", m.ReplyTo, tt.want)
-			}
-		})
-	}
-}
-
-// TestParseWrittenName: when net/mail decodes some encoded-words and leaves
-// the rest, WrittenName decodes the name as written in the header, where the
-// space between two encoded-words goes; "" otherwise (review of PR #53).
-func TestParseWrittenName(t *testing.T) {
-	for _, tt := range []struct{ name, from, want string }{
-		{"good word, then unpadded base64", "=?utf-8?Q?Meta?= =?utf-8?B?TWFzaw?=", "MetaMask"},
-		{"all decoded by net/mail", "=?utf-8?Q?Meta?= =?utf-8?B?TWFzaw==?=", ""},
-		{"quoted, read by Name already", `"=?utf-8?Q?Meta?= =?utf-8?B?TWFzaw?="`, ""},
-		{"plain", "Jane Doe", ""},
-		// Thunderbird shows raw bytes past ASCII in Q as written, which Go
-		// rejects (review of PR #53).
-		{"Q with a raw UTF-8 letter", "=?utf-8?Q?P\u0430y?= =?utf-8?Q?Pal?=", "P\u0430yPal"},
-		{"Q with a raw byte, quoted", "\"=?utf-8?Q?a@x.\u3164?= =?utf-8?Q?com?=\"", "a@x.\u3164com"},
-		{"Q with a raw byte, recovered", "=?utf-8?Q?a@x.\u3164?= =?utf-8?Q?com?= x\x01y", "a@x.\u3164com x\x01y"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			m, err := Parse([]byte("From: "+tt.from+" <a@b.com>\r\n\r\nbody\r\n"), Options{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if m.From.WrittenName != tt.want {
-				t.Errorf("WrittenName = %q, want %q (Name %q)", m.From.WrittenName, tt.want, m.From.Name)
 			}
 		})
 	}
@@ -103,32 +76,26 @@ func TestParseWrittenName(t *testing.T) {
 // written, and the words around it are still decoded, as Thunderbird shows
 // them (#43). Inside quotes too, where net/mail decodes nothing.
 func TestParseMalformedEncodedWords(t *testing.T) {
-	for _, tt := range []struct{ name, from, want, cut string }{
-		// Name decodes the last group too, and CutName drops it, as
-		// Thunderbird does: clients differ (review of #43).
-		{"base64 without padding", "=?UTF-8?B?UGF5UGFsIA?=", "PayPal ", "PayPal"},
-		{"base64 without padding, quoted", `"=?UTF-8?B?UGF5UGFsIA?="`, "PayPal ", "PayPal"},
-		{"base64 with part of its padding", "=?UTF-8?B?UGF5UGFsIA=?=", "PayPal ", "PayPal"},
-		{"base64 with only an incomplete group", "=?UTF-8?B?UA?=", "P", ""},
-		{"unpadded base64 ending a name", "=?utf-8?B?U2VjdXJlIFBheVBhbA?=", "Secure PayPal", "Secure PayPa"},
-		{"unpadded base64 cut to a name", "=?utf-8?B?REhMdG8?=", "DHLto", "DHL"},
-		{"cut, in a header net/mail rejects", "=?utf-8?B?REhMdG8?= x\x01y", "DHLto x\x01y", "DHL x\x01y"},
-		{"base64 with one character too many", "=?UTF-8?B?UGF5UGFsU?=", "PayPal", ""},
-		{"RFC 2231 language", "=?utf-8*en?Q?Pay?= =?utf-8?Q?Pal?=", "PayPal", ""},
-		{"base64 that isn't base64", "=?UTF-8?B?UGF5#UGFs?=", "=?UTF-8?B?UGF5#UGFs?=", ""},
-		{"unknown charset before a good word", "=?x-foo?Q?x?= =?UTF-8?B?UGF5UGFs?=", "=?x-foo?Q?x?=PayPal", ""},
-		{"unknown charset before a good word, quoted", `"=?x-foo?Q?x?= =?UTF-8?B?UGF5UGFs?="`, "=?x-foo?Q?x?=PayPal", ""},
-		{"unknown charset after a good word, quoted", `"=?UTF-8?B?UGF5UGFs?= =?bogus?Q?x?="`, "PayPal=?bogus?Q?x?=", ""},
-		{"unknown charset between words", "Support =?bogus?Q?x?= =?UTF-8?B?UGF5UGFs?= Team", "Support =?bogus?Q?x?=PayPal Team", ""},
-		{"not an encoded-word", `"=?UTF-8?X?UGF5UGFs?= =?UTF-8?B?UGF5UGFs?="`, "=?UTF-8?X?UGF5UGFs?= PayPal", ""},
+	for _, tt := range []struct{ name, from, want string }{
+		{"base64 without padding", "=?UTF-8?B?UGF5UGFsIA?=", "PayPal "},
+		{"base64 without padding, quoted", `"=?UTF-8?B?UGF5UGFsIA?="`, "PayPal "},
+		{"base64 with part of its padding", "=?UTF-8?B?UGF5UGFsIA=?=", "PayPal "},
+		{"base64 with only an incomplete group", "=?UTF-8?B?UA?=", "P"},
+		{"unpadded base64 ending a name", "=?utf-8?B?U2VjdXJlIFBheVBhbA?=", "Secure PayPal"},
+		{"base64 with one character too many", "=?UTF-8?B?UGF5UGFsU?=", "PayPal"},
+		{"RFC 2231 language", "=?utf-8*en?Q?Pay?= =?utf-8?Q?Pal?=", "PayPal"},
+		{"base64 that isn't base64", "=?UTF-8?B?UGF5#UGFs?=", "=?UTF-8?B?UGF5#UGFs?="},
+		{"unknown charset before a good word", "=?x-foo?Q?x?= =?UTF-8?B?UGF5UGFs?=", "=?x-foo?Q?x?=PayPal"},
+		{"unknown charset before a good word, quoted", `"=?x-foo?Q?x?= =?UTF-8?B?UGF5UGFs?="`, "=?x-foo?Q?x?=PayPal"},
+		{"unknown charset after a good word, quoted", `"=?UTF-8?B?UGF5UGFs?= =?bogus?Q?x?="`, "PayPal=?bogus?Q?x?="},
+		{"unknown charset between words", "Support =?bogus?Q?x?= =?UTF-8?B?UGF5UGFs?= Team", "Support =?bogus?Q?x?=PayPal Team"},
+		{"not an encoded-word", `"=?UTF-8?X?UGF5UGFs?= =?UTF-8?B?UGF5UGFs?="`, "=?UTF-8?X?UGF5UGFs?= PayPal"},
 		// net/mail decodes the first word and leaves the unpadded one, so
-		// Name keeps the space between them, but Thunderbird's reading,
-		// from the header as written, doesn't (review of PR #53).
-		{"good word, then unpadded base64", "=?utf-8?Q?Pay?= =?utf-8?B?UGFsIFN1cHBvcnQ?=", "Pay Pal Support", "PayPal Suppo"},
-		{"good word, then unpadded base64 cut short", "=?utf-8?Q?Meta?= =?utf-8?B?TWFzaw?=", "Meta Mask", "MetaMas"},
-		// Go rejects Q with raw bytes past ASCII, so a strict client's
-		// reading keeps it encoded; WrittenName has the lenient one.
-		{"Q with a raw UTF-8 letter", "=?utf-8?Q?P\u0430y?= =?utf-8?Q?Pal?=", "=?utf-8?Q?P\u0430y?= Pal", "=?utf-8?Q?P\u0430y?=Pal"},
+		// the space between them stays, which Thunderbird would drop.
+		{"good word, then unpadded base64", "=?utf-8?Q?Pay?= =?utf-8?B?UGFsIFN1cHBvcnQ?=", "Pay Pal Support"},
+		{"good word, then unpadded base64 cut short", "=?utf-8?Q?Meta?= =?utf-8?B?TWFzaw?=", "Meta Mask"},
+		// Go rejects Q with raw bytes past ASCII, so the word stays encoded.
+		{"Q with a raw UTF-8 letter", "=?utf-8?Q?P\u0430y?= =?utf-8?Q?Pal?=", "=?utf-8?Q?P\u0430y?= Pal"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m, err := Parse([]byte("From: "+tt.from+" <a@b.com>\r\n\r\nbody\r\n"), Options{})
@@ -137,9 +104,6 @@ func TestParseMalformedEncodedWords(t *testing.T) {
 			}
 			if m.From.Name != tt.want || m.From.Address != "a@b.com" {
 				t.Errorf("From = %q <%s>, want %q <a@b.com>", m.From.Name, m.From.Address, tt.want)
-			}
-			if m.From.CutName != tt.cut {
-				t.Errorf("CutName = %q, want %q", m.From.CutName, tt.cut)
 			}
 		})
 	}

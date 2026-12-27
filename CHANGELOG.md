@@ -6,6 +6,14 @@ Changes to scores or verdicts are always listed.
 
 ## [Unreleased]
 
+### Changed
+
+- The link-text and sender-name checks no longer look for several rare disguises that caught nothing in 9,160 real emails, whose scores are all unchanged. Mail that uses one can score lower: a domain split across table cells or blocks gives `LINK_TEXT_MISMATCH` only when it is a listed brand's own, and some names with broken encoding or unusual blank characters are missed. [Known limitations](docs/known-limitations.md) lists them. (#67)
+
+### Fixed
+
+- A sender whose name shows its own address with a sign or word stuck to it, such as `jane@x.com™`, no longer gets `DISPLAY_NAME_EMBEDDED_ADDRESS`. (#67)
+
 ## [0.2.2] - 2026-12-20
 
 ### Fixed

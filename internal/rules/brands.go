@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -134,89 +135,7 @@ func disguisedBrands(name string) []Brand {
 			words.WriteString(" crypto.com ")
 		}
 	}
-	return append(brandsIn(words.String()), joinedBrands(name)...)
-}
-
-// joinedBrands finds a brand that fillers or control characters both split
-// and end: "Pay\x00Pal\x01Support", "Wells\u3164Far\u3164go" (#44). Either
-// can be read as a gap or as nothing, so a brand counts if, with spaces
-// ignored, it runs from one word break to another across at least one of
-// them. Real spaces alone never join words: "Linked In" is not LinkedIn.
-func joinedBrands(name string) []Brand {
-	if !strings.ContainsAny(name, fillers) && !strings.ContainsFunc(name, control) {
-		return nil
-	}
-	// Each filler or control is a 0 byte, which noHidden and folding keep.
-	marked := strings.Map(func(r rune) rune {
-		if strings.ContainsRune(fillers, r) || control(r) {
-			return 0
-		}
-		return r
-	}, lunateSigma.Replace(name))
-	var letters strings.Builder // the name's letters and digits, nothing else
-	isBreak := map[int]bool{0: true}
-	dots := map[int]bool{} // offsets in letters where a dot was
-	var joins []int        // offsets in letters where a filler or control was
-	// Signs that end a word end it here too, or NFKC spells ™ as letters
-	// that hide "Pay\u3164Pal™" (review of PR #53).
-	for _, r := range strings.ToLower(foldLookalikes(noHidden(signGaps(wordGaps.Replace(marked))))) {
-		if letterOrDigit(r) {
-			letters.WriteRune(r)
-			continue
-		}
-		isBreak[letters.Len()] = true
-		if r == '.' {
-			dots[letters.Len()] = true
-		}
-		if r == 0 && (len(joins) == 0 || joins[len(joins)-1] != letters.Len()) {
-			joins = append(joins, letters.Len())
-		}
-	}
-	all := letters.String()
-	isBreak[len(all)] = true
-	var out []Brand
-	for _, b := range brands {
-		if slices.ContainsFunc(b.Phrases, func(p string) bool { return joinedPhrase(all, strings.ReplaceAll(p, " ", ""), isBreak, dots, joins) }) {
-			out = append(out, b)
-		}
-	}
-	return out
-}
-
-// joinedPhrase reports whether p is in all from one break to another with a
-// join inside: a filler or control between two of its letters. joins is in
-// order. A dot in p, as in crypto.com, must be a dot in the name too: all has
-// letters and digits only, and "crypto com" is ordinary Portuguese.
-func joinedPhrase(all, p string, isBreak, dots map[int]bool, joins []int) bool {
-	bare := strings.ReplaceAll(p, ".", "")
-	for from := 0; ; {
-		i := strings.Index(all[from:], bare)
-		if i < 0 {
-			return false
-		}
-		start, end := from+i, from+i+len(bare)
-		if isBreak[start] && isBreak[end] && dotsAt(p, start, dots) {
-			if j, _ := slices.BinarySearch(joins, start+1); j < len(joins) && joins[j] < end {
-				return true
-			}
-		}
-		from = start + 1
-	}
-}
-
-// dotsAt reports whether each dot in p is in dots, with p starting at start.
-func dotsAt(p string, start int, dots map[int]bool) bool {
-	n := start
-	for _, r := range p {
-		if r == '.' {
-			if !dots[n] {
-				return false
-			}
-			continue
-		}
-		n += utf8.RuneLen(r)
-	}
-	return true
+	return brandsIn(words.String())
 }
 
 // brandsIn returns every brand with a phrase in words, which nameWords wrote.
@@ -307,96 +226,28 @@ var fillerSpaces = strings.NewReplacer("\u115f", " ", "\u1160", " ", "\u3164", "
 // would join "PayPal" to what follows (#44).
 var wordGaps = strings.NewReplacer(
 	"\u115f", " ", "\u1160", " ", "\u3164", " ", "\uffa0", " ",
-	"™", " ", "℠", " ", "№", " ", "\u2139", " ", "\u24c2\ufe0f", " ", // the last two are emoji: ℹ and Ⓜ
+	"™", " ", "℠", " ", "№", " ", "℡", " ", "\u2139", " ", "\u24c2\ufe0f", " ", // the last two are emoji: ℹ and Ⓜ
 	"\u1d40\u1d39", " ", "\u02e2\u1d39", " ", "\u02bc", " ",
-	// unassigned1252: no client draws them, but they part words, as on main:
-	// "МТС\u0081PаyPal" names PayPal. The second brand reading drops them,
-	// for "Pay\u0081Pal" (review of #44).
-	"\u0081", " ", "\u008d", " ", "\u008f", " ", "\u0090", " ", "\u009d", " ",
 )
+
+// markGaps match Ⓡ or Ⓜ where a reader sees a sign, not the letter NFKC spells:
+// ending a word ("PayPalⓇ"), or where exactly one of the words it touches is
+// in another alphabet ("жⓇPayPal", "ⓇМТС"). Anywhere else it is a letter:
+// "Ⓜicrosoft", "ⒶⓂⒶⓏⓄⓃ". Ⓐ-ⓩ are the circled letters, and
+// [^\PL\p{Latin}\p{Common}] is a letter of another alphabet.
+var markGaps = []*regexp.Regexp{
+	regexp.MustCompile(`([\pLⒶ-ⓩ])[ⓇⓂ]([^\pLⒶ-ⓩ]|$)`),
+	regexp.MustCompile(`((?:^|\PL)[^\PL\p{Latin}\p{Common}]+)[ⓇⓂ]([^\PL\p{Latin}\p{Common}]*\p{Latin}|\PL|$)`),
+	regexp.MustCompile(`(^|\PL|\p{Latin}[^\PL\p{Latin}\p{Common}]*)[ⓇⓂ]([^\PL\p{Latin}\p{Common}]+(?:\PL|$))`),
+}
 
 // asRead returns a display name as a reader sees it, lookalikes not yet folded.
 func asRead(name string) string {
-	return scriptGaps(noHidden(signGaps(wordGaps.Replace(lunateSigma.Replace(name)))))
-}
-
-// signGaps puts a space at a mark that NFKC spells with Latin letters, such
-// as Ⓡ or ℡, where it touches a word with no Latin letters on one side only:
-// "МТСⓇ" would otherwise read as the mixed word "MTCR" (#44), and "уⓇDetran"
-// hide Detran. Next to a Latin word the mark stays, so "Ⓡаypal" still folds,
-// and so does one between two words with no Latin letters, which reads as a
-// letter of one disguised word. Circled letters other than Ⓡ and Ⓜ are not
-// marks: "ⓅауⓅаⓁ" spells PayPaL (review of #44). A mark that ends a Latin
-// word is a gap too, or "PayPalⓇ" reads as "PayPalR" (review of PR #53).
-func signGaps(s string) string {
-	if isASCII(s) {
-		return s
+	name = wordGaps.Replace(lunateSigma.Replace(name))
+	for _, gap := range markGaps {
+		name = gap.ReplaceAllString(name, "$1 $2")
 	}
-	runes := []rune(s)
-	var b strings.Builder
-	for i, r := range runes {
-		if latinSign(r) && !circledLetter(r) && (nonLatinWord(runes[:i], -1) != nonLatinWord(runes[i+1:], 1) || i > 0 && latinLetter(runes[i-1]) && wordEnds(runes[i+1:])) {
-			b.WriteByte(' ')
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-// wordEnds reports whether nothing of a word follows: past what can't be seen,
-// runes is empty or goes on with no letter, digit or circled letter, which can
-// spell one ("ⓇⓄ"). "CryptoⓇ\u200bМТС" draws Ⓡ touching МТС.
-func wordEnds(runes []rune) bool {
-	i := slices.IndexFunc(runes, func(r rune) bool { return !invisible(r) && !unicode.Is(unicode.Mn, r) })
-	return i < 0 || !letterOrDigit(runes[i]) && !(runes[i] >= '\u24b6' && runes[i] <= '\u24e9')
-}
-
-// circledLetter reports whether r is a circled Latin letter other than Ⓡ and
-// Ⓜ, the two used as marks after a name.
-func circledLetter(r rune) bool {
-	return r >= '\u24b6' && r <= '\u24e9' && r != '\u24c7' && r != '\u24c2'
-}
-
-// latinSign reports whether r is a sign that NFKC spells with Latin letters:
-// ™ is "TM", ㎒ is "MHz".
-func latinSign(r rune) bool {
-	if r < utf8.RuneSelf || unicode.IsLetter(r) {
-		return false
-	}
-	plain := norm.NFKC.String(string(r))
-	if plain == string(r) {
-		return false
-	}
-	for _, p := range plain {
-		if p >= utf8.RuneSelf || !unicode.IsLetter(p) {
-			return false
-		}
-	}
-	return true
-}
-
-// nonLatinWord reports whether the letters next to a sign, read from the end
-// of runes (dir -1) or from its start (dir 1), are a word with no Latin letter.
-func nonLatinWord(runes []rune, dir int) bool {
-	i, end := 0, len(runes)
-	if dir < 0 {
-		i, end = len(runes)-1, -1
-	}
-	letters := 0
-	for ; i != end && unicode.IsLetter(runes[i]); i += dir {
-		if wordChar(runes[i]) && latinLetter(runes[i]) {
-			return false
-		}
-		letters++
-	}
-	return letters > 0
-}
-
-// latinLetter reports whether r reads as a Latin letter once NFKC folds it.
-func latinLetter(r rune) bool {
-	plain, _ := utf8.DecodeRuneInString(norm.NFKC.String(string(r)))
-	return unicode.Is(unicode.Latin, plain)
+	return scriptGaps(noHidden(name))
 }
 
 // scriptGaps puts a space where a Latin, Cyrillic or Greek letter meets a
@@ -442,15 +293,8 @@ func noHidden(s string) string {
 // characters, soft hyphens, variation selectors and fillers. Combining accents
 // are not invisible.
 func invisible(r rune) bool {
-	return unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) ||
-		strings.ContainsRune(unassigned1252, r)
+	return unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point)
 }
-
-// unassigned1252 are the C1 controls that Windows-1252 has no character for,
-// so no client draws them (#44). The rest of U+0080-U+009F are left alone:
-// Windows-1252 text labeled ISO-8859-1 puts real punctuation there, as in
-// "Dick\u0092s".
-const unassigned1252 = "\u0081\u008d\u008f\u0090\u009d"
 
 // control reports whether r is an ASCII control character other than a space.
 // U+0080-U+009F don't count: they turn up in honest mail, as Windows-1252
@@ -567,36 +411,25 @@ func foldLetters(word string, needLatin bool) string {
 // splitByInvisible reports whether an invisible or control character is between two
 // letters or digits of a word. Only Latin, Cyrillic and Greek letters count:
 // emoji, Arabic and Indic scripts need joiners and selectors to display correctly.
-//
-// An unassigned1252 character counts only between two ASCII letters. UTF-8
-// labeled ISO-8859-1 puts them after a letter such as Ã or Ñ: "Ícaro" arrives
-// as "Ã\u008dcaro", and "с" as "Ñ\u0081", in honest names. A run of them
-// counts as one: "Pay\u0081\u008dPal" (review of PR #53).
 func splitByInvisible(s string) bool {
-	afterLetter, hidden, unassigned := false, false, false
-	prev := rune(0)
+	afterLetter, hidden := false, false
 	for _, r := range s {
 		switch {
-		case strings.ContainsRune(unassigned1252, r):
-			unassigned = unassigned || afterLetter && asciiLetter(prev)
 		case invisible(r) || control(r):
 			hidden = afterLetter
 		case wordChar(r):
-			if hidden || (unassigned && asciiLetter(r)) {
+			if hidden {
 				return true
 			}
-			afterLetter, unassigned = true, false
+			afterLetter = true
 		case unicode.Is(unicode.Mn, r):
 			// an accent belongs to the letter before it
 		default:
-			afterLetter, hidden, unassigned = false, false, false
+			afterLetter, hidden = false, false
 		}
-		prev = r
 	}
 	return false
 }
-
-func asciiLetter(r rune) bool { return r < utf8.RuneSelf && unicode.IsLetter(r) }
 
 // wordChar reports whether r is a digit or a Latin, Cyrillic or Greek letter,
 // in any style: NFKC turns a bold "\U0001d40f" into "P".
