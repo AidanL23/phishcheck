@@ -41,6 +41,8 @@ var sameProblem = map[string][]string{
 	"AUTH_SENDER_UNVERIFIED": {"AUTH_SPF_FAIL", "AUTH_DKIM_FAIL", "SENDER_DOMAIN_NO_SPF"},
 	// These already say that the name, or any mail, doesn't belong there (#70).
 	"SENDER_DOMAIN_UNRELATED": {"DISPLAY_NAME_BRAND_MISMATCH", "SENDER_DEFAULT_TENANT_DOMAIN"},
+	// Both are as common in a small club or shop that writes to its members (#71).
+	"RECIPIENT_NOT_SHOWN": {"AUTH_SENDER_UNVERIFIED", "SENDER_DOMAIN_NO_SPF"},
 }
 
 // Score thresholds: below suspiciousAt is clean.
@@ -104,11 +106,12 @@ func Score(findings []Finding) Result {
 		res.Points[i] = p
 		res.Total += p
 	}
+	before := slices.Clone(res.Points) // so the order of the findings doesn't matter
 	for i, f := range findings {
 		var counted int32
 		for j, other := range findings {
 			if !other.ReplyTo && slices.Contains(sameProblem[f.RuleID], other.RuleID) {
-				counted += res.Points[j]
+				counted += before[j]
 			}
 		}
 		cut := min(counted, res.Points[i])
