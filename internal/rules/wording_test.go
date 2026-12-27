@@ -158,7 +158,7 @@ func TestMailWords(t *testing.T) {
 func TestWordingOnHugeBody(t *testing.T) {
 	for _, unit := range []string{"plain words ", "\u00fcn\u00efc\u00f6d\u00e9 w\u00f6rds ", "susp\u0435nded ", "will be 24 ", "1 000 000 ", "will be suspended ", "\ufdfa ", "$", "$1"} {
 		m := &email.Message{From: addr("Ledger", "a@acme.com", "acme.com"), HTMLParts: []string{strings.Repeat(unit, 1<<20/len(unit))}}
-		for _, r := range []Rule{pressureWording{}, moneyOffer{}, displayNameBrandMismatch{}} {
+		for _, r := range []Rule{pressureWording{}, moneyOffer{}, cryptoLure{}, displayNameBrandMismatch{}} {
 			start := time.Now()
 			check(r, m)
 			if d := time.Since(start); d > 5*time.Second { // loose, for CI with -race

@@ -47,6 +47,8 @@ var sameProblem = []struct {
 	{"AUTH_SENDER_UNVERIFIED", []string{"AUTH_SPF_FAIL", "AUTH_DKIM_FAIL", "SENDER_DOMAIN_NO_SPF"}},
 	// These already say that the name, or any mail, doesn't belong there (#70).
 	{"SENDER_DOMAIN_UNRELATED", []string{"DISPLAY_NAME_BRAND_MISMATCH", "SENDER_DEFAULT_TENANT_DOMAIN"}},
+	// These are other ways to say that the name doesn't fit the address (#87).
+	{"CRYPTO_LURE", []string{"SENDER_DOMAIN_UNRELATED", "DISPLAY_NAME_BRAND_MISMATCH", "FREE_MAILBOX_ORGANIZATION"}},
 	// A weak setup is as common in a small club or shop that writes to its members (#71).
 	{"RECIPIENT_NOT_SHOWN", []string{"AUTH_SENDER_UNVERIFIED", "AUTH_SPF_FAIL", "AUTH_DKIM_FAIL", "SENDER_DOMAIN_NO_SPF"}},
 }

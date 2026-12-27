@@ -13,7 +13,8 @@ import (
 )
 
 // Wording rules: what the mail says (#62, #71). Wording is easy to change, so
-// these are supporting evidence and none is enough alone.
+// these are supporting evidence and none is enough alone. cryptoLure, in
+// crypto.go, also looks at the sender.
 
 // currencySigns become words, so that a sum keeps its currency.
 var currencySigns = map[rune]string{'$': "usd", '€': "eur", '£': "gbp"}
@@ -25,6 +26,11 @@ var currencySigns = map[rune]string{'$': "usd", '€': "eur", '£': "gbp"}
 // other alphabets are left out. A comma between two numbers says they are apart, as
 // in "$25, 100, 250", and not one, as in "1,000,000".
 func mailWords(m *email.Message) []string {
+	return wordsIn(m, func(body string) string { return body })
+}
+
+// wordsIn is mailWords with each body changed by clean first.
+func wordsIn(m *email.Message, clean func(string) string) []string {
 	bodies := slices.Clone(m.TextParts)
 	for _, h := range m.HTMLParts {
 		bodies = append(bodies, shownText(h))
@@ -33,7 +39,7 @@ func mailWords(m *email.Message) []string {
 		bodies = []string{""}
 	}
 	for i, body := range bodies {
-		bodies[i] = plainWords(m.Subject + "\n" + body)
+		bodies[i] = plainWords(m.Subject + "\n" + clean(body))
 	}
 	return bodies
 }
@@ -297,27 +303,36 @@ const maxPhraseGap = 300
 
 func (r pressureWording) Check(_ context.Context, m *email.Message) []Finding {
 	for _, said := range mailWords(m) {
-		var last [2]string // the last pressure and the last request
-		var ends [2]int    // where each ends
-		for i, word := range wordsOf(said) {
-			for kind, list := range [2]phrases{pressurePhrases, requestPhrases} {
-				p := list.at(said[i:], word)
-				if p == "" {
-					continue
-				}
-				last[kind], ends[kind] = p, i+len(p)
-				if other := 1 - kind; last[other] != "" && i-ends[other] <= maxPhraseGap {
-					return []Finding{{
-						RuleID:      r.ID(),
-						Severity:    pb.Severity_SEVERITY_LOW,
-						Description: "The text puts pressure on the reader and asks for something: a threat or deadline next to a request",
-						Evidence:    fmt.Sprintf("%q near %q", last[0], last[1]),
-					}}
-				}
-			}
+		if pressure, request := near(said, pressurePhrases, requestPhrases); pressure != "" {
+			return []Finding{{
+				RuleID:      r.ID(),
+				Severity:    pb.Severity_SEVERITY_LOW,
+				Description: "The text puts pressure on the reader and asks for something: a threat or deadline next to a request",
+				Evidence:    fmt.Sprintf("%q near %q", pressure, request),
+			}}
 		}
 	}
 	return nil
+}
+
+// near returns the first phrase of a and of b that are at most maxPhraseGap
+// apart in said, in either order, or two empty strings.
+func near(said string, a, b phrases) (inA, inB string) {
+	var last [2]string // the last phrase of each
+	var ends [2]int    // where each ends
+	for i, word := range wordsOf(said) {
+		for kind, list := range [2]phrases{a, b} {
+			p := list.at(said[i:], word)
+			if p == "" {
+				continue
+			}
+			last[kind], ends[kind] = p, i+len(p)
+			if other := 1 - kind; last[other] != "" && i-ends[other] <= maxPhraseGap {
+				return last[0], last[1]
+			}
+		}
+	}
+	return "", ""
 }
 
 // moneyOffer fires on an offer of a fortune in a mail with nothing to click:

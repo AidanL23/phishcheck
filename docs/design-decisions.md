@@ -38,6 +38,8 @@ Both fixes trust whoever owns the sending domain, and an attacker can own one to
 - **No recipient, a bank's name on Gmail, more brands and big sums of money** are worth 10 each, so none is enough alone. A listed brand on a free mailbox is two of them, and reaches 20 on purpose: Nubank or Ledger doesn't write from Gmail.
 - **Pressure wording** is worth 5. I checked the phrases on about 10,800 honest emails from two old public collections (Enron and SpamAssassin, around 2001). It fires on 5 of them. The word "million" was in 3% of that mail, so a sum counts only next to a word such as "inheritance".
 
+**Crypto lures.** About 18 of the 45 hand-labelled phishing emails still missed after that were about crypto. `CRYPTO_LURE` needs two things: the text wants something done with the reader's crypto, and the sender's name fits neither its domain nor its address. It is worth 20, enough alone, or 5 when there is nothing to open. On the emails I tune on it adds 92 phishing emails and no legitimate one, but that set has almost no honest crypto mail. My first version fired on single words and caught 25 more, but it would also have flagged "BTC fell 3%", and most of its hits were "btc" or "xrp" inside random link codes. It has no off switch: a setting would only help someone who had already been hit by a false alarm, and the same email should get the same verdict everywhere.
+
 Simulated mail (written by AI, not real) showed that a small club often has both a weak SPF setup and a Bcc list, so those count once.
 
 What still gets flagged: links through Amazon SES when the sender has no DMARC pass, and subdomains with no DNS records when there is no DMARC result. The sample is small and one person's inbox, so the rate is rough.
