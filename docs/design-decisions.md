@@ -33,13 +33,20 @@ Both fixes trust whoever owns the sending domain, and an attacker can own one to
 
 **Senders the mail never mentions.** `SENDER_DOMAIN_UNRELATED` is worth 20, enough alone, because honest mail nearly always names its sender somewhere. In the emails I tune on it fires on 5,793 of 8,994 phishing emails and none of 166 legitimate ones. A plain note gets only 5: every simulated honest email it fired on was one of those, except a small shop whose domain doesn't fit its name and whose mail service rewrites every link. Mail whose links all go to the site of the sender's name also gets 5. One such link isn't enough, because phishing copies a brand's whole footer.
 
-What still gets flagged: links through Amazon SES, which aren't unwrapped, and subdomains with no DNS records when there is no DMARC result. The sample is small and one person's inbox, so the rate is rough.
+**Small signals.** The rest of the missed phishing has no single cause, so I added several signals and compared each with the version before it:
+- **A sender with no usable address** was by far the biggest: about 9% of the phishing set. It is worth 20 points only with a link that leaves the reader's company, because copiers and servers send from names like `scan@mfp-2floor` too.
+- **No recipient, a bank's name on Gmail, more brands and big sums of money** are worth 10 each, so none is enough alone.
+- **Pressure wording** is worth 5. I checked the phrases on about 10,800 honest emails from two old public collections (Enron and SpamAssassin, around 2001). It fires on 5 of them. The word "million" was in 3% of that mail, so a sum counts only next to a word such as "inheritance".
+
+Simulated mail (written by AI, not real) showed that a small club often has both a weak SPF setup and a Bcc list, so those count once.
+
+What still gets flagged: links through Amazon SES when the sender has no DMARC pass, and subdomains with no DNS records when there is no DMARC result. The sample is small and one person's inbox, so the rate is rough.
 
 ## 8. What would I build next, and in what order?
 First I worked through the GitHub issues, because new features don't help if the verdicts can't be trusted. I fixed detection gaps such as unusual IP addresses, wrapped links and disguised names, then the queue losing jobs. Last, I collected legitimate mail, measured the false positives and fixed the main causes.
 
 The Docker setup can now be given a trusted server too, so it can reach the lower false-positive rate. It still trusts none by default, because only the user knows which server received their mail.
 
-What's left there: grow the legitimate sample beyond one inbox (issue #19). The largest remaining gap is that 39% of the phishing set still scores CLEAN, partly because no rule reads the wording.
+What's left there: grow the legitimate sample beyond one inbox (issue #19). The largest remaining gap is that 39% of the phishing set still scored CLEAN in v0.2.0. The rules added since will be measured on held-back emails before v0.3.0.
 
 After that, in order: a command that analyzes an email without the server, Postgres history, TLS and authentication, and a web UI. Kubernetes is optional, because one machine is enough for the mail this handles. A full security audit comes last, before 1.0.0. If others needed access sooner, TLS and authentication would come first.

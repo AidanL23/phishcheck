@@ -121,7 +121,8 @@ func (pressureWording) ID() string { return "PRESSURE_WORDING" }
 
 var pressurePhrases = newPhrases(`
 	will be suspended
-	has been suspended
+	been suspended
+	is suspended
 	be restricted
 	been restricted
 	been blocked
