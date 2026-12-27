@@ -380,6 +380,37 @@ func TestLinkTextSenderSite(t *testing.T) {
 	}
 }
 
+// TestLinkTextClickTracker covers the #74 exception: a mail service or a
+// link-checking gateway rewrites every link, so with a proven sender and no
+// listed brand in the text the finding is LOW. Each HIGH row lacks one of the three.
+func TestLinkTextClickTracker(t *testing.T) {
+	const pass = "Authentication-Results: mx.example.com; spf=pass; dmarc=pass header.from=acmeshop.com\r\n"
+	const from = "From: Shop <news@acmeshop.com>"
+	for _, tt := range []struct {
+		name, headers, href, text string
+		want                      pb.Severity
+	}{
+		{"a mail service", pass + from, "https://acmeshop.us1.list-manage.com/track/click?u=1", "www.acmeshop.com", low},
+		{"a gateway", pass + from, "https://protect-us.mimecast.com/s/abc", "https://acmeshop.com/sale", low},
+		{"Amazon's tracker", pass + from, "https://abc.r.us-east-1.awstrack.me/L0/x", "acmerewards.com", low},
+		{"a tracker behind Safe Links", pass + from, "https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fu1.ct.sendgrid.net%2Fls%2Fclick", "acmeshop.com", low},
+
+		{"no DMARC result", from, "https://acmeshop.us1.list-manage.com/track/click?u=1", "www.acmeshop.com", high},
+		{"DMARC failed", strings.ReplaceAll(pass, "dmarc=pass", "dmarc=fail") + from, "https://acmeshop.us1.list-manage.com/track/click?u=1", "www.acmeshop.com", high},
+		{"an untrusted pass", strings.ReplaceAll(pass, "mx.example.com", "mx.evil.net") + from, "https://acmeshop.us1.list-manage.com/track/click?u=1", "www.acmeshop.com", high},
+		{"a listed brand in the text", pass + from, "https://acmeshop.us1.list-manage.com/track/click?u=1", "www.paypal.com", high},
+		{"a brand's lookalike in the text", pass + from, "https://acmeshop.us1.list-manage.com/track/click?u=1", "paypa1.com", high},
+		{"no tracker", pass + from, "https://evil.net/track/click?u=1", "www.acmeshop.com", high},
+		{"a tracker's name in another domain", pass + from, "https://list-manage.com.evil.net/track", "www.acmeshop.com", high},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := severityOf(t, linkTextMismatch{}, tt.headers, `<a href="`+tt.href+`">`+tt.text+`</a>`); got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestPunycodeSenderSite: a sender with an international domain links to its
 // own site, so once DMARC proves it is that sender the finding is only LOW
 // (#73), unless the domain, or a name below it, looks like a brand. It is

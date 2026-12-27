@@ -145,9 +145,11 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 			sites = append(sites, siteOf(targetHost))
 		}
 		// The last site is where the click lands: the destination when wrapped.
-		ownSite := senderSite != "" && sameDomain(sites[len(sites)-1], senderSite)
+		landing := sites[len(sites)-1]
+		ownSite := senderSite != "" && sameDomain(landing, senderSite)
+		tracked := senderSite != "" && clickTrackers[landing]
 		shown := l.Text
-		mismatch, brand := claimsOtherSite(l.Text, sites, ownSite)
+		mismatch, brand := claimsOtherSite(l.Text, sites, ownSite || tracked)
 		// A brand's own domain can be split across blocks (see gluedBrand),
 		// which also makes a LOW finding HIGH.
 		if !brand && gluedBrand(l.Glued, sites) {
@@ -169,13 +171,36 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 			Description: "Link text shows one site, but the link goes to a different one",
 			Evidence:    evidence,
 		}
-		if ownSite && !brand {
+		switch {
+		case brand:
+		case ownSite:
 			f.Severity = pb.Severity_SEVERITY_LOW
 			f.Description = "Link text shows another site, but the link goes to the sender's own DMARC-verified domain"
+		case tracked:
+			f.Severity = pb.Severity_SEVERITY_LOW
+			f.Description = "Link text shows another site, but the link goes through a mail service's click tracker and the sender is DMARC-verified"
 		}
 		out = append(out, f)
 	}
 	return out
+}
+
+// clickTrackers are the registered domains that common mail services and
+// link-checking gateways rewrite links to (#74). Where such a link leads can't
+// be read from it, so it only makes a proven sender's finding milder.
+var clickTrackers = map[string]bool{
+	"list-manage.com": true, "mandrillapp.com": true, // Mailchimp
+	"sendgrid.net": true,                       // Twilio SendGrid
+	"awstrack.me":  true,                       // Amazon SES
+	"sendibt2.com": true, "sendibt3.com": true, // Brevo
+	"rs6.net":     true,                                                                   // Constant Contact
+	"klclick.com": true, "klclick1.com": true, "klclick2.com": true, "klclick3.com": true, // Klaviyo
+	"cmail19.com": true, "cmail20.com": true, "createsend1.com": true, // Campaign Monitor
+	"hubspotlinks.com": true,                              // HubSpot
+	"exct.net":         true,                              // Salesforce
+	"mjt.lu":           true,                              // Mailjet
+	"mimecast.com":     true, "mimecastprotect.com": true, // Mimecast's link checks
+	"cudasvc.com": true, // Barracuda's link checks
 }
 
 // claimsOtherSite reports whether text names a site other than sites, and,
