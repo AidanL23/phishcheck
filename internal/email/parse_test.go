@@ -120,6 +120,124 @@ func TestParseKeepsQuotedLocalPart(t *testing.T) {
 	}
 }
 
+// TestParseSpaceInAngleBrackets: a space before ">" doesn't hide the address
+// (#68), and the error is still reported. One inside the address does: nothing
+// says which part is right.
+func TestParseSpaceInAngleBrackets(t *testing.T) {
+	for _, tt := range []struct{ name, in, wantName, wantAddress string }{
+		{"after", "PayPal <x@example.org >", "PayPal", "x@example.org"},
+		{"tab and no-break space", "PayPal <x@example.org\t\u00a0>", "PayPal", "x@example.org"},
+		{"encoded name", "=?utf-8?Q?Pay?= =?utf-8?Q?Pal?= <x@example.org >", "PayPal", "x@example.org"},
+		{"inside", "PayPal <x@customer example.org>", "PayPal", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := Parse([]byte("From: "+tt.in+"\r\nReply-To: "+tt.in+"\r\n\r\nbody\r\n"), Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.From.Name != tt.wantName || m.From.Address != tt.wantAddress {
+				t.Errorf("From = %q <%s>, want %q <%s>", m.From.Name, m.From.Address, tt.wantName, tt.wantAddress)
+			}
+			if len(m.ReplyTo) != 1 || m.ReplyTo[0].Address != tt.wantAddress {
+				t.Errorf("Reply-To = %+v, want one with address %q", m.ReplyTo, tt.wantAddress)
+			}
+			if len(m.ParseErrors) == 0 {
+				t.Error("no parse error recorded")
+			}
+		})
+	}
+}
+
+// TestParseUnbracketedAddress: a last word that is the only address, or one
+// after a "<" that nothing closes, is still read.
+func TestParseUnbracketedAddress(t *testing.T) {
+	for _, tt := range []struct{ in, wantName, wantAddress string }{
+		{"PayPal Support service@evil.net", "PayPal Support", "service@evil.net"},
+		{`"PayPal" service@evil.net`, "PayPal", "service@evil.net"},
+		{"PayPal <service@evil.net", "PayPal", "service@evil.net"},
+		// A quoted name can hold anything, also another address.
+		{`"PayPal <service@paypal.com>" x@evil.net`, "PayPal <service@paypal.com>", "x@evil.net"},
+		{`"PayPal <service@paypal.com>" <x@evil.net >`, "PayPal <service@paypal.com>", "x@evil.net"},
+		{`"A \" <service@paypal.com>" x@evil.net`, `A \" <service@paypal.com>`, "x@evil.net"},
+		{`PayPal" <x@evil.net >`, "PayPal", "x@evil.net"},
+		// With nothing usable outside the quotes, the address is in them.
+		{`"PayPal <service@evil.net>"`, "PayPal", "service@evil.net"},
+		{`PayPal" <x@evil.net>"`, "PayPal", "x@evil.net"},
+		{"PayPal (<service@paypal.com>) x@evil.net", "PayPal (<service@paypal.com>)", "x@evil.net"},
+		{`PayPal < "<x@evil.net>"`, "PayPal < ", "x@evil.net"},
+		{"PayPal Support\u00a0service@evil.net", "PayPal Support", "service@evil.net"},
+		{"PayPal Support\u3000service@evil.net", "PayPal Support", "service@evil.net"},
+		{"PayPal <service@evil.net>>", "PayPal", "service@evil.net"},
+		{"PayPal <service@evil.net> <", "PayPal", "service@evil.net"},
+	} {
+		m, err := Parse([]byte("From: "+tt.in+"\r\n\r\nbody\r\n"), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.From.Name != tt.wantName || m.From.Address != tt.wantAddress || len(m.ParseErrors) == 0 {
+			t.Errorf("%s: From = %q <%s>, errors %q; want %q <%s> and an error", tt.in, m.From.Name, m.From.Address, m.ParseErrors, tt.wantName, tt.wantAddress)
+		}
+	}
+}
+
+// TestParseBrokenReplyToList: one bad mailbox in a Reply-To list doesn't hide
+// the others, and is reported once.
+func TestParseBrokenReplyToList(t *testing.T) {
+	for _, tt := range []struct {
+		in   string
+		want []string
+	}{
+		{"<pay@evil.net >, <a@b.com>", []string{"pay@evil.net", "a@b.com"}},
+		{"<a@b.com>, Pay <pay@evil.net >, c@d.org", []string{"a@b.com", "pay@evil.net", "c@d.org"}},
+		{`"Smith, John" <pay@evil.net >, <a@b.com>`, []string{"pay@evil.net", "a@b.com"}},
+		{"pay@evil.net; a@b.com", []string{"pay@evil.net", "a@b.com"}},
+		{"<pay@evil.net> <a@b.com>", []string{"pay@evil.net", "a@b.com"}},
+		{`"Jane jane@old.com, Acme" <jane@b.com >`, []string{"jane@b.com"}},
+		{`"Jane, <jane@b.com >, <pay@evil.net>`, []string{"jane@b.com", "pay@evil.net"}},
+		{`"Pay <pay@evil.net>"`, []string{"pay@evil.net"}},
+		{"Jane (home, <jane@old.com>) <jane@b.com >", []string{"jane@b.com"}},
+		{"Jane (a (b, <jane@old.com>) c) <jane@b.com >, x@y.com (Pay, me)", []string{"jane@b.com", "x@y.com"}},
+		{"Jane :( <jane@b.com >, <pay@evil.net>", []string{"jane@b.com", "pay@evil.net"}},
+		{"nobody, <x y>", []string{""}},
+	} {
+		m, err := Parse([]byte("From: a@b.com\r\nReply-To: "+tt.in+"\r\n\r\nbody\r\n"), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, a := range m.ReplyTo {
+			got = append(got, a.Address)
+		}
+		if !slices.Equal(got, tt.want) || len(m.ParseErrors) != 1 {
+			t.Errorf("%s: got %q, errors %q; want %q and one error", tt.in, got, m.ParseErrors, tt.want)
+		}
+	}
+}
+
+// TestParseNameWithoutAddress: a From with no readable address still gives the
+// name a client shows. Text that may be the address itself is no name.
+func TestParseNameWithoutAddress(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{
+		{`"PayPal Support" <>`, "PayPal Support"},
+		{"=?utf-8?B?UGF5UGFs?= <s7673>", "PayPal"},
+		{"PayPal <a@b@c.com", "PayPal"},
+		// The encoded text holds the address, so it is more than a name.
+		{"=?utf-8?B?UGF5UGFsIDxzZXJ2aWNlQHBheXBhbC5jb20+?=", ""},
+		{"=?utf-8?Q?service=40paypal.com?=", ""},
+		{"a@x.com b@y.com", ""},
+		{"PayPal Support", "PayPal Support"},
+		{"service@paypal..com", ""},
+	} {
+		m, err := Parse([]byte("From: "+tt.in+"\r\n\r\nbody\r\n"), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.From.Name != tt.want || m.From.Address != "" {
+			t.Errorf("%s: From = %q <%s>, want %q and no address", tt.in, m.From.Name, m.From.Address, tt.want)
+		}
+	}
+}
+
 // enmime adds "Plain Text from HTML" to every HTML-only email; that is a
 // normal message, not a parse problem, so it must not reach ParseErrors.
 func TestParseSkipsPlainTextFromHTML(t *testing.T) {
@@ -236,6 +354,23 @@ func TestParseReplyToLimit(t *testing.T) {
 				t.Errorf("parse errors %q, want %q", m.ParseErrors, tt.dropped)
 			}
 		})
+	}
+}
+
+// From's own domain in its other spelling is no mismatch (#73), so it doesn't
+// use up the few places kept past maxReplyTo for one.
+func TestParseReplyToLimitOtherSpelling(t *testing.T) {
+	list := slices.Repeat([]string{"a@xn--bcher-kva.de"}, 51)
+	for i := range 5 {
+		list = append(list, fmt.Sprintf("b%d@xn--bcher-kva.de", i))
+	}
+	list = append(list, "pay@evil.net")
+	m, err := Parse([]byte("From: a@b\u00fccher.de\r\nReply-To: "+strings.Join(list, ", ")+"\r\n\r\nbody\r\n"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := m.ReplyTo[len(m.ReplyTo)-1].Address; last != "pay@evil.net" || len(m.ReplyTo) != maxReplyTo+1 {
+		t.Errorf("kept %d addresses ending in %s, want %d ending in pay@evil.net", len(m.ReplyTo), last, maxReplyTo+1)
 	}
 }
 

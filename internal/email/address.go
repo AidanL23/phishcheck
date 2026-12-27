@@ -9,6 +9,8 @@ import (
 	"net/textproto"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/net/html/charset"
 	"golang.org/x/net/idna"
@@ -107,7 +109,7 @@ func (l *replyToLimit) keep(address string) bool {
 	newFinding := func(fires bool, kept []string) bool {
 		return fires && len(kept) < perRule && !slices.Contains(kept, quoted)
 	}
-	mismatch := newFinding(rd != "" && l.fromRD != "" && rd != l.fromRD, l.mismatch)
+	mismatch := newFinding(rd != "" && l.fromRD != "" && dnsName(rd) != dnsName(l.fromRD), l.mismatch)
 	noTLD := newFinding(d != "" && !strings.Contains(d, ".") && !strings.HasPrefix(d, "["), l.noTLD)
 	newDNS := rd != "" && len(l.dns) <= dnsDomains && !slices.Contains(l.dns, dnsName(d))
 	if l.kept >= maxReplyTo && !mismatch && !noTLD && !newDNS {
@@ -150,11 +152,25 @@ func parseFrom(m *Message, field, raw string) *Address {
 func parseReplyTo(m *Message, raw string, lim *replyToLimit) []*Address {
 	list, err := addrParser.ParseList(raw)
 	if err != nil {
-		a := recoverAddress(m, "Reply-To", raw, err)
-		if !lim.keep(a.Address) {
-			return nil
+		// One bad mailbox must not hide the others, so each is read on its own.
+		start := 0
+		for i, c := range []byte(blankQuoted(raw) + ",") {
+			if c != ',' && c != ';' && c != '>' {
+				continue
+			}
+			if name, address, _ := recoverMailbox(raw[start:i]); address != "" {
+				list = append(list, &mail.Address{Name: name, Address: address})
+			}
+			start = min(i+1, len(raw))
 		}
-		return []*Address{a}
+		if len(list) == 0 {
+			a := recoverAddress(m, "Reply-To", raw, err)
+			if !lim.keep(a.Address) {
+				return nil
+			}
+			return []*Address{a}
+		}
+		m.addParseError("Reply-To: %v; recovered %d addresses from %s", err, len(list), clip(raw))
 	}
 	// Cleaned once and shared: every address keeps the whole header as Raw,
 	// and cleaning it per address took time and memory that grew with the
@@ -171,19 +187,116 @@ func parseReplyTo(m *Message, raw string, lim *replyToLimit) []*Address {
 }
 
 // recoverAddress salvages headers net/mail rejects, like the unquoted
-// `john@paypal.com <x@evil.net>` spoof, by keeping the final <...> if it
-// parses on its own. The error is recorded either way.
+// `john@paypal.com <x@evil.net>` spoof (see recoverMailbox). The error is
+// recorded either way.
 func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
-	lt, gt := strings.LastIndexByte(raw, '<'), strings.LastIndexByte(raw, '>')
-	if lt >= 0 && gt > lt {
-		if a, err := addrParser.Parse(raw[lt : gt+1]); err == nil {
-			a.Name = decodeName(strings.Trim(strings.TrimSpace(raw[:lt]), `"`))
-			m.addParseError("%s: %v; recovered <%s> from %s", field, parseErr, a.Address, clip(raw))
-			return newAddress(m, field, raw, a)
+	name, address, unread := recoverMailbox(raw)
+	if address == "" {
+		m.addParseError("%s: %v: %s", field, parseErr, clip(raw))
+		return &Address{Name: name, Unread: strings.ToValidUTF8(unread, "\uFFFD"), Raw: strings.ToValidUTF8(raw, "\uFFFD")}
+	}
+	m.addParseError("%s: %v; recovered <%s> from %s", field, parseErr, address, clip(raw))
+	return newAddress(m, field, raw, &mail.Address{Name: name, Address: address})
+}
+
+// recoverMailbox reads a mailbox net/mail rejects. The address is what the
+// last "<" opens, closed or not, or a last word that has the only "@", without
+// the spaces around it that some kits leave (#68). The name is the text
+// before it. When the text in <> is no address, the name is kept for the name
+// rules and that text returned as unread. With no "<", text that has an "@",
+// decoded or not, may be the address itself, so it is no name.
+//
+// What is in quotes or a comment is not the address, as `"PayPal <service@paypal.com>"
+// x@evil.net` is from evil.net, unless none can be read outside them.
+func recoverMailbox(raw string) (name, address, unread string) {
+	raw = strings.TrimRightFunc(raw, func(r rune) bool { return r == '<' || unicode.IsSpace(r) })
+	name, address, unread = readMailbox(raw, blankQuoted(raw))
+	if address == "" {
+		if n, a, _ := readMailbox(raw, raw); a != "" {
+			return n, a, ""
 		}
 	}
-	m.addParseError("%s: %v: %s", field, parseErr, clip(raw))
-	return &Address{Raw: strings.ToValidUTF8(raw, "\uFFFD")}
+	return name, address, unread
+}
+
+// readMailbox is recoverMailbox with the address looked for in text, which is
+// raw or raw with quotes and comments blanked.
+func readMailbox(raw, text string) (name, address, unread string) {
+	recoverName := func(phrase string) string {
+		return decodeName(strings.Trim(strings.TrimSpace(phrase), `"`))
+	}
+	var phrase, spec string
+	lt := strings.LastIndexByte(text, '<')
+	switch {
+	case lt >= 0:
+		phrase, spec = raw[:lt], raw[lt+1:]
+		if gt := strings.IndexByte(text[lt:], '>'); gt >= 0 {
+			spec = raw[lt+1 : lt+gt]
+		}
+	case strings.Count(text, "@") == 1:
+		text = strings.TrimRightFunc(text, unicode.IsSpace) // a comment after it
+		word := 0                                           // where the last word starts
+		if i := strings.LastIndexFunc(text, unicode.IsSpace); i >= 0 {
+			_, n := utf8.DecodeRuneInString(text[i:])
+			word = i + n
+		}
+		phrase, spec = raw[:word], raw[word:len(text)]
+	case !strings.Contains(text, "@"):
+		if name = recoverName(raw); strings.Contains(name, "@") {
+			name = ""
+		}
+		return name, "", ""
+	}
+	a, err := addrParser.Parse("<" + strings.TrimSpace(spec) + ">")
+	if err == nil {
+		return recoverName(phrase), a.Address, ""
+	}
+	if lt >= 0 {
+		return recoverName(phrase), "", spec
+	}
+	return "", "", ""
+}
+
+// blankQuoted returns s with each byte inside double quotes as "_" and each
+// (comment) as spaces, so an index in one is an index in the other. A quote or
+// parenthesis that nothing closes is plain text.
+func blankQuoted(s string) string {
+	b := []byte(s)
+	open := -1 // where the open quote is
+	for i := 0; i < len(b); i++ {
+		switch {
+		case s[i] == '"' && open < 0:
+			open = i
+		case s[i] == '"':
+			for j := open + 1; j < i; j++ {
+				b[j] = '_'
+			}
+			open = -1
+		case s[i] == '\\' && open >= 0:
+			i++ // the next character is quoted, even a quote
+		}
+	}
+	var parens []int      // where each open parenthesis is
+	var comments [][2]int // the outermost pairs so far
+	for i, c := range b {
+		switch {
+		case c == '(':
+			parens = append(parens, i)
+		case c == ')' && len(parens) > 0:
+			from := parens[len(parens)-1]
+			parens = parens[:len(parens)-1]
+			for len(comments) > 0 && comments[len(comments)-1][0] > from {
+				comments = comments[:len(comments)-1] // inside this one
+			}
+			comments = append(comments, [2]int{from, i})
+		}
+	}
+	for _, c := range comments {
+		for i := c[0]; i <= c[1]; i++ {
+			b[i] = ' '
+		}
+	}
+	return string(b)
 }
 
 // decodeName decodes the encoded-words in a name one at a time, as

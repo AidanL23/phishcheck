@@ -67,6 +67,32 @@ func TestLinkRules(t *testing.T) {
 		{"mismatch: filler as a gap", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "paypal.com\u3164Login"),
 			one(high, "text=\"paypal.com\u3164Login\" href=http://evil.net/x")},
 		{"mismatch: file name is not a domain", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "invoice.pdf"), nil},
+		// #72: these endings are also real top-level domains.
+		{"mismatch: backup.zip is a file", linkTextMismatch{}, anchor("https://acme.sharepoint.com/x", "acme.sharepoint.com", "Q3 Backup.ZIP"), nil},
+		{"mismatch: README.md is a file", linkTextMismatch{}, anchor("https://gitlab.com/x", "gitlab.com", "README.md"), nil},
+		{"mismatch: main.py is a file", linkTextMismatch{}, anchor("https://gitlab.com/x", "gitlab.com", "main.py, deploy.sh"), nil},
+		{"mismatch: URL on a .zip site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "https://evil.zip/login"),
+			one(high, `text="https://evil.zip/login" href=http://evil.net/x`)},
+		{"mismatch: path on a .zip site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "evil.zip/login"),
+			one(high, `text="evil.zip/login" href=http://evil.net/x`)},
+		{"mismatch: port on a .zip site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "evil.zip:8080"),
+			one(high, `text="evil.zip:8080" href=http://evil.net/x`)},
+		{"mismatch: a time and a file", linkTextMismatch{}, anchor("https://gitlab.com/x", "gitlab.com", "10:30 backup.zip: 3 files"), nil},
+		{"mismatch: www on a .zip site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "www.evil.zip"),
+			one(high, `text="www.evil.zip" href=http://evil.net/x`)},
+		{"mismatch: address on a .md site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "help@bank.md"),
+			one(high, `text="help@bank.md" href=http://evil.net/x`)},
+		{"mismatch: a file, then another site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "backup.zip from paypal.com"),
+			one(high, `text="backup.zip from paypal.com" href=http://evil.net/x`)},
+		{"brand: a real .zip host is still judged", urlBrandInUnrelatedDomain{}, link("https://paypal.login.zip/", "paypal.login.zip"),
+			one(medium, "paypal.login.zip (brand: paypal, registered domain: login.zip)")},
+		// #73: one domain, spelled two ways.
+		{"mismatch: Unicode text, xn-- link", linkTextMismatch{}, anchor("https://xn--bcher-kva.de/", "xn--bcher-kva.de", "www.b\u00fccher.de"), nil},
+		{"mismatch: xn-- text, Unicode link", linkTextMismatch{}, anchor("https://b\u00fccher.de/", "b\u00fccher.de", "xn--bcher-kva.de"), nil},
+		{"mismatch: Cyrillic lookalike text on the real site", linkTextMismatch{}, anchor("https://paypal.com/", "paypal.com", "p\u0430ypal.com"),
+			one(high, "text=\"p\u0430ypal.com\" href=https://paypal.com/")},
+		{"mismatch: real text on a Cyrillic lookalike", linkTextMismatch{}, anchor("https://xn--pypal-4ve.com/", "xn--pypal-4ve.com", "paypal.com"),
+			one(high, `text="paypal.com" href=https://xn--pypal-4ve.com/`)},
 		{"mismatch: upper-case domain", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "PAYPAL.COM"),
 			one(high, `text="PAYPAL.COM" href=http://evil.net/x`)},
 		// #50: a browser reads "3.9" as 3.0.0.9 in the address bar, but in text
@@ -301,6 +327,13 @@ func TestLinkTextSenderSite(t *testing.T) {
 			[]email.AuthResult{pass[0], {SPF: "pass", DKIM: "pass", Trusted: true}}, tracked("acmerewards.com"), low},
 		{"pass below a trusted dkim-only header", sender,
 			[]email.AuthResult{{SPF: "pass", DKIM: "pass", Trusted: true}, pass[0]}, tracked("acmerewards.com"), high},
+		// An encoded pass is no proof (#68), but takes nothing from a plain one.
+		{"encoded pass", sender,
+			[]email.AuthResult{{DMARC: "pass", DMARCFrom: "mail.acmeshop.com", Encoded: true, Trusted: true}}, tracked("acmerewards.com"), high},
+		{"encoded pass above a plain one", sender,
+			[]email.AuthResult{{DMARC: "pass", DMARCFrom: "mail.acmeshop.com", Encoded: true, Trusted: true}, pass[0]}, tracked("acmerewards.com"), high},
+		{"encoded pass below a plain one", sender,
+			[]email.AuthResult{pass[0], {DMARC: "pass", DMARCFrom: "mail.acmeshop.com", Encoded: true, Trusted: true}}, tracked("acmerewards.com"), low},
 		{"pass below an untrusted header", sender,
 			[]email.AuthResult{{AuthservID: "mx.evil.net", DMARC: "fail"}, pass[0]}, tracked("acmerewards.com"), low},
 		{"trusted dmarc=fail beside the pass", sender,
@@ -342,6 +375,46 @@ func TestLinkTextSenderSite(t *testing.T) {
 			// Only the severity changes: the evidence is the same either way.
 			if tc.link.Href == tracker && got[0].Evidence != evidence(tc.link.Text) {
 				t.Errorf("evidence %q, want %q", got[0].Evidence, evidence(tc.link.Text))
+			}
+		})
+	}
+}
+
+// TestPunycodeSenderSite: a sender with an international domain links to its
+// own site, so once DMARC proves it is that sender the finding is only LOW
+// (#73), unless the domain, or a name below it, looks like a brand. It is
+// never dropped: no list of lookalikes is complete.
+func TestPunycodeSenderSite(t *testing.T) {
+	pass := func(domain string) []email.AuthResult {
+		return []email.AuthResult{{DMARC: "pass", DMARCFrom: domain, Trusted: true}}
+	}
+	for _, tt := range []struct {
+		name, domain, host string
+		auth               []email.AuthResult
+		want               pb.Severity
+	}{
+		{"own site, DMARC pass", "xn--bcher-kva.de", "www.xn--bcher-kva.de", pass("xn--bcher-kva.de"), low},
+		{"own site in the other spelling", "b\u00fccher.de", "xn--bcher-kva.de", pass("xn--bcher-kva.de"), low},
+		{"own site, no pass", "xn--bcher-kva.de", "xn--bcher-kva.de", nil, medium},
+		{"another site", "xn--bcher-kva.de", "xn--mller-kva.de", pass("xn--bcher-kva.de"), medium},
+		{"brand lookalike below the own site", "evil.net", "xn--pypal-4ve.com.evil.net", pass("evil.net"), medium},
+		{"own site is a brand lookalike", "xn--pypal-4ve.com", "xn--pypal-4ve.com", pass("xn--pypal-4ve.com"), medium},
+		{"brand lookalike with a word added", "xn--pypal-secure-x9j.com", "xn--pypal-secure-x9j.com", pass("xn--pypal-secure-x9j.com"), medium},
+		{"brand with an accent and a word added", "p\u00e0ypal-secure.com", "p\u00e0ypal-secure.com", pass("p\u00e0ypal-secure.com"), medium},
+		{"brand run into a word", "p\u0430ypalsecure.com", "p\u0430ypalsecure.com", pass("p\u0430ypalsecure.com"), medium},
+		{"one ordinary name below", "xn--bcher-kva.de", "shop.xn--bcher-kva.de", pass("xn--bcher-kva.de"), low},
+		{"brand's domain below", "xn--bcher-kva.de", "paypal.com.xn--bcher-kva.de", pass("xn--bcher-kva.de"), medium},
+		{"imitated domain below", "xn--bcher-kva.de", "paypa1.com.xn--bcher-kva.de", pass("xn--bcher-kva.de"), medium},
+		{"brand below", "xn--bcher-kva.de", "paypal-login.xn--bcher-kva.de", pass("xn--bcher-kva.de"), medium},
+		{"imitated brand below", "xn--bcher-kva.de", "paypa1.xn--bcher-kva.de", pass("xn--bcher-kva.de"), medium},
+		{"brand run into a Cyrillic word", "\u0440\u0430\u0443\u0440\u0430l\u0431\u0435\u0437.com", "\u0440\u0430\u0443\u0440\u0430l\u0431\u0435\u0437.com", pass("\u0440\u0430\u0443\u0440\u0430l\u0431\u0435\u0437.com"), medium},
+		{"lookalike not in the table", "m\u0131crosoft-login.com", "m\u0131crosoft-login.com", pass("m\u0131crosoft-login.com"), low},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &email.Message{From: addr("", "a@"+tt.domain, tt.domain), AuthResults: tt.auth,
+				Links: []email.Link{{Href: "https://" + tt.host + "/", Host: tt.host, Source: email.SourceHTMLAnchor}}}
+			if got := check(urlPunycode{}, m); len(got) != 1 || got[0].Severity != tt.want {
+				t.Errorf("got %v, want one finding of severity %v", got, tt.want)
 			}
 		})
 	}

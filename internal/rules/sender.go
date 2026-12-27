@@ -31,7 +31,7 @@ func (r replyToMismatch) Check(_ context.Context, m *email.Message) []Finding {
 	// Every Reply-To, so a matching first address can't hide a second one.
 	for _, rt := range m.ReplyTo {
 		// Empty means unknown, and unknown is not evidence of a mismatch.
-		if rt.RegisteredDomain == "" || rt.RegisteredDomain == m.From.RegisteredDomain {
+		if rt.RegisteredDomain == "" || sameDomain(rt.RegisteredDomain, m.From.RegisteredDomain) {
 			continue
 		}
 		out = append(out, Finding{
@@ -53,6 +53,10 @@ func (displayNameEmbeddedAddress) ID() string { return "DISPLAY_NAME_EMBEDDED_AD
 // embeddedDomain finds "@domain" in a display name. \p{L} so a Unicode domain
 // like "@раураl.com" is caught too; the local part isn't needed.
 var embeddedDomain = regexp.MustCompile(`@((?:[\p{L}\p{N}-]+\.)+[\p{L}\p{N}-]+)`)
+
+// endingDomain is embeddedDomain at the end of a broken address, as in
+// "service@paypal.com.".
+var endingDomain = regexp.MustCompile(embeddedDomain.String() + `[\s.]*$`)
 
 func (r displayNameEmbeddedAddress) Check(_ context.Context, m *email.Message) []Finding {
 	// Only From: it's the name the reader sees. No real domain, nothing to compare.
@@ -97,7 +101,7 @@ func otherDomains(name, own string) []string {
 				claimed = match[1] // not a registrable domain; compare it as written
 			}
 			// Same domain is legitimate: Outlook sends "jane@x.com" <jane@x.com>.
-			if claimed != own && !gluedToOwn(match[1], own) {
+			if !sameDomain(claimed, own) && !gluedToOwn(match[1], own) {
 				out = append(out, match[1])
 			}
 		}
@@ -196,24 +200,34 @@ type displayNameBrandMismatch struct{}
 func (displayNameBrandMismatch) ID() string { return "DISPLAY_NAME_BRAND_MISMATCH" }
 
 func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []Finding {
-	// Address == "" means From failed to parse: there's no real sender to judge.
-	// An empty RegisteredDomain (e.g. an IP literal) still fires, since it
-	// can't be the brand's domain.
-	if m.From == nil || m.From.Address == "" {
+	// An empty RegisteredDomain (an IP literal, or no readable address) still
+	// fires, since it can't be the brand's domain.
+	if m.From == nil {
 		return nil
+	}
+	// Of an address that can't be read, the domain can still be plain, as in
+	// <service @paypal.com>. It counts only for the brand: that mail is broken,
+	// not an imitation. With two, which one is meant isn't clear.
+	unread := ""
+	if found := endingDomain.FindStringSubmatch(strings.ToLower(m.From.Unread)); found != nil && strings.Count(m.From.Unread, "@") == 1 {
+		unread, _ = email.RegisteredDomain(found[1]) // "" if it has none
 	}
 	var out []Finding
 	seen := map[string]bool{} // one finding per brand, however many readings name it
 	add := func(name string, found []Brand) {
 		for _, b := range found {
-			if seen[b.Name] || b.ownsDomain(m.From.RegisteredDomain) {
+			if seen[b.Name] || b.ownsDomain(m.From.RegisteredDomain) || unread != "" && b.ownsDomain(unread) {
 				continue
 			}
 			seen[b.Name] = true
+			description := "Display name names a well-known brand, but the address is not one of that brand's domains"
+			if m.From.Address == "" {
+				description = "Display name names a well-known brand, but no sender address could be read to confirm it"
+			}
 			out = append(out, Finding{
 				RuleID:      r.ID(),
 				Severity:    pb.Severity_SEVERITY_MEDIUM,
-				Description: "Display name names a well-known brand, but the address is not one of that brand's domains",
+				Description: description,
 				// Brand in the evidence: "PayPal via DocuSign" gives two findings,
 				// and dedupe would merge them if the evidence were the same.
 				Evidence: fmt.Sprintf("%s (brand: %s)", fromEvidence(name, m.From.Address), b.Name),
@@ -235,7 +249,7 @@ type displayNameObfuscated struct{}
 func (displayNameObfuscated) ID() string { return "DISPLAY_NAME_OBFUSCATED" }
 
 func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Finding {
-	if m.From == nil || m.From.Address == "" {
+	if m.From == nil {
 		return nil
 	}
 	name := shortened(m.From.Name)
@@ -251,7 +265,7 @@ func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Find
 		// %+q spells out the lookalikes too, which %q prints as they look.
 		// Address first, so clipping a long disguise doesn't cut it off.
 		// Cut: a disguised name can be 64 KB, and %+q spells it out longer.
-		Evidence: fmt.Sprintf("<%s> reads as %q, spelled %+q", clipAddress(m.From.Address), cut(plain), cut(name)),
+		Evidence: fmt.Sprintf("<%s> reads as %q, spelled %+q", shownAddress(m.From.Address), cut(plain), cut(name)),
 	}}
 }
 
@@ -333,7 +347,13 @@ func (r returnPathMismatch) Check(_ context.Context, m *email.Message) []Finding
 // sameDomain reports whether a and b are one domain, written in Unicode or
 // as punycode: bücher.de is xn--bcher-kva.de.
 func sameDomain(a, b string) bool {
-	return idnHost(a).ascii == idnHost(b).ascii
+	if a == b {
+		return true
+	}
+	// Two plain domains have one spelling each. Most are, and converting
+	// every word of a huge link text is slow.
+	plain := func(s string) bool { return isASCII(s) && !strings.Contains(s, "xn--") }
+	return !(plain(a) && plain(b)) && idnHost(a).ascii == idnHost(b).ascii
 }
 
 // fromEvidence shows a reading of From as `"Name" <address>`. %q escapes control and
@@ -343,5 +363,14 @@ func sameDomain(a, b string) bool {
 // hundreds of MB (#46). The cut also keeps the address and "(brand: ...)"
 // in the report, which analyze's 2 KB cut would drop after a long name.
 func fromEvidence(name, address string) string {
-	return fmt.Sprintf("%s <%s>", quoteClip(name), clipAddress(address))
+	return fmt.Sprintf("%s <%s>", quoteClip(name), shownAddress(address))
+}
+
+// shownAddress is a From address for evidence. PARSE_ERROR quotes the header
+// of one that can't be read.
+func shownAddress(address string) string {
+	if address == "" {
+		return "address unreadable"
+	}
+	return clipAddress(address)
 }

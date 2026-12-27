@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AidanL23/phishcheck/internal/email"
 )
@@ -155,6 +156,79 @@ func TestLinkCapTextRepeats(t *testing.T) {
 	want := []string{"http://example.com/", "http://example.net/bad"}
 	if got := m.URLs(); !slices.Equal(got, want) {
 		t.Errorf("URLs\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// TestTextProofpointV3IsFast: cut links that share one far end marker must not
+// each read up to it: this body took 13 times as long as one with no marker.
+func TestTextProofpointV3IsFast(t *testing.T) {
+	const cut = "https://urldefense.com/v3/__)"
+	for name, end := range map[string]string{
+		"no signature":      "__;" + strings.Repeat("a", 2100),
+		"space before it":   " " + strings.Repeat("b", 200) + "__;!!abc!sig$",
+		"signature, no end": "__;!" + strings.Repeat("a", 2100),
+	} {
+		block := strings.Repeat(cut, 60) + end + "\n"
+		parse := func(block string) time.Duration {
+			raw := "From: a@b.com\nContent-Type: text/plain\n\n" + strings.Repeat(block, 3<<20/len(block))
+			start := time.Now()
+			if _, err := email.Parse([]byte(raw), email.Options{}); err != nil {
+				t.Fatal(err)
+			}
+			return time.Since(start)
+		}
+		// Against the same body with no marker, so a slow machine is fine.
+		plain, marked := parse(strings.ReplaceAll(block, "__;", "xx;")), parse(block)
+		if marked > 5*plain {
+			t.Errorf("%s: took %v, and %v with no marker", name, marked, plain)
+		}
+	}
+}
+
+// TestTextProofpointV3: a v3 link in plain text runs to its end marker, past
+// characters that end any other link, so it can be decoded (#58).
+func TestTextProofpointV3(t *testing.T) {
+	const pp = "https://urldefense.com/v3/__"
+	far := pp + "https://evil.net/a(" + strings.Repeat("b)", 5000) + "__;!!abc!sig$"
+	for _, tt := range []struct {
+		name, body string
+		want       []string // every link found
+		host       string   // where the first one leads; "" if it can't be decoded
+	}{
+		{"parenthesis in the target", "See " + pp + "https://evil.net/a(b)*c__;Kw!!abc!sig$ now",
+			[]string{pp + "https://evil.net/a(b)*c__;Kw!!abc!sig$"}, "evil.net"},
+		{"bracket and quotes, .us, upper case", `HTTPS://URLDefense.us/v3/__https://evil.net/[a]'b"<c>__;!!abc!sig$.`,
+			[]string{`HTTPS://URLDefense.us/v3/__https://evil.net/[a]'b"<c>__;!!abc!sig$`}, "evil.net"},
+		{"in parentheses", "(" + pp + "https://evil.net/a(b)__;!!abc!sig$)",
+			[]string{pp + "https://evil.net/a(b)__;!!abc!sig$"}, "evil.net"},
+		{"nothing to skip", pp + "https://evil.net/a__;!!abc!sig$) x",
+			[]string{pp + "https://evil.net/a__;!!abc!sig$"}, "evil.net"},
+		// Cut where any other link is.
+		{"no end marker", pp + "https://evil.net/a(b)*c", []string{pp + "https://evil.net/a(b"}, ""},
+		{"end marker after a space", pp + "https://evil.net/a(b) c__;Kw!!abc!sig$", []string{pp + "https://evil.net/a(b"}, ""},
+		{"end marker with no signature", pp + "https://evil.net/a(b)__;Kw", []string{pp + "https://evil.net/a(b"}, ""},
+		{"end marker too far away", far, []string{pp + "https://evil.net/a(b"}, ""},
+		{"another site", "https://evil.net/v3/__a)b__;!!abc!sig$", []string{"https://evil.net/v3/__a"}, ""},
+		// The longer link must not hide one inside it.
+		{"another link before the end marker", pp + "https://a.com/x)https://evil.net/__;!!abc!sig$",
+			[]string{pp + "https://a.com/x)https://evil.net/__;!!abc!sig$", "https://evil.net/__;!!abc!sig$"}, "a.com"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := email.Parse([]byte("From: a@b.com\nContent-Type: text/plain\n\n"+tt.body+"\n"), email.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, l := range m.Links {
+				got = append(got, l.Href)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Fatalf("links = %q, want %q", got, tt.want)
+			}
+			if _, host, _ := email.Unwrap(got[0]); host != tt.host {
+				t.Errorf("leads to %q, want %q", host, tt.host)
+			}
+		})
 	}
 }
 

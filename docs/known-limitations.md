@@ -8,6 +8,7 @@ The README lists the limitations most likely to matter. This page has the rest: 
 
 - **A domain split across cells or blocks is missed unless it is a listed brand's own.** `www.irs.g</td><td>ov` and `185.220.</td><td>101.4` read as separate words, because `shipped.</div><div>UPS` and `Rated 3.</td><td>9 stars` must. For the brands PhishCheck lists, the text is also read with no gaps, so `payp</td><td>al.com` is caught. A `display:inline` style makes no difference.
 - **A word in the block before a split brand hides it.** `Visit</div><div>paypal</div><div>.com` reads as `Visitpaypal.com`. A split lookalike, such as `payp</td><td>a1.com`, is judged as `a1.com`, so on a verified sender's own link it is Low instead of High. An attacker gains little from any of these splits: a button that says "Log in" names no site, so there is nothing to compare.
+- **A site that looks like a file name is missed in link text.** `bank.md` or `evil.zip` reads as a file, because people share `README.md` and `backup.zip` all the time. The endings are `.zip`, `.mov`, `.cab`, `.md`, `.py`, `.sh` and `.tf`. With a `www.`, a path, a port, an `@` or `https://` it is compared, and the link's real host always is. The other way round, a file whose name has a second dot (`v1.2.zip`) or an ending like `.pl` or `.rs` still reads as a site.
 - **Short IP forms are missed in link text.** A browser opens `185.220.26132`, `185.14448788` or `3118230036` as an IP address. In text, only the four-part form counts, because the others read as numbers (`3.14159`, `1.234.567`). As a link's real host, every form is caught.
 
 ### Links that aren't compared
@@ -26,6 +27,8 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - A brand split by one of the five byte values Windows-1252 leaves unassigned, such as `Pay` and `Pal` around U+0081, isn't caught.
 - A name with broken encoding is read one way only. Mail programs differ: base64 without its padding can show as `DHLto` in one and `DHL` in another, or join two words that PhishCheck keeps apart.
 - An address on a made-up TLD that starts with the sender's own domain isn't reported: `ceo@acme.corp` in the name of a sender at `acme.co`. It looks the same as `jane@x.com` with the next word stuck to it.
+- An address that can't be read, such as one with a space in the middle (`x@customer support.example.com`), gets only the checks on the sender's name. If it seems to end in the named brand's own domain, as in `PayPal <x y@paypal.com>`, the brand check stays quiet too, because the brand's own mail can be broken that way.
+- `URL_PUNYCODE` is only Low (5 points) for a verified sender whose own domain imitates a brand with a letter outside the lookalike table, such as the dotless `ı` in `mıcrosoft-login.com`.
 - Swaps between Latin letters, such as `lNC` with a small L, aren't caught.
 - A sender with no TLD gets only `SENDER_DOMAIN_NO_TLD` (Low), which alone still scores `CLEAN`.
 

@@ -169,7 +169,7 @@ Companies often send from a subdomain with no records of its own, such as `news.
 | `URL_IP_HOST` | High | The link goes to an IP address, in any form a browser accepts |
 | `URL_BRAND_IN_UNRELATED_DOMAIN` | Medium | A brand's name is in the host, but the domain isn't the brand's |
 | `URL_CREDENTIALS_IN_URL` | Medium | There is a username before `@`, as in `https://paypal.com@evil.example` |
-| `URL_PUNYCODE` | Medium | The host uses international characters |
+| `URL_PUNYCODE` | Medium or Low | The host uses international characters. Low on the sender's own domain when DMARC passed for it, unless it looks like a listed brand |
 | `URL_SHORTENER` | Low | The link goes through one of 10 URL shorteners |
 
 - **`LINK_TEXT_MISMATCH` is Low** when the link goes to the sender's own domain, your trusted server says DMARC passed for it, and the text names no listed brand. Marketing mail does this with its click trackers.

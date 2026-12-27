@@ -70,6 +70,16 @@ func TestRuleEdgeCases(t *testing.T) {
 				addr("", "pay@evil.net", "evil.net"),
 				addr("", "jane@example.com", "example.com"),
 			}}, 1, "pay@evil.net"},
+		{"reply-to: the same domain as xn--", replyToMismatch{},
+			&email.Message{From: addr("", "a@b\u00fccher.de", "b\u00fccher.de"), ReplyTo: []*email.Address{
+				addr("", "a@xn--bcher-kva.de", "xn--bcher-kva.de"),
+			}}, 0, ""},
+		{"name: own address as Unicode", displayNameEmbeddedAddress{},
+			&email.Message{From: addr("info@b\u00fccher.de", "info@xn--bcher-kva.de", "xn--bcher-kva.de")}, 0, ""},
+		{"name: own address as xn--", displayNameEmbeddedAddress{},
+			&email.Message{From: addr("info@xn--bcher-kva.de", "info@b\u00fccher.de", "b\u00fccher.de")}, 0, ""},
+		{"name: Cyrillic lookalike of the sender", displayNameEmbeddedAddress{},
+			&email.Message{From: addr("info@p\u0430ypal.com", "info@paypal.com", "paypal.com")}, 1, ""},
 		// Unknown is not evidence of a mismatch.
 		{"reply-to: empty RegisteredDomain", replyToMismatch{},
 			&email.Message{From: from, ReplyTo: []*email.Address{
