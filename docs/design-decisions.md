@@ -35,7 +35,7 @@ Both fixes trust whoever owns the sending domain, and an attacker can own one to
 
 **Small signals.** The rest of the missed phishing has no single cause, so I added several signals and compared each with the version before it:
 - **A sender with no usable address** was by far the biggest: about 9% of the phishing set. It is worth 20 points only with a link that leaves the reader's company, because copiers and servers send from names like `scan@mfp-2floor` too.
-- **No recipient, a bank's name on Gmail, more brands and big sums of money** are worth 10 each, so none is enough alone.
+- **No recipient, a bank's name on Gmail, more brands and big sums of money** are worth 10 each, so none is enough alone. A listed brand on a free mailbox is two of them, and reaches 20 on purpose: Nubank or Ledger doesn't write from Gmail.
 - **Pressure wording** is worth 5. I checked the phrases on about 10,800 honest emails from two old public collections (Enron and SpamAssassin, around 2001). It fires on 5 of them. The word "million" was in 3% of that mail, so a sum counts only next to a word such as "inheritance".
 
 Simulated mail (written by AI, not real) showed that a small club often has both a weak SPF setup and a Bcc list, so those count once.

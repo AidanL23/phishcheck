@@ -26,7 +26,7 @@ func TestEverydayBrandWords(t *testing.T) {
 		{"ledger with a capital I", "From: =?utf-8?Q?=D3=80edger?= <a@evil.net>", "Open Ledger Live", medium},
 		{"mcafee", "From: McAfee <a@evil.net>", "Your antivirus has expired", medium},
 		{"mcafee support", "From: McAfee Support <a@evil.net>", "Hello", medium},
-		{"a person called McAfee", "From: Sue McAfee <sue.mcafee@acme.com>", "Lunch?", none},
+		{"a person called McAfee", "From: Sue McAfee <sue.mcafee@acme.com>", "Lunch? This email has been scanned for viruses. Your subscription to our news has expired.", none},
 
 		{"an accounting app", "From: Ledger <a@acme-books.com>", "Your general ledger is ready. Two accounts don't balance.", none},
 		{"an accounting team", "From: General Ledger <gl@acme.com>", "Please post your journal entries.", none},
@@ -43,14 +43,14 @@ func TestEverydayBrandWords(t *testing.T) {
 
 // TestHonestNeighborOfBrand: finance.com is one letter from binance.com.
 func TestHonestNeighborOfBrand(t *testing.T) {
-	for host, want := range map[string]int{"www.finance.com": 0, "blnance.com": 1, "tipple.com": 0, "ripples.com": 0} {
+	for host, want := range map[string]int{"www.finance.com": 0, "blnance.com": 1, "tipple.com": 0, "ripples.com": 0, "walmart.cn": 0} {
 		m := &email.Message{Links: []email.Link{{Href: "https://" + host + "/", Host: host, Source: email.SourceHTMLAnchor}}}
 		if got := check(urlLookalikeDomain{}, m); len(got) != want {
 			t.Errorf("%s: got %+v, want %d findings", host, got, want)
 		}
 	}
 	// Nor is every site with the word "ripple" in it Ripple's.
-	for host, want := range map[string]int{"www.ripple-yoga.com": 0, "ripple.com.evil.net": 1, "ledger-verify.com": 1} {
+	for host, want := range map[string]int{"www.ripple-yoga.com": 0, "ripple.com.evil.net": 1, "ledger-verify.com": 1, "www.aok-bv.de": 0} {
 		m := &email.Message{Links: []email.Link{{Href: "https://" + host + "/", Host: host, Source: email.SourceHTMLAnchor}}}
 		if got := check(urlBrandInUnrelatedDomain{}, m); len(got) != want {
 			t.Errorf("%s: got %+v, want %d findings", host, got, want)
@@ -103,6 +103,8 @@ func TestMoneyOffer(t *testing.T) {
 		fires      bool
 	}{
 		{"a sum in words", "You are the beneficiary of 9.5 million euros.", true},
+		{"a sign after the sum", "Eine Erbschaft von 2.500.000 \u20ac", true},
+		{"a sum with no separators", "An inheritance of $5000000", true},
 		{"a sum in digits", "My late husband left $10,500,000.00 in a bank.", true},
 		{"a European sum", "Als Beg\u00fcnstigter erhalten Sie 2.500.000,00 Euro.", true},
 		{"a short sum", "A donation of US$5M was made in your name.", true},
@@ -110,6 +112,9 @@ func TestMoneyOffer(t *testing.T) {
 		{"three such words and no sum", "I am a widow and want to donate the inheritance.", true},
 		{"with a mailto link", `My late husband left 5 million dollars. <a href="mailto:x@evil.net">Write to me</a>`, true},
 
+		{"an account number before a small sum", "Please donate to account 12345678, \u00a320 a month.", false},
+		{"an account number right before a small sum", "Please donate to account 12345678 \u00a320 a month.", false},
+		{"a length before a small sum", "We donated 10 m, 25 euros", false},
 		{"a list of small sums", "Donate to our spring appeal: $25, 100, 250 or 500.", false},
 		{"a column of small sums", "Donate: $25<br>100<br>250/500/750", false},
 		{"one word in several forms", "Thank you for your donation. When you donate, our charity can do more with what was donated.", false},
@@ -176,6 +181,8 @@ func TestFreeMailboxOrganization(t *testing.T) {
 		{"=?utf-8?Q?Notifica=C3=A7=C3=A3o?= <dsa858147@outlook.com>", true},
 		{"P=?utf-8?Q?=D0=B0?=yPal <x1970@gmail.com>", true},
 		{"[Pontos - 63600497739178] <johnny2g6cr@gmail.com>", true},
+		{"Ledger Live <x77@live.com>", true}, // "live" is no sign of the provider
+		{"123456789 <123456789@qq.com>", false},
 
 		{"Xfinity Billing <online.communications@alerts.comcast.net>", false},
 		{"Vodafone Customer Care <noreply@vodafone.de>", false},

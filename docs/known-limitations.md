@@ -31,8 +31,9 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - `URL_PUNYCODE` is only Low (5 points) for a verified sender whose own domain imitates a brand with a letter outside the lookalike table, such as the dotless `ı` in `mıcrosoft-login.com`.
 - Swaps between Latin letters, such as `lNC` with a small L, aren't caught.
 - A sender with no TLD gets only a Low `SENDER_DOMAIN_NO_TLD` when the mail has no link, or links only to an IP address or to the domain of every recipient shown. The sender writes To and Cc, so naming only an address on the link's own site has that effect.
-- An unreadable From that starts with `/O=` is taken for a colleague's Exchange address, as Outlook saves it, and gets no `SENDER_ADDRESS_UNREADABLE`.
-- `FREE_MAILBOX_ORGANIZATION` stays quiet when a word of the name is in the address, as in `PayPal Support <paypal.help22@gmail.com>`. That is how small businesses pick theirs. The brand still gives 10 points. It also stays quiet for a name that has the provider's own in it, such as `Vodafone Billing` at vodafone.de, because providers send bills from there.
+- An address that starts with `/O=` is taken for a colleague's Exchange address, as Outlook saves it. In From it gives no `SENDER_ADDRESS_UNREADABLE`, and in To it counts as the reader's own company.
+- A link rewritten by Mimecast or Barracuda isn't counted as leading outside the company, because its target can't be read.
+- `FREE_MAILBOX_ORGANIZATION` stays quiet when a word of the name is in the address, as in `PayPal Support <paypal.help22@gmail.com>`. That is how small businesses pick theirs. The brand still gives 10 points. It also stays quiet for an internet provider's name on its own domain, such as `Vodafone Billing` at vodafone.de, because providers send bills from there.
 - A sender who owns a domain with a DMARC pass can address the mail only to a made-up colleague there, with the victim in Bcc, and gets 5 points instead of 20 from `SENDER_DOMAIN_UNRELATED`.
 - A link to any site with "ripple" in its name, or one letter from ripple.com, isn't compared with Ripple's, because too many honest sites have such names.
 
@@ -62,7 +63,8 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - **Internal mail from a company's role mailbox**, such as `IT Helpdesk <it@contoso.com>` with a logo and a link to a form, gets `SENDER_DOMAIN_UNRELATED` (20 points) if it never names the company and no DMARC pass proves the sender. With a pass it gets 5. Microsoft 365 usually writes `dmarc=none` for mail inside one organization, so there it still gets 20.
 - **An office machine that links to a public site**, such as a copier sending as `scan@mfp-2floor` with the maker's website in its footer, gets `SENDER_DOMAIN_NO_TLD` (20 points).
 - **A club or school that writes in Bcc** gets `RECIPIENT_NOT_SHOWN` (10 points). One more finding, such as a Reply-To on another domain, makes it `SUSPICIOUS`.
-- **A listed brand's country site or partner that isn't in the list**, such as Lidl in a small country, gets `DISPLAY_NAME_BRAND_MISMATCH` (10 points).
+- **A listed brand's country site, regional club or partner that isn't in the list**, such as Lidl in a small country or a site like `adac-example.de`, gets `DISPLAY_NAME_BRAND_MISMATCH` (10 points), and 10 more if its links have the brand as a word in the domain.
+- **A small business with a listed brand's name in its own**, writing from a free mailbox whose address doesn't have the name, such as `Amazon River Tours <bookings22@gmail.com>`, gets 20 points.
 - **A crypto newsletter called "Ledger" or "Ripple"** that writes about hardware wallets or XRP gets the same 10 points.
 - **Honest sender names in Cyrillic or Greek are barely tested.** None of the 166 legitimate emails used for tuning has one, so false alarms on them are checked only with made-up names. 52 of the phishing emails do.
 - **A server that writes its DMARC result in a lower header of its own**, below another under the same ID (OpenDMARC under OpenDKIM), gets no DMARC pass. Its findings stay as they would without one.

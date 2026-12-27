@@ -69,11 +69,19 @@ func plainWords(s string) string {
 				continue // of another alphabet: dropped, but no gap
 			}
 			end()
+			if sign := currencySigns[r]; sign != "" {
+				// "Account 12345678, £20" is two numbers.
+				if apart && endsInDigit(out) {
+					out = append(out, ", "...)
+				}
+				if !bytes.HasSuffix(out, []byte(" "+sign+" ")) {
+					out = append(append(out, sign...), ' ')
+				}
+				apart, separators = false, 0
+				continue
+			}
 			separators++
 			apart = apart || separators > 1 || !strings.ContainsRune(" .,'\u00a0\u202f\u2019", r)
-			if sign := currencySigns[r]; sign != "" && !bytes.HasSuffix(out, []byte(" "+sign+" ")) {
-				out = append(append(out, sign...), ' ')
-			}
 			continue
 		}
 		kind := letter
@@ -83,7 +91,7 @@ func plainWords(s string) string {
 		if last != kind {
 			end() // "5M" and "24h" are two words
 		}
-		if kind == digit && apart && len(out) > 1 && out[len(out)-2] >= '0' && out[len(out)-2] <= '9' {
+		if kind == digit && apart && endsInDigit(out) {
 			out = append(out, ", "...)
 		}
 		apart, separators = false, 0
@@ -92,6 +100,11 @@ func plainWords(s string) string {
 	}
 	end()
 	return string(out)
+}
+
+// endsInDigit reports whether the last word plainWords wrote is a number.
+func endsInDigit(out []byte) bool {
+	return len(out) > 1 && out[len(out)-1] == ' ' && out[len(out)-2] >= '0' && out[len(out)-2] <= '9'
 }
 
 // phrases finds many phrases in one pass: the first word of each leads to the
@@ -422,9 +435,11 @@ func (s *sum) read(word string) {
 			s.digits = len(word)
 			s.million = false
 		}
-		s.million = s.million || s.digits >= 7
+		// Seven digits in one run are as likely an account number, unless a
+		// currency comes before them.
+		s.million = s.million || s.digits >= 7 && (len(word) < 7 || s.currency)
 	case s.digits > 0 && millions[word]:
-		s.million = true
+		s.million, s.digits = true, 0 // the next number is another one
 	case currencies[word]:
 		s.fortune = s.fortune || s.million
 		*s = sum{fortune: s.fortune, currency: true}

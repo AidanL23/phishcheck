@@ -51,6 +51,9 @@ func TestSenderWithoutDomain(t *testing.T) {
 		{"a page in an S3 bucket", "From: Visa <x@promo7017>" + to, `<a href="https://s3.amazonaws.com/bkt/login.html">Open</a>`, high, none},
 		{"a page at the reader's own free provider", "From: Visa <x@promo7017>\r\nTo: bob@free.fr", `<a href="http://login-visa.free.fr/">Open</a>`, high, none},
 		{"two plain addresses", "From: ann@acme.com, bob@acme.com\r\nSender: ann@acme.com" + to, link, none, none},
+		{"two plain addresses, the last a trusted one", "From: x@evil.net, service@paypal.com" + to, link, none, high},
+		{"no From header", "To: bob@contoso.com", link, none, high},
+		{"no From header and no link", "To: bob@contoso.com", "hi", none, none},
 
 		// Office machines have no real domain either.
 		{"a copier's scan", "From: Scanner <scan@mfp-2floor>" + to, "2 pages", low, none},
@@ -58,6 +61,8 @@ func TestSenderWithoutDomain(t *testing.T) {
 		{"a server's alert with a bare host", "From: root <root@backup1>" + to, `<a href="http://backup1/jobs/42">Job</a>`, low, none},
 		{"a server's alert with an IP address", "From: root <root@backup1>" + to, `<a href="http://192.168.1.5/">Job</a>`, low, none},
 		{"a server's alert with a link to the reader's company", "From: root <root@backup1>" + to, `<a href="https://grafana.contoso.com/d/1">Graph</a>`, low, none},
+		{"a server's alert to an Exchange address", "From: root <root@backup1>\r\nTo: Ann </O=CONTOSO/OU=X/CN=ANN>", `<a href="https://grafana.contoso.com/d/1">Graph</a>`, low, none},
+		{"a server's alert with a link a gateway rewrote", "From: root <root@backup1>" + to, `<a href="https://protect-us.mimecast.com/s/abc">Graph</a>`, low, none},
 		{"only an image", "From: Visa <x@promo7017>" + to, `<img src="https://evil.net/a.png">`, low, none},
 		{"an unreadable sender with no link", "From: Mail Delivery System", "Undeliverable", none, none},
 		// Outlook writes a colleague's address this way in a saved mail.
@@ -97,6 +102,8 @@ func TestNoRecipient(t *testing.T) {
 		{"only Cc", "From: a@acme.com\r\nTo: undisclosed-recipients:;\r\nCc: bob@example.com", none},
 		{"a group", "From: a@acme.com\r\nTo: Friends: bob@example.com, ann@example.com;", none},
 		{"a broken list", "From: a@acme.com\r\nTo: Bob bob@example.com <<", none},
+		{"only a quoted address", "From: a@acme.com\r\nTo: \"b@x.com\"", none},
+		{"a local user", "From: a@acme.com\r\nTo: root", none},
 		{"an Exchange address", "From: a@acme.com\r\nTo: Ann Bell </O=CONTOSO/OU=EXCHANGE/CN=RECIPIENTS/CN=ABELL>", none},
 		{"an encoded address", "From: a@acme.com\r\nTo: =?utf-8?B?" + "Ym9iQGV4YW1wbGUuY29t" + "?=", none},
 	} {
@@ -121,6 +128,7 @@ func TestInternalMail(t *testing.T) {
 	}{
 		{"to a colleague", pass + from + "To: bob@contoso.com", low},
 		{"to a colleague on a subdomain", pass + from + "To: Bob <Bob@UK.Contoso.com>", low},
+		{"to a colleague's Exchange address", pass + from + "To: Ann </O=CONTOSO/OU=X/CN=ANN>", low},
 		{"to two colleagues", pass + from + "To: ann@contoso.com\r\nCc: bob@contoso.com", low},
 		// The sender could add a made-up colleague to any mail.
 		{"to a colleague and someone else", pass + from + "To: ann@example.net\r\nCc: bob@contoso.com", high},

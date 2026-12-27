@@ -30,6 +30,15 @@ var organizationWords = func() map[string]bool {
 	return out
 }()
 
+// billingProviders are the internet providers in mailboxProviders that write to
+// their customers from the same domain, by its name. The others are left out,
+// as "live", "mail" and "web" are ordinary words.
+var billingProviders = map[string]bool{
+	"vodafone": true, "comcast": true, "verizon": true, "att": true, "cox": true, "charter": true, "sky": true,
+	"virginmedia": true, "talktalk": true, "shaw": true, "rogers": true, "telus": true, "bigpond": true, "orange": true,
+	"sfr": true, "telenet": true, "ziggo": true, "tiscali": true,
+}
+
 func (r freeMailboxOrganization) Check(_ context.Context, m *email.Message) []Finding {
 	// Providers send their own bills from these domains too, often from a
 	// subdomain, where no one else has a mailbox.
@@ -43,12 +52,13 @@ func (r freeMailboxOrganization) Check(_ context.Context, m *email.Message) []Fi
 	words := nameWords(name) + disguisedWords(name)
 	claims := len(brandsIn(words)) > 0 || len(brandsByWord(m, words)) > 0
 	for _, p := range readName(foldLookalikes(noHidden(name)), false).parts {
-		number := len(p) >= 5 && !strings.ContainsFunc(p, func(r rune) bool { return !unicode.IsDigit(r) })
 		switch {
-		case organizationWords[p] || number:
+		case organizationWords[p]:
 			claims = true
-		case p == provider || len(p) >= 3 && !roleWords[p] && strings.Contains(local, p):
+		case p == provider && billingProviders[p] || len(p) >= 3 && !roleWords[p] && strings.Contains(local, p):
 			return nil
+		case len(p) >= 5 && !strings.ContainsFunc(p, func(r rune) bool { return !unicode.IsDigit(r) }):
+			claims = true
 		}
 	}
 	if !claims {

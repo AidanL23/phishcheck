@@ -102,10 +102,10 @@ var brands = []Brand{
 		"lidl.hr", "lidl.si", "lidl.rs", "lidl.lt", "lidl.lv", "lidl.ee", "lidl-hellas.gr",
 	}},
 	{Name: "adac", Phrases: []string{"adac"}, Domains: []string{"adac.de"}},
-	{Name: "aok", Phrases: []string{"aok"}, Domains: []string{"aok.de"}},
+	{Name: "aok", Phrases: []string{"aok"}, Domains: []string{"aok.de", "aok-bv.de"}},
 	// Also a surname.
 	{Name: "mcafee", Phrases: []string{"mcafee support", "mcafee security", "mcafee antivirus", "mcafee total", "mcafee protection", "mcafee team", "mcafee payment", "mcafee renewal"},
-		Word: "mcafee", Beside: []string{"antivirus", "anti virus", "virus", "viruses", "viren", "malware", "subscription", "protection", "schutz", "renew", "renewal", "expired", "abgelaufen", "total protection"},
+		Word: "mcafee", Beside: []string{"antivirus", "anti virus", "virus protection", "antivirenschutz", "virenschutz", "total protection", "your pc", "your device", "your devices", "mcafee subscription", "mcafee account", "mcafee plan", "mcafee abonnement"},
 		Domains: []string{"mcafee.com"}},
 	{Name: "costco", Phrases: []string{"costco"}, Domains: []string{"costco.com", "costco.ca", "costco.co.uk", "costcotravel.com"}},
 	{Name: "walmart", Phrases: []string{"walmart"}, Domains: []string{"walmart.com", "walmart.ca", "walmart.com.mx"}},

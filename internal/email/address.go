@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/mail"
 	"net/textproto"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -82,8 +83,10 @@ func parseRecipients(m *Message, h textproto.MIMEHeader) {
 }
 
 // recipientsIn yields the addresses in one To or Cc value. In one net/mail
-// rejects, or a very long one, it takes any word with an "@" outside quotes, or
-// one that starts as an Exchange address does, so a broken list still shows them.
+// rejects, or a very long one, it takes any word with an "@", or one that
+// starts as an Exchange address does, so a broken list still shows them. Text
+// in quotes is a name, unless there is nothing else. A lone word is a user of
+// the sending machine, as in "To: root".
 func recipientsIn(raw string) iter.Seq[string] {
 	const maxParsed = 64 << 10 // net/mail is slow on megabytes
 	return func(yield func(string) bool) {
@@ -97,20 +100,49 @@ func recipientsIn(raw string) iter.Seq[string] {
 				return
 			}
 		}
-		text := strings.NewReplacer(" @", "@", "@ ", "@").Replace(blankQuoted(decodeName(raw)))
+		decoded := decodeName(raw)
+		found := false
+		for a := range addressWords(blankQuoted(decoded)) {
+			found = true
+			if !yield(a) {
+				return
+			}
+		}
+		if found || strings.Contains(decoded, "<") {
+			return
+		}
+		if localUser.MatchString(decoded) {
+			yield(strings.TrimSpace(decoded))
+			return
+		}
+		for a := range addressWords(decoded) {
+			if !yield(a) {
+				return
+			}
+		}
+	}
+}
+
+var localUser = regexp.MustCompile(`^\s*[a-z][a-z0-9._-]*\s*$`)
+
+// addressWords yields each word of s that is an address, or starts one of
+// Exchange's.
+func addressWords(s string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		text := strings.NewReplacer(" @", "@", "@ ", "@").Replace(s)
 		separator := func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`<>()",;:`, r) }
 		for word := range strings.FieldsFuncSeq(text, separator) {
 			local, domain, _ := strings.Cut(word, "@")
 			domain, _, _ = strings.Cut(domain, "@")
 			switch {
 			case IsExchangeAddress(word):
-				if !yield(word) {
-					return
-				}
 			case local != "" && domain != "":
-				if !yield(local + "@" + domain) {
-					return
-				}
+				word = local + "@" + domain
+			default:
+				continue
+			}
+			if !yield(word) {
+				return
 			}
 		}
 	}
@@ -257,8 +289,10 @@ func parseReplyTo(m *Message, raw string, lim *replyToLimit) []*Address {
 func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
 	name, address, unread := recoverMailbox(raw)
 	if address == "" {
-		// From may list several authors: "ann@acme.com, bob@acme.com".
-		if list, err := addrParser.ParseList(raw); err == nil && len(list) > 1 {
+		// From may list several authors: "ann@acme.com, bob@acme.com". On
+		// different domains it stays unreadable, or a trusted one could be
+		// added last.
+		if list, err := addrParser.ParseList(raw); err == nil && len(list) > 1 && oneDomain(list) {
 			last := list[len(list)-1] // the one recoverMailbox would take
 			m.addParseError("%s: %d addresses, using the last, <%s>", field, len(list), last.Address)
 			return newAddress(m, field, raw, last)
@@ -268,6 +302,15 @@ func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
 	}
 	m.addParseError("%s: %v; recovered <%s> from %s", field, parseErr, address, clip(raw))
 	return newAddress(m, field, raw, &mail.Address{Name: name, Address: address})
+}
+
+// oneDomain reports whether every address is on one registered domain.
+func oneDomain(list []*mail.Address) bool {
+	first, err := RegisteredDomain(addressDomain(list[0].Address))
+	return err == nil && !slices.ContainsFunc(list, func(a *mail.Address) bool {
+		rd, _ := RegisteredDomain(addressDomain(a.Address))
+		return rd != first
+	})
 }
 
 // recoverMailbox reads a mailbox net/mail rejects. The address is what the

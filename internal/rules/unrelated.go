@@ -42,8 +42,8 @@ func (r senderDomainUnrelated) Check(_ context.Context, m *email.Message) []Find
 	}
 	local, _, _ := strings.Cut(m.From.Address, "@")
 	local, _, _ = strings.Cut(local, "+")
-	branded := len(brandsInName(shown)) > 0 // "Ledger Live" is no person
-	oneWord := false                        // the address has one word of the name
+	branded := len(brandsInName(shown)) > 0 || len(brandsByWord(m, nameWords(shown))) > 0 // "Ledger Live" is no person
+	oneWord := false                                                                      // the address has one word of the name
 	for _, n := range name {
 		if n.fits(label) || !branded && n.isPerson(local) {
 			return nil

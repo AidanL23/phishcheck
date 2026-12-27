@@ -37,7 +37,7 @@ func internalMail(m *email.Message) bool {
 	}
 	colleague := false
 	for _, to := range m.Recipients {
-		if !onDomain(to, m.From.RegisteredDomain) {
+		if !atCompany(to, m.From.RegisteredDomain) {
 			return false
 		}
 		colleague = colleague || !strings.EqualFold(to, m.From.Address)

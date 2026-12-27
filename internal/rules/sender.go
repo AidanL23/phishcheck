@@ -315,14 +315,21 @@ type senderUnreadable struct{}
 func (senderUnreadable) ID() string { return "SENDER_ADDRESS_UNREADABLE" }
 
 func (r senderUnreadable) Check(_ context.Context, m *email.Message) []Finding {
-	if m.From == nil || m.From.Address != "" || email.IsExchangeAddress(m.From.Unread) || !linksOutside(m) {
+	evidence := "no From header"
+	if m.From != nil {
+		if m.From.Address != "" || email.IsExchangeAddress(m.From.Unread) {
+			return nil
+		}
+		evidence = "From: " + quoteClip(m.From.Raw)
+	}
+	if !linksOutside(m) {
 		return nil
 	}
 	return []Finding{{
 		RuleID:      r.ID(),
 		Severity:    pb.Severity_SEVERITY_HIGH,
-		Description: "The From header has no address that can be read, so nothing shows who sent this mail",
-		Evidence:    "From: " + quoteClip(m.From.Raw),
+		Description: "The mail has no From address that can be read, so nothing shows who sent it",
+		Evidence:    evidence,
 	}}
 }
 
@@ -345,16 +352,23 @@ func linksOutside(m *email.Message) bool {
 			suffix, icann := publicsuffix.PublicSuffix(host)
 			return !icann && suffix == host && strings.Contains(host, ".")
 		}
+		if linkGateways[site] {
+			return false // it may lead back into the company
+		}
 		if mailboxProvider(site) {
 			return true // no one's company, and some host anyone's pages
 		}
 		// Every recipient, or the sender could add one on the link's site.
-		return (len(m.Recipients) == 0 || slices.ContainsFunc(m.Recipients, func(to string) bool { return !onDomain(to, site) }))
+		return (len(m.Recipients) == 0 || slices.ContainsFunc(m.Recipients, func(to string) bool { return !atCompany(to, site) }))
 	})
 }
 
-// onDomain reports whether an address is on a registered domain or below it.
-func onDomain(address, registered string) bool {
+// atCompany reports whether an address is on a registered domain or below it,
+// or an Exchange one, which only a company's own server uses.
+func atCompany(address, registered string) bool {
+	if email.IsExchangeAddress(address) {
+		return true
+	}
 	_, domain, _ := strings.Cut(address, "@")
 	rd, err := email.RegisteredDomain(domain)
 	return err == nil && sameDomain(rd, registered)

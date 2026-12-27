@@ -10,7 +10,7 @@ Changes to scores or verdicts are always listed.
 
 - `AUTH_SENDER_UNVERIFIED` fires when your trusted server found nothing that backs up the From domain: SPF and DKIM didn't pass for it, and it has no DMARC policy. It is Medium (15 points), or Low (5) when another domain signed the mail, and the points of the SPF, DKIM and no-SPF-record findings count toward it. Scores rise for such mail. (#69)
 - `SENDER_DOMAIN_UNRELATED` fires when a mail has a link and the sender's domain appears nowhere in it: not in the sender's name, the subject, the text or any link. It is High (20 points), or Low (5) for a plain note, a mailbox such as `bob@` from Bob Lee, or links only to the site of the sender's name. It needs no trusted server and no brand list. Many phishing emails that scored `CLEAN` are now `SUSPICIOUS`. (#70)
-- `SENDER_ADDRESS_UNREADABLE` (High, 20 points) fires when From holds no readable address and the mail has a link to a public site outside the recipient's own company. (#71)
+- `SENDER_ADDRESS_UNREADABLE` (High, 20 points) fires when From is missing or holds no readable address and the mail has a link to a public site outside the recipient's own company. (#71)
 - `RECIPIENT_NOT_SHOWN` (Medium) fires when To and Cc show no address. Points for a failed SPF or DKIM check, a missing SPF record or an unverified sender count toward it. (#71)
 - `FREE_MAILBOX_ORGANIZATION` (Medium) fires on a bank's, a brand's or a case number's name on a free mailbox whose address has nothing of the name. (#71)
 - `MONEY_OFFER` (Medium) fires on an offer of a fortune, such as an inheritance, in a mail with no link. (#71)
@@ -22,7 +22,7 @@ Changes to scores or verdicts are always listed.
 
 - `SENDER_DOMAIN_NO_TLD` is High (20 points), not Low, for a From address when the mail has a link to a public site outside the recipient's own company. Many phishing emails that scored `CLEAN` are now `SUSPICIOUS`. (#71)
 - `SENDER_DOMAIN_UNRELATED` is Low for mail only to colleagues on the sender's own domain when DMARC passed. (#71)
-- A From that lists several plain addresses is read as the last of them. Before, the sender counted as unreadable. (#71)
+- A From that lists several plain addresses on one domain is read as the last of them. Before, the sender counted as unreadable. (#71)
 - `LINK_TEXT_MISMATCH` is Low (5 points), not High (25), when the link goes through a known click tracker or link-checking gateway, DMARC passed for the sender and the text names no listed brand. Scores fall for such mail. (#74)
 
 ## [0.2.3] - 2026-12-26

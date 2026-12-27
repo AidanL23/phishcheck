@@ -144,7 +144,7 @@ High findings are worth 20 and Medium ones 10 unless marked below. One rule adds
 | `SENDER_DEFAULT_TENANT_DOMAIN` | High | From is on `*.onmicrosoft.com`, the default domain of a new Microsoft 365 tenant |
 | `SENDER_DOMAIN_UNRELATED` | High or Low | The mail has a link, and the sender's domain appears nowhere in it: not in the sender's name, the subject, the text or any link. Low for a plain note, a mailbox such as `bob@` from Bob Lee, links only to the site of the sender's name, or mail only to colleagues on the same domain when DMARC passed. Free mailboxes and full-name addresses such as `bob.lee@` are skipped. Points from `DISPLAY_NAME_BRAND_MISMATCH` and `SENDER_DEFAULT_TENANT_DOMAIN` count toward it |
 | `SENDER_DOMAIN_NO_TLD` | High or Low | The From or Reply-To domain is a single label, as in `no-reply@mailer`. High for a From when the mail has a link to a public site outside the recipient's own company |
-| `SENDER_ADDRESS_UNREADABLE` | High | From holds no address that can be read, as in `Blast <>`, and the mail has such a link |
+| `SENDER_ADDRESS_UNREADABLE` | High | From is missing or holds no address that can be read, as in `Blast <>`, and the mail has such a link |
 | `FREE_MAILBOX_ORGANIZATION` | Medium | The sender's name claims a bank, a listed brand or a case number, but the address is a free mailbox such as Gmail with none of the name in it |
 | `RECIPIENT_NOT_SHOWN` | Medium | To and Cc show no address, as in `undisclosed-recipients:;`. Points from the SPF and DKIM findings, `AUTH_SENDER_UNVERIFIED` and `SENDER_DOMAIN_NO_SPF` count toward it, because small clubs often have a weak setup too |
 | `AUTH_DMARC_FAIL` | High (25) | Your trusted server says `dmarc=fail` |

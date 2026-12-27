@@ -147,7 +147,7 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 		// The last site is where the click lands: the destination when wrapped.
 		landing := sites[len(sites)-1]
 		ownSite := senderSite != "" && sameDomain(landing, senderSite)
-		tracked := senderSite != "" && clickTrackers[landing]
+		tracked := senderSite != "" && (clickTrackers[landing] || linkGateways[landing])
 		shown := l.Text
 		mismatch, brand := claimsOtherSite(l.Text, sites, ownSite || tracked)
 		// A brand's own domain can be split across blocks (see gluedBrand),
@@ -185,8 +185,8 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 	return out
 }
 
-// clickTrackers are the registered domains that common mail services and
-// link-checking gateways rewrite links to (#74). Where such a link leads can't
+// clickTrackers are the registered domains that common mail services rewrite
+// links to (#74). Where such a link leads can't
 // be read from it, so it only makes a proven sender's finding milder.
 var clickTrackers = map[string]bool{
 	"list-manage.com": true, "mandrillapp.com": true, // Mailchimp
@@ -196,12 +196,14 @@ var clickTrackers = map[string]bool{
 	"rs6.net":     true,                                                                   // Constant Contact
 	"klclick.com": true, "klclick1.com": true, "klclick2.com": true, "klclick3.com": true, // Klaviyo
 	"cmail19.com": true, "cmail20.com": true, "createsend1.com": true, // Campaign Monitor
-	"hubspotlinks.com": true,                              // HubSpot
-	"exct.net":         true,                              // Salesforce
-	"mjt.lu":           true,                              // Mailjet
-	"mimecast.com":     true, "mimecastprotect.com": true, // Mimecast's link checks
-	"cudasvc.com": true, // Barracuda's link checks
+	"hubspotlinks.com": true, // HubSpot
+	"exct.net":         true, // Salesforce
+	"mjt.lu":           true, // Mailjet
 }
+
+// linkGateways are the same for the gateways that check links for the company
+// receiving the mail: Mimecast's and Barracuda's.
+var linkGateways = map[string]bool{"mimecast.com": true, "mimecastprotect.com": true, "cudasvc.com": true}
 
 // claimsOtherSite reports whether text names a site other than sites, and,
 // with checkBrand, whether any such site names a listed brand other than
