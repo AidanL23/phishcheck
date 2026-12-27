@@ -1,6 +1,10 @@
 package email
 
-import "testing"
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+)
 
 func TestParseAuthResults(t *testing.T) {
 	const trusted = "mx.example.com"
@@ -86,5 +90,55 @@ func TestParseTrustsByAuthservIDNotPosition(t *testing.T) {
 	}
 	if real := msg.AuthResults[1]; !real.Trusted || real.DMARC != "fail" {
 		t.Errorf("second (real) header: got %+v, want trusted with dmarc=fail", real)
+	}
+}
+
+// encodedWords writes s as Microsoft writes a header that isn't ASCII: whole,
+// in base64 encoded-words of a few characters each.
+func encodedWords(s string) string {
+	var words []string
+	for len(s) > 0 {
+		n := min(45, len(s))
+		words = append(words, "=?utf-8?B?"+base64.StdEncoding.EncodeToString([]byte(s[:n]))+"?=")
+		s = s[n:]
+	}
+	return strings.Join(words, "\r\n ")
+}
+
+// TestParseEncodedAuthResults: a header encoded from end to end is read like a
+// plain one (#68), except that its pass proves nothing: a server that removes
+// forged headers in its own name may not look inside an encoded one.
+func TestParseEncodedAuthResults(t *testing.T) {
+	const fails = "mx.example.com 1; spf=fail smtp.mailfrom=evil.net; dkim=none; dmarc=fail header.from=evil.net"
+	for _, tt := range []struct {
+		name, header string
+		want         AuthResult // Raw is not compared
+	}{
+		{"encoded", encodedWords(fails),
+			AuthResult{AuthservID: "mx.example.com", SPF: "fail", DKIM: "none", DMARC: "fail", DMARCFrom: "evil.net", DMARCNotPass: true, DMARCFailed: true, Trusted: true}},
+		{"encoded, last word in Q", encodedWords("mx.example.com; spf=softfail") + " =?utf-8?Q?;_dkim=3Dfail?=",
+			AuthResult{AuthservID: "mx.example.com", SPF: "softfail", DKIM: "fail", Trusted: true}},
+		{"encoded, another server", encodedWords("mx.evil.net; spf=pass; dmarc=pass header.from=evil.net"),
+			AuthResult{AuthservID: "mx.evil.net", SPF: "pass", DMARC: "pass", DMARCFrom: "evil.net", DMARCNotPass: true}},
+		{"encoded pass is no proof", encodedWords("mx.example.com; dmarc=pass header.from=evil.net"),
+			AuthResult{AuthservID: "mx.example.com", DMARC: "pass", DMARCFrom: "evil.net", DMARCNotPass: true, Trusted: true}},
+		// The sender chose the text after mailfrom=, so decoding it there
+		// would let the mail write its own results.
+		{"encoded word inside a plain header", "mx.example.com; spf=fail smtp.mailfrom==?utf-8?Q?x;_dmarc=3Dpass_header.from=3Devil.net?=",
+			AuthResult{AuthservID: "mx.example.com", SPF: "fail", Trusted: true}},
+		{"plain text after encoded words", encodedWords("mx.example.com; dmarc=pass header.from=evil.net") + " x",
+			AuthResult{AuthservID: "=?utf-8?B?bXguZXhhbXBsZS5jb207IGRtYXJjPXBhc3MgaGVhZGVyLmZyb209ZXZpbC5u?="}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := Parse([]byte("Authentication-Results: "+tt.header+"\r\nFrom: a@evil.net\r\n\r\nbody\r\n"), Options{TrustedAuthserv: "mx.example.com"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := m.AuthResults[0]
+			got.Raw = ""
+			if got != tt.want {
+				t.Errorf("\n got  %+v\n want %+v", got, tt.want)
+			}
+		})
 	}
 }

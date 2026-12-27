@@ -13,10 +13,10 @@ type AuthResult struct {
 	DKIM         string
 	DMARC        string
 	DMARCFrom    string // the dmarc result's header.from, lowercased: the From domain DMARC judged; "" if absent
-	DMARCNotPass bool   // some dmarc result in this header was not a pass, even if DMARC is one
+	DMARCNotPass bool   // some dmarc result in this header was not a pass, even if DMARC is one, or the pass is no proof (see ParseAuthResults)
 	DMARCFailed  bool   // some dmarc result in this header was fail, even if DMARC is a pass
 	Trusted      bool
-	Raw          string // original value, used as evidence
+	Raw          string // the value, decoded if it was encoded; used as evidence
 }
 
 // stringFields lists every string in a, for Message.stringFields.
@@ -36,7 +36,16 @@ var resultRank = map[string]int{
 }
 
 // ParseAuthResults parses one header value. An empty trustedAuthserv trusts nothing.
+//
+// Microsoft encodes the whole value when the From domain has styled letters
+// (#68). Its failures count like any other, but its pass proves nothing: a
+// server that removes forged headers in its own name may not look inside an
+// encoded one.
 func ParseAuthResults(value, trustedAuthserv string) AuthResult {
+	encoded := allEncodedWords(value)
+	if encoded {
+		value = decodeName(value)
+	}
 	ar := AuthResult{Raw: strings.TrimSpace(value)}
 
 	clauses := splitClauses(value)
@@ -80,8 +89,30 @@ func ParseAuthResults(value, trustedAuthserv string) AuthResult {
 		}
 	}
 
+	ar.DMARCNotPass = ar.DMARCNotPass || encoded && ar.DMARC == "pass"
 	ar.Trusted = isTrustedAuthserv(ar.AuthservID, trustedAuthserv)
 	return ar
+}
+
+// allEncodedWords reports whether s is encoded-words from end to end. One
+// inside a plain header is left alone: the sender chooses parts of it, such as
+// smtp.mailfrom, and decoded there could add "; dmarc=pass".
+func allEncodedWords(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	for s != "" {
+		if !strings.HasPrefix(s, "=?") {
+			return false
+		}
+		n := encodedWordLen(s)
+		if n == 0 {
+			return false
+		}
+		s = strings.TrimSpace(s[n:])
+	}
+	return true
 }
 
 // property returns the value of key ("header.from") among a clause's

@@ -238,6 +238,9 @@ go tool cover -func=/tmp/cover.out
 | `TestParseDecodesQuotedName` | an encoded-word inside quotes is decoded in From and Reply-To, and a decoded comma doesn't split the address |
 | `TestParseNameDecoding`, `TestParseKeepsQuotedLocalPart` | quoted, unquoted, mixed, split and doubly encoded names are decoded; an unknown charset outside quotes doesn't undo the words that decode, and the address is never decoded |
 | `TestParseMalformedEncodedWords` | quoted or not, a word with an unknown charset or invalid base64 stays as written while the words around it decode, and base64 without its padding decodes in full (#43). An RFC 2231 language (`=?utf-8*en?Q?Pay?=`) is ignored, so the word still joins its neighbor. Q with a raw UTF-8 letter, which Go rejects, stays as written |
+| `TestParseEncodedAuthResults` | an Authentication-Results header written wholly in encoded-words is read like a plain one: failures count from the trusted server, another server stays untrusted, and a pass is no proof. An encoded-word inside a plain header, which the sender can choose, or followed by plain text, is not decoded (#68) |
+| `TestParseSpaceInAngleBrackets`, `TestParseNameWithoutAddress` | a space before `>` in From or Reply-To doesn't hide the address, and the parse error stays; one inside the address does. With no readable address the name is still kept, but text with an `@` is no name (#68) |
+| `TestNameChecksWithoutAddress` | the brand and disguise rules fire on a name with no readable address, and an ordinary name stays quiet (#68) |
 | `TestParseSkipsPlainTextFromHTML`, `TestDedupe` | enmime's HTML-only warning is dropped; ParseErrors are deduped |
 | `FuzzParse` | no panic and valid UTF-8 on mutated input; seeded from the synthetic samples |
 | `TestParseCorpus` (`-tags real`) | under 5% of real mail fails to parse |

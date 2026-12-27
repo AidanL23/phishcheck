@@ -44,7 +44,7 @@ func (m *Message) Unwrap(href string) (target, host string, ok bool) {
 // Address is one parsed mailbox from From, Reply-To or Return-Path.
 type Address struct {
 	Name             string // display name with each encoded-word decoded on its own, as Thunderbird shows it; a word that can't be decoded stays as written; empty if none
-	Address          string // local@domain; empty if the header failed to parse
+	Address          string // local@domain; empty if it could not be read, even if Name could
 	Domain           string // lowercased part after the last '@'; the DNS rules look this up
 	RegisteredDomain string // eTLD+1 of Domain; empty means unknown, so never treat two empties as a match
 	Raw              string // header value as received, kept as evidence

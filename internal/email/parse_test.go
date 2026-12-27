@@ -120,6 +120,54 @@ func TestParseKeepsQuotedLocalPart(t *testing.T) {
 	}
 }
 
+// TestParseSpaceInAngleBrackets: a space before ">" doesn't hide the address
+// (#68), and the error is still reported. One inside the address does: nothing
+// says which part is right.
+func TestParseSpaceInAngleBrackets(t *testing.T) {
+	for _, tt := range []struct{ name, in, wantName, wantAddress string }{
+		{"after", "PayPal <x@example.org >", "PayPal", "x@example.org"},
+		{"tab and no-break space", "PayPal <x@example.org\t\u00a0>", "PayPal", "x@example.org"},
+		{"encoded name", "=?utf-8?Q?Pay?= =?utf-8?Q?Pal?= <x@example.org >", "PayPal", "x@example.org"},
+		{"inside", "PayPal <x@customer example.org>", "PayPal", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := Parse([]byte("From: "+tt.in+"\r\nReply-To: "+tt.in+"\r\n\r\nbody\r\n"), Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.From.Name != tt.wantName || m.From.Address != tt.wantAddress {
+				t.Errorf("From = %q <%s>, want %q <%s>", m.From.Name, m.From.Address, tt.wantName, tt.wantAddress)
+			}
+			if len(m.ReplyTo) != 1 || m.ReplyTo[0].Address != tt.wantAddress {
+				t.Errorf("Reply-To = %+v, want one with address %q", m.ReplyTo, tt.wantAddress)
+			}
+			if len(m.ParseErrors) == 0 {
+				t.Error("no parse error recorded")
+			}
+		})
+	}
+}
+
+// TestParseNameWithoutAddress: a From with no readable address still gives the
+// name a client shows. Text that may be the address itself is no name.
+func TestParseNameWithoutAddress(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{
+		{`"PayPal Support" <>`, "PayPal Support"},
+		{"=?utf-8?B?UGF5UGFs?= <s7673>", "PayPal"},
+		{"PayPal <a@b@c.com", "PayPal"},
+		{"PayPal Support", "PayPal Support"},
+		{"service@paypal..com", ""},
+	} {
+		m, err := Parse([]byte("From: "+tt.in+"\r\n\r\nbody\r\n"), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.From.Name != tt.want || m.From.Address != "" {
+			t.Errorf("%s: From = %q <%s>, want %q and no address", tt.in, m.From.Name, m.From.Address, tt.want)
+		}
+	}
+}
+
 // enmime adds "Plain Text from HTML" to every HTML-only email; that is a
 // normal message, not a parse problem, so it must not reach ParseErrors.
 func TestParseSkipsPlainTextFromHTML(t *testing.T) {

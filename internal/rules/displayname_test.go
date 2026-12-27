@@ -73,10 +73,34 @@ func TestDisplayNameObfuscated(t *testing.T) {
 		})
 	}
 
-	// No From, or one that didn't parse: nothing to judge.
-	for _, from := range []*email.Address{nil, addr("P\u0430yPal", "", "")} {
-		if got := check(displayNameObfuscated{}, &email.Message{From: from}); len(got) != 0 {
-			t.Errorf("From %+v: got %+v, want none", from, got)
+	if got := check(displayNameObfuscated{}, &email.Message{}); len(got) != 0 {
+		t.Errorf("no From: got %+v, want none", got)
+	}
+}
+
+// TestNameChecksWithoutAddress: the name is what the reader sees, so it is
+// checked even when no address can be read (#68).
+func TestNameChecksWithoutAddress(t *testing.T) {
+	for _, tt := range []struct {
+		rule       Rule
+		from, want string // want "" means no finding
+	}{
+		{displayNameBrandMismatch{}, "PayPal Support <>", `"PayPal Support" <address unreadable> (brand: paypal)`},
+		{displayNameBrandMismatch{}, "PayPal Support", `"PayPal Support" <address unreadable> (brand: paypal)`},
+		{displayNameBrandMismatch{}, "Jane Doe <>", ""},
+		{displayNameObfuscated{}, "P\u0430yPal <a@b@c.com>", `<address unreadable> reads as "PayPal", spelled "P\u0430yPal"`},
+		{displayNameObfuscated{}, "PayPal <>", ""},
+	} {
+		m, err := email.Parse([]byte("From: "+tt.from+"\r\n\r\nhi\r\n"), email.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := check(tt.rule, m)
+		if tt.want == "" && len(got) == 0 {
+			continue
+		}
+		if len(got) != 1 || got[0].Evidence != tt.want {
+			t.Errorf("%s %s: got %q, want %q", tt.rule.ID(), tt.from, got, tt.want)
 		}
 	}
 }

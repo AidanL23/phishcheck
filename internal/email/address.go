@@ -172,18 +172,31 @@ func parseReplyTo(m *Message, raw string, lim *replyToLimit) []*Address {
 
 // recoverAddress salvages headers net/mail rejects, like the unquoted
 // `john@paypal.com <x@evil.net>` spoof, by keeping the final <...> if it
-// parses on its own. The error is recorded either way.
+// parses on its own, without the spaces at its ends that some kits leave
+// (#68). If it doesn't, the name before it is kept for the name rules, or the
+// whole header if nothing in it looks like an address. The error is recorded
+// either way.
 func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
 	lt, gt := strings.LastIndexByte(raw, '<'), strings.LastIndexByte(raw, '>')
 	if lt >= 0 && gt > lt {
-		if a, err := addrParser.Parse(raw[lt : gt+1]); err == nil {
-			a.Name = decodeName(strings.Trim(strings.TrimSpace(raw[:lt]), `"`))
+		if a, err := addrParser.Parse("<" + strings.TrimSpace(raw[lt+1:gt]) + ">"); err == nil {
+			a.Name = recoverName(raw[:lt])
 			m.addParseError("%s: %v; recovered <%s> from %s", field, parseErr, a.Address, clip(raw))
 			return newAddress(m, field, raw, a)
 		}
 	}
 	m.addParseError("%s: %v: %s", field, parseErr, clip(raw))
-	return &Address{Raw: strings.ToValidUTF8(raw, "\uFFFD")}
+	out := &Address{Raw: strings.ToValidUTF8(raw, "\uFFFD")}
+	if lt >= 0 {
+		out.Name = recoverName(raw[:lt])
+	} else if !strings.Contains(raw, "@") {
+		out.Name = recoverName(raw)
+	}
+	return out
+}
+
+func recoverName(phrase string) string {
+	return decodeName(strings.Trim(strings.TrimSpace(phrase), `"`))
 }
 
 // decodeName decodes the encoded-words in a name one at a time, as

@@ -196,10 +196,9 @@ type displayNameBrandMismatch struct{}
 func (displayNameBrandMismatch) ID() string { return "DISPLAY_NAME_BRAND_MISMATCH" }
 
 func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []Finding {
-	// Address == "" means From failed to parse: there's no real sender to judge.
-	// An empty RegisteredDomain (e.g. an IP literal) still fires, since it
-	// can't be the brand's domain.
-	if m.From == nil || m.From.Address == "" {
+	// An empty RegisteredDomain (an IP literal, or no readable address) still
+	// fires, since it can't be the brand's domain.
+	if m.From == nil {
 		return nil
 	}
 	var out []Finding
@@ -235,7 +234,7 @@ type displayNameObfuscated struct{}
 func (displayNameObfuscated) ID() string { return "DISPLAY_NAME_OBFUSCATED" }
 
 func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Finding {
-	if m.From == nil || m.From.Address == "" {
+	if m.From == nil {
 		return nil
 	}
 	name := shortened(m.From.Name)
@@ -251,7 +250,7 @@ func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Find
 		// %+q spells out the lookalikes too, which %q prints as they look.
 		// Address first, so clipping a long disguise doesn't cut it off.
 		// Cut: a disguised name can be 64 KB, and %+q spells it out longer.
-		Evidence: fmt.Sprintf("<%s> reads as %q, spelled %+q", clipAddress(m.From.Address), cut(plain), cut(name)),
+		Evidence: fmt.Sprintf("<%s> reads as %q, spelled %+q", shownAddress(m.From.Address), cut(plain), cut(name)),
 	}}
 }
 
@@ -343,5 +342,14 @@ func sameDomain(a, b string) bool {
 // hundreds of MB (#46). The cut also keeps the address and "(brand: ...)"
 // in the report, which analyze's 2 KB cut would drop after a long name.
 func fromEvidence(name, address string) string {
-	return fmt.Sprintf("%s <%s>", quoteClip(name), clipAddress(address))
+	return fmt.Sprintf("%s <%s>", quoteClip(name), shownAddress(address))
+}
+
+// shownAddress is a From address for evidence. PARSE_ERROR quotes the header
+// of one that can't be read.
+func shownAddress(address string) string {
+	if address == "" {
+		return "address unreadable"
+	}
+	return clipAddress(address)
 }
