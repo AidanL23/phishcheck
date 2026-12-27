@@ -25,11 +25,17 @@ type urlPunycode struct{}
 func (urlPunycode) ID() string { return "URL_PUNYCODE" }
 
 func (r urlPunycode) Check(_ context.Context, m *email.Message) []Finding {
+	// A sender proven to own an international domain links to it honestly
+	// (#73). If it imitates a brand, URL_LOOKALIKE_DOMAIN still says so.
+	ownSite := ""
+	if trustedDMARCPass(m) {
+		ownSite = m.From.RegisteredDomain
+	}
 	var out []Finding
 	for _, l := range m.Links {
 		d := destinationOf(m, l)
 		h := idnHost(d.host)
-		if !h.idn {
+		if !h.idn || ownSite != "" && sameDomain(siteOf(d.host), ownSite) {
 			continue
 		}
 		out = append(out, Finding{

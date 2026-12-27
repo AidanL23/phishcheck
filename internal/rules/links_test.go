@@ -67,6 +67,29 @@ func TestLinkRules(t *testing.T) {
 		{"mismatch: filler as a gap", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "paypal.com\u3164Login"),
 			one(high, "text=\"paypal.com\u3164Login\" href=http://evil.net/x")},
 		{"mismatch: file name is not a domain", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "invoice.pdf"), nil},
+		// #72: these endings are also real top-level domains.
+		{"mismatch: backup.zip is a file", linkTextMismatch{}, anchor("https://acme.sharepoint.com/x", "acme.sharepoint.com", "Q3 Backup.ZIP"), nil},
+		{"mismatch: README.md is a file", linkTextMismatch{}, anchor("https://gitlab.com/x", "gitlab.com", "README.md"), nil},
+		{"mismatch: main.py is a file", linkTextMismatch{}, anchor("https://gitlab.com/x", "gitlab.com", "main.py, deploy.sh"), nil},
+		{"mismatch: URL on a .zip site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "https://evil.zip/login"),
+			one(high, `text="https://evil.zip/login" href=http://evil.net/x`)},
+		{"mismatch: path on a .zip site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "evil.zip/login"),
+			one(high, `text="evil.zip/login" href=http://evil.net/x`)},
+		{"mismatch: www on a .zip site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "www.evil.zip"),
+			one(high, `text="www.evil.zip" href=http://evil.net/x`)},
+		{"mismatch: address on a .md site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "help@bank.md"),
+			one(high, `text="help@bank.md" href=http://evil.net/x`)},
+		{"mismatch: a file, then another site", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "backup.zip from paypal.com"),
+			one(high, `text="backup.zip from paypal.com" href=http://evil.net/x`)},
+		{"brand: a real .zip host is still judged", urlBrandInUnrelatedDomain{}, link("https://paypal.login.zip/", "paypal.login.zip"),
+			one(medium, "paypal.login.zip (brand: paypal, registered domain: login.zip)")},
+		// #73: one domain, spelled two ways.
+		{"mismatch: Unicode text, xn-- link", linkTextMismatch{}, anchor("https://xn--bcher-kva.de/", "xn--bcher-kva.de", "www.b\u00fccher.de"), nil},
+		{"mismatch: xn-- text, Unicode link", linkTextMismatch{}, anchor("https://b\u00fccher.de/", "b\u00fccher.de", "xn--bcher-kva.de"), nil},
+		{"mismatch: Cyrillic lookalike text on the real site", linkTextMismatch{}, anchor("https://paypal.com/", "paypal.com", "p\u0430ypal.com"),
+			one(high, "text=\"p\u0430ypal.com\" href=https://paypal.com/")},
+		{"mismatch: real text on a Cyrillic lookalike", linkTextMismatch{}, anchor("https://xn--pypal-4ve.com/", "xn--pypal-4ve.com", "paypal.com"),
+			one(high, `text="paypal.com" href=https://xn--pypal-4ve.com/`)},
 		{"mismatch: upper-case domain", linkTextMismatch{}, anchor("http://evil.net/x", "evil.net", "PAYPAL.COM"),
 			one(high, `text="PAYPAL.COM" href=http://evil.net/x`)},
 		// #50: a browser reads "3.9" as 3.0.0.9 in the address bar, but in text
@@ -342,6 +365,40 @@ func TestLinkTextSenderSite(t *testing.T) {
 			// Only the severity changes: the evidence is the same either way.
 			if tc.link.Href == tracker && got[0].Evidence != evidence(tc.link.Text) {
 				t.Errorf("evidence %q, want %q", got[0].Evidence, evidence(tc.link.Text))
+			}
+		})
+	}
+}
+
+// TestPunycodeSenderSite: a sender with an international domain links to its
+// own site, so once DMARC proves it is that sender, the spelling is no sign of
+// a trick (#73). A lookalike of a brand is still reported by its own rule.
+func TestPunycodeSenderSite(t *testing.T) {
+	pass := func(domain string) []email.AuthResult {
+		return []email.AuthResult{{DMARC: "pass", DMARCFrom: domain, Trusted: true}}
+	}
+	for _, tt := range []struct {
+		name, domain, host string
+		auth               []email.AuthResult
+		want               []string // rules that fire
+	}{
+		{"own site, DMARC pass", "xn--bcher-kva.de", "www.xn--bcher-kva.de", pass("xn--bcher-kva.de"), nil},
+		{"own site in the other spelling", "b\u00fccher.de", "xn--bcher-kva.de", pass("xn--bcher-kva.de"), nil},
+		{"own site, no pass", "xn--bcher-kva.de", "xn--bcher-kva.de", nil, []string{"URL_PUNYCODE"}},
+		{"another site", "xn--bcher-kva.de", "xn--mller-kva.de", pass("xn--bcher-kva.de"), []string{"URL_PUNYCODE"}},
+		{"own site is a lookalike", "xn--pypal-4ve.com", "xn--pypal-4ve.com", pass("xn--pypal-4ve.com"), []string{"URL_LOOKALIKE_DOMAIN"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &email.Message{From: addr("", "a@"+tt.domain, tt.domain), AuthResults: tt.auth,
+				Links: []email.Link{{Href: "https://" + tt.host + "/", Host: tt.host, Source: email.SourceHTMLAnchor}}}
+			var got []string
+			for _, r := range []Rule{urlPunycode{}, urlLookalikeDomain{}} {
+				if len(check(r, m)) > 0 {
+					got = append(got, r.ID())
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("got %v, want %v", got, tt.want)
 			}
 		})
 	}

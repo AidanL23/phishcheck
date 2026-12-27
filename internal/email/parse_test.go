@@ -287,6 +287,23 @@ func TestParseReplyToLimit(t *testing.T) {
 	}
 }
 
+// From's own domain in its other spelling is no mismatch (#73), so it doesn't
+// use up the few places kept past maxReplyTo for one.
+func TestParseReplyToLimitOtherSpelling(t *testing.T) {
+	list := slices.Repeat([]string{"a@xn--bcher-kva.de"}, 51)
+	for i := range 5 {
+		list = append(list, fmt.Sprintf("b%d@xn--bcher-kva.de", i))
+	}
+	list = append(list, "pay@evil.net")
+	m, err := Parse([]byte("From: a@b\u00fccher.de\r\nReply-To: "+strings.Join(list, ", ")+"\r\n\r\nbody\r\n"), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := m.ReplyTo[len(m.ReplyTo)-1].Address; last != "pay@evil.net" || len(m.ReplyTo) != maxReplyTo+1 {
+		t.Errorf("kept %d addresses ending in %s, want %d ending in pay@evil.net", len(m.ReplyTo), last, maxReplyTo+1)
+	}
+}
+
 // The limit counts across Reply-To headers, so splitting a list over many
 // headers doesn't get around it.
 func TestParseReplyToLimitAcrossHeaders(t *testing.T) {

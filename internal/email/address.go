@@ -107,7 +107,7 @@ func (l *replyToLimit) keep(address string) bool {
 	newFinding := func(fires bool, kept []string) bool {
 		return fires && len(kept) < perRule && !slices.Contains(kept, quoted)
 	}
-	mismatch := newFinding(rd != "" && l.fromRD != "" && rd != l.fromRD, l.mismatch)
+	mismatch := newFinding(rd != "" && l.fromRD != "" && dnsName(rd) != dnsName(l.fromRD), l.mismatch)
 	noTLD := newFinding(d != "" && !strings.Contains(d, ".") && !strings.HasPrefix(d, "["), l.noTLD)
 	newDNS := rd != "" && len(l.dns) <= dnsDomains && !slices.Contains(l.dns, dnsName(d))
 	if l.kept >= maxReplyTo && !mismatch && !noTLD && !newDNS {

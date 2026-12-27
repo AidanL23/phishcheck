@@ -31,7 +31,7 @@ func (r replyToMismatch) Check(_ context.Context, m *email.Message) []Finding {
 	// Every Reply-To, so a matching first address can't hide a second one.
 	for _, rt := range m.ReplyTo {
 		// Empty means unknown, and unknown is not evidence of a mismatch.
-		if rt.RegisteredDomain == "" || rt.RegisteredDomain == m.From.RegisteredDomain {
+		if rt.RegisteredDomain == "" || sameDomain(rt.RegisteredDomain, m.From.RegisteredDomain) {
 			continue
 		}
 		out = append(out, Finding{
@@ -97,7 +97,7 @@ func otherDomains(name, own string) []string {
 				claimed = match[1] // not a registrable domain; compare it as written
 			}
 			// Same domain is legitimate: Outlook sends "jane@x.com" <jane@x.com>.
-			if claimed != own && !gluedToOwn(match[1], own) {
+			if !sameDomain(claimed, own) && !gluedToOwn(match[1], own) {
 				out = append(out, match[1])
 			}
 		}
@@ -332,7 +332,13 @@ func (r returnPathMismatch) Check(_ context.Context, m *email.Message) []Finding
 // sameDomain reports whether a and b are one domain, written in Unicode or
 // as punycode: bücher.de is xn--bcher-kva.de.
 func sameDomain(a, b string) bool {
-	return idnHost(a).ascii == idnHost(b).ascii
+	if a == b {
+		return true
+	}
+	// Two plain domains have one spelling each. Most are, and converting
+	// every word of a huge link text is slow.
+	plain := func(s string) bool { return isASCII(s) && !strings.Contains(s, "xn--") }
+	return !(plain(a) && plain(b)) && idnHost(a).ascii == idnHost(b).ascii
 }
 
 // fromEvidence shows a reading of From as `"Name" <address>`. %q escapes control and
