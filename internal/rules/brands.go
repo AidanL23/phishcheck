@@ -55,7 +55,8 @@ var brands = []Brand{
 	{Name: "correios", Phrases: []string{"correios"}, Domains: []string{"correios.com.br", "ctt.pt"}},
 	// banco.bradesco is under its own TLD, which ownsDomain already covers.
 	{Name: "bradesco", Phrases: []string{"bradesco"}, Domains: []string{"bradesco.com.br"}},
-	// "Ledger" is also an accounting word ("General Ledger"). The zendesk.com Ledger also mails from is shared, like gmail.com.
+	// "Ledger" is also an accounting word ("General Ledger"). The zendesk.com
+	// Ledger also mails from is shared, like gmail.com.
 	{Name: "ledger", Phrases: []string{"ledger live", "ledger wallet", "ledger nano", "ledger support", "ledger security", "ledger recovery"},
 		Word: "ledger", Beside: []string{"ledger live", "ledger wallet", "ledger nano", "ledger stax", "ledger flex", "ledger device", "recovery phrase", "hardware wallet"},
 		Domains: []string{"ledger.com", "ledger.fr", "ledgerwallet.com"}},

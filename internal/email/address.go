@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/mail"
 	"net/textproto"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -63,26 +62,28 @@ func parseAddresses(m *Message, h textproto.MIMEHeader) {
 // to tell who the mail is for, however long the list is.
 const maxRecipients = 50
 
-// recipientAddress finds an address wherever it stands, so that a broken list
-// still shows who the mail is for.
-var recipientAddress = regexp.MustCompile(`[^\s<>()",;:@]+@[^\s<>()",;:@]+`)
-
 // parseRecipients reads the addresses in To and Cc. The sender writes both, so
-// they say who the mail claims to be for.
+// they say who the mail claims to be for. It takes any word with an "@" in it,
+// so that a broken list still shows them.
 func parseRecipients(m *Message, h textproto.MIMEHeader) {
 	seen := map[string]bool{}
+	separator := func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`<>()",;:`, r) }
 	for _, raw := range slices.Concat(h.Values("To"), h.Values("Cc")) {
-		rest := decodeName(raw)
-		for len(m.Recipients) < maxRecipients {
-			at := recipientAddress.FindStringIndex(rest)
-			if at == nil {
-				break
+		for word := range strings.FieldsFuncSeq(decodeName(raw), separator) {
+			local, domain, _ := strings.Cut(word, "@")
+			domain, _, _ = strings.Cut(domain, "@")
+			if local == "" || domain == "" {
+				continue
 			}
-			if a := strings.ToLower(rest[at[0]:at[1]]); !seen[a] {
-				seen[a] = true
-				m.Recipients = append(m.Recipients, a)
+			a := strings.ToLower(local + "@" + domain)
+			if seen[a] {
+				continue
 			}
-			rest = rest[at[1]:]
+			if len(m.Recipients) == maxRecipients {
+				return
+			}
+			seen[a] = true
+			m.Recipients = append(m.Recipients, a)
 		}
 	}
 }
