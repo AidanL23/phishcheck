@@ -148,6 +148,52 @@ func TestParseSpaceInAngleBrackets(t *testing.T) {
 	}
 }
 
+// TestParseUnbracketedAddress: a last word that is the only address, or one
+// after a "<" that nothing closes, is still read.
+func TestParseUnbracketedAddress(t *testing.T) {
+	for _, tt := range []struct{ in, wantName, wantAddress string }{
+		{"PayPal Support service@evil.net", "PayPal Support", "service@evil.net"},
+		{`"PayPal" service@evil.net`, "PayPal", "service@evil.net"},
+		{"PayPal <service@evil.net", "PayPal", "service@evil.net"},
+	} {
+		m, err := Parse([]byte("From: "+tt.in+"\r\n\r\nbody\r\n"), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.From.Name != tt.wantName || m.From.Address != tt.wantAddress || len(m.ParseErrors) == 0 {
+			t.Errorf("%s: From = %q <%s>, errors %q; want %q <%s> and an error", tt.in, m.From.Name, m.From.Address, m.ParseErrors, tt.wantName, tt.wantAddress)
+		}
+	}
+}
+
+// TestParseBrokenReplyToList: one bad mailbox in a Reply-To list doesn't hide
+// the others, and is reported once.
+func TestParseBrokenReplyToList(t *testing.T) {
+	for _, tt := range []struct {
+		in   string
+		want []string
+	}{
+		{"<pay@evil.net >, <a@b.com>", []string{"pay@evil.net", "a@b.com"}},
+		{"<a@b.com>, Pay <pay@evil.net >, c@d.org", []string{"a@b.com", "pay@evil.net", "c@d.org"}},
+		{`"Smith, John" <pay@evil.net >, <a@b.com>`, []string{"pay@evil.net", "a@b.com"}},
+		{"pay@evil.net; a@b.com", []string{"pay@evil.net", "a@b.com"}},
+		{"<pay@evil.net> <a@b.com>", []string{"pay@evil.net", "a@b.com"}},
+		{"nobody, <x y>", []string{""}},
+	} {
+		m, err := Parse([]byte("From: a@b.com\r\nReply-To: "+tt.in+"\r\n\r\nbody\r\n"), Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, a := range m.ReplyTo {
+			got = append(got, a.Address)
+		}
+		if !slices.Equal(got, tt.want) || len(m.ParseErrors) != 1 {
+			t.Errorf("%s: got %q, errors %q; want %q and one error", tt.in, got, m.ParseErrors, tt.want)
+		}
+	}
+}
+
 // TestParseNameWithoutAddress: a From with no readable address still gives the
 // name a client shows. Text that may be the address itself is no name.
 func TestParseNameWithoutAddress(t *testing.T) {
@@ -155,6 +201,10 @@ func TestParseNameWithoutAddress(t *testing.T) {
 		{`"PayPal Support" <>`, "PayPal Support"},
 		{"=?utf-8?B?UGF5UGFs?= <s7673>", "PayPal"},
 		{"PayPal <a@b@c.com", "PayPal"},
+		// The encoded text holds the address, so it is more than a name.
+		{"=?utf-8?B?UGF5UGFsIDxzZXJ2aWNlQHBheXBhbC5jb20+?=", ""},
+		{"=?utf-8?Q?service=40paypal.com?=", ""},
+		{"a@x.com b@y.com", ""},
 		{"PayPal Support", "PayPal Support"},
 		{"service@paypal..com", ""},
 	} {

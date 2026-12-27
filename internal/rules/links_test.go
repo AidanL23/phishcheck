@@ -372,7 +372,7 @@ func TestLinkTextSenderSite(t *testing.T) {
 
 // TestPunycodeSenderSite: a sender with an international domain links to its
 // own site, so once DMARC proves it is that sender, the spelling is no sign of
-// a trick (#73). A lookalike of a brand is still reported by its own rule.
+// a trick (#73), unless it or a name below it looks like a brand.
 func TestPunycodeSenderSite(t *testing.T) {
 	pass := func(domain string) []email.AuthResult {
 		return []email.AuthResult{{DMARC: "pass", DMARCFrom: domain, Trusted: true}}
@@ -386,7 +386,11 @@ func TestPunycodeSenderSite(t *testing.T) {
 		{"own site in the other spelling", "b\u00fccher.de", "xn--bcher-kva.de", pass("xn--bcher-kva.de"), nil},
 		{"own site, no pass", "xn--bcher-kva.de", "xn--bcher-kva.de", nil, []string{"URL_PUNYCODE"}},
 		{"another site", "xn--bcher-kva.de", "xn--mller-kva.de", pass("xn--bcher-kva.de"), []string{"URL_PUNYCODE"}},
-		{"own site is a lookalike", "xn--pypal-4ve.com", "xn--pypal-4ve.com", pass("xn--pypal-4ve.com"), []string{"URL_LOOKALIKE_DOMAIN"}},
+		// The sender owns these too, and may name anything under them.
+		{"brand lookalike below the own site", "evil.net", "xn--pypal-4ve.com.evil.net", pass("evil.net"), []string{"URL_PUNYCODE"}},
+		{"brand lookalike with a word added", "xn--pypal-secure-x9j.com", "xn--pypal-secure-x9j.com", pass("xn--pypal-secure-x9j.com"), []string{"URL_PUNYCODE"}},
+		{"brand with an accent and a word added", "p\u00e0ypal-secure.com", "p\u00e0ypal-secure.com", pass("p\u00e0ypal-secure.com"), []string{"URL_PUNYCODE"}},
+		{"own site is a lookalike", "xn--pypal-4ve.com", "xn--pypal-4ve.com", pass("xn--pypal-4ve.com"), []string{"URL_PUNYCODE", "URL_LOOKALIKE_DOMAIN"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &email.Message{From: addr("", "a@"+tt.domain, tt.domain), AuthResults: tt.auth,

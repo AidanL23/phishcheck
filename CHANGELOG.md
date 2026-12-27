@@ -13,7 +13,7 @@ Changes to scores or verdicts are always listed.
 ### Fixed
 
 - A sender whose name shows its own address with a sign or word stuck to it, such as `jane@x.com™`, no longer gets `DISPLAY_NAME_EMBEDDED_ADDRESS`. (#67)
-- A stray space before the `>` in From no longer hides the sender's address, and the display name is checked even when no address can be read. Such emails skipped every sender rule before, so their scores can rise. (#68)
+- A stray space before the `>` in From no longer hides the sender's address, an address with no closing `>` or no brackets at all is read, and the display name is checked even when no address can be. One broken address in a Reply-To list no longer hides the others. Such emails skipped sender rules before, so their scores can rise. (#68)
 - An `Authentication-Results` header that is encoded from end to end is now read, so SPF, DKIM and DMARC failures in it count when it names your trusted server. A pass in one proves nothing, because a server that removes forged headers may not look inside. (#68)
 - A Proofpoint v3 link in a plain-text body is judged by its real destination even when that holds a `)`, `]`, quote or angle bracket. Before, it was cut there and judged on Proofpoint's own domain. (#58)
 - Link text that is a file name, such as `backup.zip`, `README.md` or `main.py`, is no longer read as a website, so it no longer gives `LINK_TEXT_MISMATCH`. Text such as `https://evil.zip/login` still does. (#72)

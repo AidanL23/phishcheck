@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
+	"golang.org/x/text/unicode/norm"
 
 	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
 	"github.com/AidanL23/phishcheck/internal/email"
@@ -26,7 +28,7 @@ func (urlPunycode) ID() string { return "URL_PUNYCODE" }
 
 func (r urlPunycode) Check(_ context.Context, m *email.Message) []Finding {
 	// A sender proven to own an international domain links to it honestly
-	// (#73). If it imitates a brand, URL_LOOKALIKE_DOMAIN still says so.
+	// (#73), unless the link imitates a brand (see plainPunycode).
 	ownSite := ""
 	if trustedDMARCPass(m) {
 		ownSite = m.From.RegisteredDomain
@@ -35,7 +37,7 @@ func (r urlPunycode) Check(_ context.Context, m *email.Message) []Finding {
 	for _, l := range m.Links {
 		d := destinationOf(m, l)
 		h := idnHost(d.host)
-		if !h.idn || ownSite != "" && sameDomain(siteOf(d.host), ownSite) {
+		if !h.idn || ownSite != "" && plainPunycode(h, ownSite) {
 			continue
 		}
 		out = append(out, Finding{
@@ -47,6 +49,24 @@ func (r urlPunycode) Check(_ context.Context, m *email.Message) []Finding {
 		})
 	}
 	return out
+}
+
+// plainPunycode reports whether h is on site, a sender's own, and is
+// international only because site is. The sender may name anything below it,
+// so xn--pypal-4ve.com.evil.net doesn't count, nor does a site that names a
+// brand once its lookalike letters and accents are plain: "p\u0430ypal-secure.com".
+func plainPunycode(h hostForms, site string) bool {
+	rd := siteOf(h.ascii)
+	if !sameDomain(rd, site) || strings.Contains("."+strings.TrimSuffix(h.ascii, rd), ".xn--") {
+		return false
+	}
+	plain := foldDomain(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return r
+	}, norm.NFD.String(idnHost(rd).unicode)))
+	return !namesAnyBrand(plain, siteOf(plain))
 }
 
 // hostForms is one host in both spellings, so rules can compare what the

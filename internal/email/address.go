@@ -9,6 +9,7 @@ import (
 	"net/textproto"
 	"slices"
 	"strings"
+	"unicode"
 
 	"golang.org/x/net/html/charset"
 	"golang.org/x/net/idna"
@@ -150,11 +151,22 @@ func parseFrom(m *Message, field, raw string) *Address {
 func parseReplyTo(m *Message, raw string, lim *replyToLimit) []*Address {
 	list, err := addrParser.ParseList(raw)
 	if err != nil {
-		a := recoverAddress(m, "Reply-To", raw, err)
-		if !lim.keep(a.Address) {
-			return nil
+		// One bad mailbox must not hide the others, so each is read on its
+		// own. A comma in a quoted name splits it too, which costs only part
+		// of the name: the address comes after it.
+		for entry := range strings.FieldsFuncSeq(raw, func(r rune) bool { return r == ',' || r == ';' || r == '>' }) {
+			if name, address := recoverMailbox(entry); address != "" {
+				list = append(list, &mail.Address{Name: name, Address: address})
+			}
 		}
-		return []*Address{a}
+		if len(list) == 0 {
+			a := recoverAddress(m, "Reply-To", raw, err)
+			if !lim.keep(a.Address) {
+				return nil
+			}
+			return []*Address{a}
+		}
+		m.addParseError("Reply-To: %v; recovered %d addresses from %s", err, len(list), clip(raw))
 	}
 	// Cleaned once and shared: every address keeps the whole header as Raw,
 	// and cleaning it per address took time and memory that grew with the
@@ -171,32 +183,53 @@ func parseReplyTo(m *Message, raw string, lim *replyToLimit) []*Address {
 }
 
 // recoverAddress salvages headers net/mail rejects, like the unquoted
-// `john@paypal.com <x@evil.net>` spoof, by keeping the final <...> if it
-// parses on its own, without the spaces at its ends that some kits leave
-// (#68). If it doesn't, the name before it is kept for the name rules, or the
-// whole header if nothing in it looks like an address. The error is recorded
-// either way.
+// `john@paypal.com <x@evil.net>` spoof (see recoverMailbox). The error is
+// recorded either way.
 func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
-	lt, gt := strings.LastIndexByte(raw, '<'), strings.LastIndexByte(raw, '>')
-	if lt >= 0 && gt > lt {
-		if a, err := addrParser.Parse("<" + strings.TrimSpace(raw[lt+1:gt]) + ">"); err == nil {
-			a.Name = recoverName(raw[:lt])
-			m.addParseError("%s: %v; recovered <%s> from %s", field, parseErr, a.Address, clip(raw))
-			return newAddress(m, field, raw, a)
-		}
+	name, address := recoverMailbox(raw)
+	if address == "" {
+		m.addParseError("%s: %v: %s", field, parseErr, clip(raw))
+		return &Address{Name: name, Raw: strings.ToValidUTF8(raw, "\uFFFD")}
 	}
-	m.addParseError("%s: %v: %s", field, parseErr, clip(raw))
-	out := &Address{Raw: strings.ToValidUTF8(raw, "\uFFFD")}
-	if lt >= 0 {
-		out.Name = recoverName(raw[:lt])
-	} else if !strings.Contains(raw, "@") {
-		out.Name = recoverName(raw)
-	}
-	return out
+	m.addParseError("%s: %v; recovered <%s> from %s", field, parseErr, address, clip(raw))
+	return newAddress(m, field, raw, &mail.Address{Name: name, Address: address})
 }
 
-func recoverName(phrase string) string {
-	return decodeName(strings.Trim(strings.TrimSpace(phrase), `"`))
+// recoverMailbox reads a mailbox net/mail rejects. The address is what the
+// last "<" opens, closed or not, or a last word that has the only "@", without
+// the spaces around it that some kits leave (#68). The name is the text
+// before it, and is kept when the address can't be read, for the name rules.
+// With no "<", text that has an "@", decoded or not, may be the address
+// itself, so it is no name.
+func recoverMailbox(raw string) (name, address string) {
+	raw = strings.TrimSpace(raw)
+	recoverName := func(phrase string) string {
+		return decodeName(strings.Trim(strings.TrimSpace(phrase), `"`))
+	}
+	var phrase, spec string
+	lt, gt := strings.LastIndexByte(raw, '<'), strings.LastIndexByte(raw, '>')
+	switch {
+	case lt >= 0 && gt > lt:
+		phrase, spec = raw[:lt], raw[lt+1:gt]
+	case lt >= 0:
+		phrase, spec = raw[:lt], raw[lt+1:]
+	case strings.Count(raw, "@") == 1:
+		word := strings.LastIndexFunc(raw, unicode.IsSpace) + 1 // 0 if raw is one word
+		phrase, spec = raw[:word], raw[word:]
+	case !strings.Contains(raw, "@"):
+		if name = recoverName(raw); strings.Contains(name, "@") {
+			name = ""
+		}
+		return name, ""
+	}
+	a, err := addrParser.Parse("<" + strings.TrimSpace(spec) + ">")
+	if err == nil {
+		return recoverName(phrase), a.Address
+	}
+	if lt >= 0 {
+		return recoverName(phrase), ""
+	}
+	return "", ""
 }
 
 // decodeName decodes the encoded-words in a name one at a time, as
