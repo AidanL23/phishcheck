@@ -6,6 +6,8 @@ Changes to scores or verdicts are always listed.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-26
+
 ### Changed
 
 - The link-text and sender-name checks no longer look for several rare disguises that caught nothing in 9,160 real emails, whose scores are all unchanged. Mail that uses one can score lower: a domain split across table cells or blocks gives `LINK_TEXT_MISMATCH` only when it is a listed brand's own, and some names with broken encoding or unusual blank characters are missed. [Known limitations](docs/known-limitations.md) lists them. (#67)
@@ -36,6 +38,7 @@ Changes to scores or verdicts are always listed.
 
 See the [release notes on GitHub](https://github.com/AidanL23/phishcheck/releases).
 
-[Unreleased]: https://github.com/AidanL23/phishcheck/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/AidanL23/phishcheck/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/AidanL23/phishcheck/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/AidanL23/phishcheck/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/AidanL23/phishcheck/compare/v0.2.0...v0.2.1
