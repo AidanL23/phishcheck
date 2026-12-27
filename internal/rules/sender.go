@@ -334,7 +334,7 @@ func exchangeAddress(s string) bool {
 }
 
 // linksOutside reports whether the mail has a link to click that leads to a
-// public site outside the companies it is addressed to. A server's alert links
+// public site outside the company it is addressed to. A server's alert links
 // to an intranet host, an IP address or the company's own site.
 func linksOutside(m *email.Message) bool {
 	return slices.ContainsFunc(m.Links, func(l email.Link) bool {
@@ -346,7 +346,8 @@ func linksOutside(m *email.Message) bool {
 			return false
 		}
 		site, ok := claimedSite(host) // not ok for a made-up TLD: backup1.contoso.local
-		return ok && !slices.ContainsFunc(m.Recipients, func(to string) bool { return onDomain(to, site) })
+		// Every recipient, or the sender could add one on the link's site.
+		return ok && (len(m.Recipients) == 0 || slices.ContainsFunc(m.Recipients, func(to string) bool { return !onDomain(to, site) }))
 	})
 }
 

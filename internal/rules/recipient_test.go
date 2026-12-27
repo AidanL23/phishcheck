@@ -46,6 +46,8 @@ func TestSenderWithoutDomain(t *testing.T) {
 			`<a href="https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fevil.net%2F">Open</a>`, high, none},
 		{"one link to the reader's company, one elsewhere", "From: Alerts <root@web01>" + to, `<a href="https://contoso.com/">Us</a>` + link, high, none},
 
+		{"the link's site added in Cc", "From: Alerts <root@web01>" + to + "\r\nCc: x@evil.net", link, high, none},
+
 		// Office machines have no real domain either.
 		{"a copier's scan", "From: Scanner <scan@mfp-2floor>" + to, "2 pages", low, none},
 		{"a server's alert with an intranet link", "From: root <root@backup1>" + to, `<a href="http://backup1.contoso.local/jobs/42">Job</a>`, low, none},

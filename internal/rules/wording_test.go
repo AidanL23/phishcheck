@@ -117,8 +117,9 @@ func TestMoneyOffer(t *testing.T) {
 func TestMailWords(t *testing.T) {
 	for _, tt := range []struct{ subject, body, want string }{
 		{"Hi", "Ihr Konto l\u00e4uft ab!", " hi ihr konto lauft ab "},
-		{"", "\u041f\u0440\u0438\u0432\u0435\u0442, Bob \u4f60\u597d 5", " bob 5 "}, // no word for the other alphabets
+		{"", "\u041f\u0440\u0438\u0432\u0435\u0442, Bob \u4f60\u597d 5", " pe bob 5 "}, // of a Russian word, only what looks Latin
 		{"", "$5M in 24h", " usd 5 m in 24 h "},
+		{"", "$$$ \uff56\uff45\uff52\uff49\uff46\uff59 stra\u00dfe", " usd verify strasse "},
 		{"", "", " "},
 	} {
 		m := &email.Message{Subject: tt.subject, TextParts: []string{tt.body}}
@@ -132,7 +133,7 @@ func TestMailWords(t *testing.T) {
 
 // TestWordingOnHugeBody: the whole text is read, and a mail can be 25 MB.
 func TestWordingOnHugeBody(t *testing.T) {
-	for _, unit := range []string{"plain words ", "\u00fcn\u00efc\u00f6d\u00e9 w\u00f6rds ", "susp\u0435nded ", "will be 24 ", "1 000 000 ", "will be suspended "} {
+	for _, unit := range []string{"plain words ", "\u00fcn\u00efc\u00f6d\u00e9 w\u00f6rds ", "susp\u0435nded ", "will be 24 ", "1 000 000 ", "will be suspended ", "\ufdfa ", "$", "$1"} {
 		m := &email.Message{From: addr("Ledger", "a@acme.com", "acme.com"), HTMLParts: []string{strings.Repeat(unit, 4<<20/len(unit))}}
 		for _, r := range []Rule{pressureWording{}, moneyOffer{}, displayNameBrandMismatch{}} {
 			start := time.Now()

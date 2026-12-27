@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -15,12 +16,13 @@ import (
 // these are supporting evidence and none is enough alone.
 
 // currencySigns become words, so that a sum keeps its currency.
-var currencySigns = strings.NewReplacer("$", " usd ", "€", " eur ", "£", " gbp ")
+var currencySigns = map[rune]string{'$': "usd", '€': "eur", '£': "gbp"}
 
 // mailWords returns what the mail says, once for each body part, with the
 // subject before it: lowercase words without accents, single-spaced, with a
 // space at each end. Hidden characters are dropped and lookalike letters
-// folded, so a disguised word reads as a person sees it.
+// folded, so a disguised word reads as a person sees it. Other letters of
+// other alphabets are left out.
 func mailWords(m *email.Message) []string {
 	bodies := slices.Clone(m.TextParts)
 	for _, h := range m.HTMLParts {
@@ -30,27 +32,57 @@ func mailWords(m *email.Message) []string {
 		bodies = []string{""}
 	}
 	for i, body := range bodies {
-		var b strings.Builder
-		b.WriteByte(' ')
-		said := foldLookalikes(noHidden(currencySigns.Replace(m.Subject + "\n" + body)))
-		for w := range strings.FieldsFuncSeq(said, notInWord) {
-			plain := plainLetters(w, false)
-			if plain == "" {
-				continue // in another alphabet
-			}
-			afterDigit := false
-			for j, r := range plain {
-				if digit := r <= '9'; j > 0 && digit != afterDigit {
-					b.WriteByte(' ') // "5M" and "24h" are two words
-				}
-				afterDigit = r <= '9'
-				b.WriteRune(r)
-			}
-			b.WriteByte(' ')
-		}
-		bodies[i] = b.String()
+		bodies[i] = plainWords(m.Subject + "\n" + body)
 	}
 	return bodies
+}
+
+// plainWords is mailWords for one text. It goes character by character, as
+// normalizing a text first can make it 18 times longer, and one can be 25 MB.
+func plainWords(s string) string {
+	const space, letter, digit = 0, 1, 2
+	out := make([]byte, 1, len(s)+2)
+	out[0] = ' '
+	last := space // what out ends in
+	end := func() {
+		if last != space {
+			out = append(out, ' ')
+			last = space
+		}
+	}
+	for _, r := range s {
+		var plain string
+		if r < unicode.MaxASCII {
+			plain = commonLetters[r][0]
+		} else if invisible(r) || unicode.Is(unicode.Mn, r) {
+			continue // it may be inside a word
+		} else if l, ok := lookalikes[r]; ok {
+			plain = commonLetters[l][0]
+		} else {
+			plain = plainLetters(string(r), false)
+		}
+		if plain == "" {
+			if r >= unicode.MaxASCII && unicode.IsLetter(r) {
+				continue // of another alphabet: dropped, but no gap
+			}
+			end()
+			if sign := currencySigns[r]; sign != "" && !bytes.HasSuffix(out, []byte(" "+sign+" ")) {
+				out = append(append(out, sign...), ' ')
+			}
+			continue
+		}
+		kind := letter
+		if plain[0] <= '9' {
+			kind = digit
+		}
+		if last != kind {
+			end() // "5M" and "24h" are two words
+		}
+		out = append(out, plain...)
+		last = kind
+	}
+	end()
+	return string(out)
 }
 
 // phrases finds many phrases in one pass: the first word of each leads to the
