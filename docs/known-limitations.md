@@ -22,6 +22,7 @@ The README lists the limitations most likely to matter. This page has the rest: 
 
 - A word is read as Latin only if it has at least one Latin letter, and all its other letters are in a short table of Cyrillic, Greek, Armenian, Cherokee and Tai Le lookalikes. So a brand name written entirely in Cyrillic lookalikes, or with a letter outside the table, isn't caught in a display name. In a link's domain, a brand spelled entirely in lookalikes is caught.
 - A brand both split and ended by blank or control characters, such as `Wells`, `Far` and `go Support` joined by Hangul fillers, isn't recognized. The name still gets `DISPLAY_NAME_OBFUSCATED`.
+- A brand in a name that runs several alphabets and three or more Ⓡ or Ⓜ signs together, such as `уⓇⒶсасоⓂPayPal`, can be missed.
 - A brand split by one of the five byte values Windows-1252 leaves unassigned, such as `Pay` and `Pal` around U+0081, isn't caught.
 - A name with broken encoding is read one way only. Mail programs differ: base64 without its padding can show as `DHLto` in one and `DHL` in another, or join two words that PhishCheck keeps apart.
 - An address on a made-up TLD that starts with the sender's own domain isn't reported: `ceo@acme.corp` in the name of a sender at `acme.co`. It looks the same as `jane@x.com` with the next word stuck to it.
@@ -40,6 +41,7 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - **"Correios" is Portuguese for post.** Another country's post office signing as "Correios de Cabo Verde" gets `DISPLAY_NAME_BRAND_MISMATCH` (10 points). Only Brazil's correios.com.br and Portugal's ctt.pt are listed.
 - **`mercadopago.com.ve` gets `URL_LOOKALIKE_DOMAIN`**, as one letter from mercadopago.com.pe. MercadoLibre left its Venezuelan business in 2017, so it isn't listed among Mercado Pago's country sites.
 - **Names that mix alphabets in one word**, such as `SMSка`, get `DISPLAY_NAME_OBFUSCATED`. Alone that scores 10, still `CLEAN`.
+- **Honest sender names in Cyrillic or Greek are barely tested.** None of the 166 legitimate emails used for tuning has one, so false alarms on them are checked only with made-up names. 52 of the phishing emails do.
 - **A server that writes its DMARC result in a lower header of its own**, below another under the same ID (OpenDMARC under OpenDKIM), gets no DMARC pass. Its findings stay as they would without one.
 
 Short brand names and crypto.com are skipped in the one-character lookalike comparison, because they have too many honest neighbors.
