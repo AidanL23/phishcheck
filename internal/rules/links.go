@@ -147,26 +147,10 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 		ownSite := senderSite != "" && sameDomain(sites[len(sites)-1], senderSite)
 		shown := l.Text
 		mismatch, brand := claimsOtherSite(l.Text, sites, ownSite)
-		if l.Joined != "" && (!mismatch || ownSite && !brand) {
-			// Text across block tags is spaced, as a client usually draws it,
-			// but CSS can draw "portal.acme</div><div>.com" on one line, so the
-			// joined reading counts too (#50 and its reviews). Also when the
-			// spaced text names another site, if the joined one names a brand,
-			// which makes a LOW finding HIGH.
-			if jm, jb := claimsOtherSite(l.Joined, sites, ownSite); jm && (!mismatch || jb) {
-				mismatch, brand, shown = true, jb, l.Joined
-			}
-		}
-		// Main's reading, with no gap at any block tag, counts for a
-		// brand's own domain only (see gluedBrand), as does the one where
-		// cells touch whatever whitespace the source has between them, and
-		// each domain the joined reading would be without a lone word it
-		// glued on: "Visit</div><div>paypal.c</div><div>om" joins as
-		// Visitpaypal.com but may read paypal.com (review of PR #53).
-		for _, g := range append([]string{l.Glued, l.Touching}, apartReadings(l, sites)...) {
-			if g != "" && !brand && gluedBrand(g, sites) {
-				mismatch, brand, shown = true, true, g
-			}
+		// A brand's own domain can be split across blocks (see gluedBrand),
+		// which also makes a LOW finding HIGH.
+		if !brand && gluedBrand(l.Glued, sites) {
+			mismatch, brand, shown = true, true, l.Glued
 		}
 		if !mismatch {
 			continue
@@ -237,77 +221,18 @@ func claimsOtherSite(text string, sites []string, checkBrand bool) (mismatch, br
 }
 
 // gluedBrand reports whether text, read with no gap at any block tag, names a
-// listed brand's own domain or one imitating it: one edit away or spelled with
-// lookalike letters. A brand's own TLD or name inside another domain doesn't
-// count here: "shipped.</div><div>UPS" and "PayPal.</div><div>Secure" are two
-// sentences, while "www.payp</div><div>al.com" is a split brand that main
-// caught (review of PR #53). More than maxTextDomains other sites counts as
-// a brand, as in claimsOtherSite, so padding can't hide one behind the cap;
-// main flagged those too. Each word counts once: a partner named in every
-// cell is one site. A lookalike made by gluing a cell onto the front of
-// the link's own domain is no lure: "Step 1</td>\n<td>paypal.com" glues to
-// 1paypal.com on a link to paypal.com. Any other lookalike of it still is,
-// as the same text in one piece would be ("pa</td><td>ypa1.com"), and so
-// is a brand glued from pieces ("pay</td><td>pal.com" on a link to
-// pal.com) (reviews of PR #53).
+// listed brand's own domain, also in lookalike letters: "www.payp</div><div>
+// al.com". No other domain counts, because glued sentences look like one:
+// "shipped.</div><div>UPS" is not a link to shipped.ups. The domain that owns
+// the link, last in sites, is no lure.
 func gluedBrand(text string, sites []string) bool {
-	own := func(d string) bool { return slices.Contains(sites, d) || sameBrand(d, sites[len(sites)-1]) }
-	var seen []string // the words naming another site, each once
-	for word := range domainWords(strings.ToLower(visible(text))) {
+	for word := range domainWords(foldDomain(strings.ToLower(visible(text)))) {
 		claimed, ok := claimedSite(word)
-		if !ok || slices.Contains(sites, claimed) || slices.Contains(seen, word) || sameBrand(claimed, sites[len(sites)-1]) {
-			continue
-		}
-		if len(seen) == maxTextDomains {
-			return true
-		}
-		seen = append(seen, word)
-		if brandDomain(claimed) {
-			return true
-		}
-		u := idnHost(claimed).unicode
-		if target := oneEditTarget(u); target != "" && !(own(target) && strings.HasSuffix(u, target)) {
-			return true
-		}
-		if folded := foldDomain(u); folded != u && brandDomain(folded) {
+		if ok && brandDomain(claimed) && !slices.Contains(sites, claimed) && !sameBrand(claimed, sites[len(sites)-1]) {
 			return true
 		}
 	}
 	return false
-}
-
-// apartReadings returns the words of l.Apart to check for a brand: on each
-// line, the words after the joined one, leaving out each that ends a longer
-// reading naming one of sites. Then the lone words before it were the start
-// of that site's domain, not words of their own, and "p</div><div>aypal.c
-// </div><div>om" on a link to paypal.com is paypal.com, not the lookalike
-// aypal.com, also after "Visit</div><div>".
-func apartReadings(l email.Link, sites []string) []string {
-	if l.Apart == "" {
-		return nil
-	}
-	var own []string
-	for word := range domainWords(strings.ToLower(visible(l.Apart))) {
-		if claimed, ok := claimedSite(word); ok && (slices.Contains(sites, claimed) || sameBrand(claimed, sites[len(sites)-1])) {
-			own = append(own, word)
-		}
-	}
-	var out []string
-	for line := range strings.Lines(l.Apart) {
-		for i, w := range strings.Fields(line) {
-			if i == 0 {
-				continue // the joined word: Joined already counts
-			}
-			ends := false
-			for word := range domainWords(strings.ToLower(visible(w))) {
-				ends = ends || slices.ContainsFunc(own, func(o string) bool { return strings.HasSuffix(o, word) })
-			}
-			if !ends {
-				out = append(out, w)
-			}
-		}
-	}
-	return out
 }
 
 // brandDomain reports whether rd is in a listed brand's Domains.
@@ -370,14 +295,9 @@ func siteOf(host string) string {
 // "3.9" as 3.0.0.9, but a reader sees a number: "Rated 3.9", "$15.50" (#50).
 func claimedSite(word string) (site string, ok bool) {
 	word = strings.TrimSuffix(word, ".")
-	// Only a four-part address counts as an IP (#50), or a three-part one
-	// whose last part has five characters or more, which no thousands group
-	// or year has: 185.220.26132 opens 185.220.102.20, while 1.234.567 is a
-	// number and 01.11.2025 a date.
 	// Any other number, such as 3.9 or 3.14159, ends in a label no public
-	// suffix has, so the check below rejects it too, without the cost of
-	// parsing it.
-	if dots := strings.Count(word, "."); dots == 3 || dots == 2 && len(word)-strings.LastIndexByte(word, '.')-1 >= 5 {
+	// suffix has, so the check below rejects it, without the cost of parsing it.
+	if strings.Count(word, ".") == 3 {
 		if ip, ok := ipHost(word); ok {
 			return ip.String(), true
 		}

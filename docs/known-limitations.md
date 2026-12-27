@@ -6,11 +6,9 @@ The README lists the limitations most likely to matter. This page has the rest: 
 
 ### Link text
 
-- **A capitalized domain split after its dot is missed.** `paypal.</div><div>COM` or `paypal.</div><div>Com` reads as two words, because a sentence followed by one capitalized word must: `shipped.</div><div>UPS`, `30s.</div><div>How?` and `Mutual.</div><div>INSURANCE` would otherwise read as domains.
-- **A split inside a label stops where the label so far is a whole TLD**, as `mercadopago.com</div><div>paypal` must. So `www.p</div><div>a</div><div>ypal.com` stops at `.pa`.
-- **A domain that hides its first letters in another cell is missed unless it is a listed brand's.** `<td>s</td><td>potify.com</td>` on a link to potify.com draws as spotify.com. Cells, and blocks drawn inline by a CSS class or a `<style>` sheet, read as separate words, as `<div>Visit</div><div>example.com</div>` must. Only a `style` attribute on the element itself is read.
-- **A brand split after words in blocks of their own can be padded out.** For `Visit</div><div>paypal.c</div><div>om`, PhishCheck also reads the domain from after each lone word that a split label pulls in, and counts it for a listed brand only. It keeps 20 of these words per link, so a huge link can't copy itself once per block. A sender who passes DMARC for its own domain can fill those 20 with split pieces of that domain first. The brand after them then reads as `Visitpaypal.com`, and the link is Low instead of High.
-- **Short IP forms are missed in link text.** A browser opens `185.14448788` or `3118230036` as 185.220.101.4. In text, two-part and one-part numbers read as numbers (`3.14159`, `12.500`), as does a three-part one whose last part has fewer than five digits. As a link's real host, every form is caught.
+- **A domain split across cells or blocks is missed unless it is a listed brand's own.** `www.irs.g</td><td>ov` and `185.220.</td><td>101.4` read as separate words, because `shipped.</div><div>UPS` and `Rated 3.</td><td>9 stars` must. For the brands PhishCheck lists, the text is also read with no gaps, so `payp</td><td>al.com` is caught. A `display:inline` style makes no difference.
+- **A word in the block before a split brand hides it.** `Visit</div><div>paypal</div><div>.com` reads as `Visitpaypal.com`. A split lookalike, such as `payp</td><td>a1.com`, is judged as `a1.com`, so on a verified sender's own link it is Low instead of High. An attacker gains little from any of these splits: a button that says "Log in" names no site, so there is nothing to compare.
+- **Short IP forms are missed in link text.** A browser opens `185.220.26132`, `185.14448788` or `3118230036` as an IP address. In text, only the four-part form counts, because the others read as numbers (`3.14159`, `1.234.567`). As a link's real host, every form is caught.
 
 ### Links that aren't compared
 
@@ -23,6 +21,10 @@ The README lists the limitations most likely to matter. This page has the rest: 
 ### Sender names
 
 - A word is read as Latin only if it has at least one Latin letter, and all its other letters are in a short table of Cyrillic, Greek, Armenian, Cherokee and Tai Le lookalikes. So a brand name written entirely in Cyrillic lookalikes, or with a letter outside the table, isn't caught in a display name. In a link's domain, a brand spelled entirely in lookalikes is caught.
+- A brand both split and ended by blank or control characters, such as `Wells`, `Far` and `go Support` joined by Hangul fillers, isn't recognized. The name still gets `DISPLAY_NAME_OBFUSCATED`.
+- A brand split by one of the five byte values Windows-1252 leaves unassigned, such as `Pay` and `Pal` around U+0081, isn't caught.
+- A name with broken encoding is read one way only. Mail programs differ: base64 without its padding can show as `DHLto` in one and `DHL` in another, or join two words that PhishCheck keeps apart.
+- An address on a made-up TLD that starts with the sender's own domain isn't reported: `ceo@acme.corp` in the name of a sender at `acme.co`. It looks the same as `jane@x.com` with the next word stuck to it.
 - Swaps between Latin letters, such as `lNC` with a small L, aren't caught.
 - A sender with no TLD gets only `SENDER_DOMAIN_NO_TLD` (Low), which alone still scores `CLEAN`.
 
