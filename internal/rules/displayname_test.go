@@ -94,6 +94,11 @@ func TestNameChecksWithoutAddress(t *testing.T) {
 		{displayNameBrandMismatch{}, "PayPal <service@mail.paypal.com>>", ""},
 		{displayNameBrandMismatch{}, "PayPal <mailto:service@paypal.com>", ""},
 		{displayNameBrandMismatch{}, "PayPal <x y@paypal.com.evil.net>", `"PayPal" <address unreadable> (brand: paypal)`},
+		// Only what was written as the address can say so.
+		{displayNameBrandMismatch{}, "PayPal <x y@evil.net> @paypal.com", `"PayPal" <address unreadable> (brand: paypal)`},
+		{displayNameBrandMismatch{}, "PayPal <x y@evil.net> (@paypal.com)", `"PayPal" <address unreadable> (brand: paypal)`},
+		{displayNameBrandMismatch{}, `PayPal <x y@evil.net> "<@paypal.com"`, `"PayPal" <address unreadable> (brand: paypal)`},
+		{displayNameBrandMismatch{}, "PayPal <x y@evil.net (@paypal.com)>", `"PayPal" <address unreadable> (brand: paypal)`},
 		{displayNameBrandMismatch{}, `"PayPal @paypal.com" <s7673>`, `"PayPal @paypal.com" <address unreadable> (brand: paypal)`},
 		{displayNameObfuscated{}, "P\u0430yPal <a@b@c.com>", `<address unreadable> reads as "PayPal", spelled "P\u0430yPal"`},
 		{displayNameObfuscated{}, "PayPal <>", ""},

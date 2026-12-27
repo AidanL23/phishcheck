@@ -262,16 +262,18 @@ func hostOf(u *url.URL) string {
 // or padding with one URL would hide every URL after it.
 func extractTextLinks(s string) []Link {
 	var links []Link
+	var marker v3Marker
 	seen := make(map[string]bool)
-	for len(links) <= maxLinks {
-		loc := bareURL.FindStringIndex(s)
+	for pos := 0; len(links) <= maxLinks; {
+		loc := bareURL.FindStringIndex(s[pos:])
 		if loc == nil {
 			break
 		}
-		// The scan goes on from the end of the match, not of a longer v3
-		// link, or that could swallow another link.
-		u := strings.TrimRight(s[loc[0]:loc[1]+v3Tail(s[loc[0]:loc[1]], s[loc[1]:])], ".,;:!?")
-		s = s[loc[1]:]
+		start, end := pos+loc[0], pos+loc[1]
+		u := strings.TrimRight(s[start:marker.linkEnd(s, start, end)], ".,;:!?")
+		// Not from the end of a longer v3 link, or that could swallow
+		// another link.
+		pos = end
 		if !seen[u] {
 			seen[u] = true
 			links = append(links, Link{Href: u, Source: SourceText})
@@ -287,24 +289,40 @@ var (
 	v3End    = regexp.MustCompile(`^__;[\w=-]*![^\s\p{Z}<>"'\)\]]*`)
 )
 
-// v3Tail returns how many bytes of rest, the text after link, still belong to
-// it. That is 0 unless link is a Proofpoint v3 link cut short: its target can
-// hold characters that end any other link, and without its end it can't be
-// decoded (#58). It looks MaxURLBytes ahead, so a body full of cut links
-// isn't read to the end for each.
-func v3Tail(link, rest string) int {
+// v3Marker is the last end marker linkEnd looked at. Many cut links can come
+// before one marker, and reading up to it again for each is slow.
+type v3Marker struct {
+	at    int // where its "__;" is
+	after int // the last space before it is just before here
+	end   int // where the link it ends stops; at if it ends none
+}
+
+// linkEnd returns where the link s[start:end] stops. That is end, unless it is
+// a Proofpoint v3 link cut short: its target can hold characters that end any
+// other link, and without its end it can't be decoded (#58). The marker must
+// be within MaxURLBytes, with no space before it.
+func (m *v3Marker) linkEnd(s string, start, end int) int {
+	link := s[start:end]
 	if !v3Prefix.MatchString(link) || strings.Contains(link, "__;") {
-		return 0
+		return end
 	}
-	i := strings.Index(rest[:min(len(rest), MaxURLBytes)], "__;")
-	if i < 0 || strings.ContainsFunc(rest[:i], unicode.IsSpace) {
-		return 0
+	i := strings.Index(s[end:min(len(s), end+MaxURLBytes)], "__;")
+	if i < 0 {
+		return end
 	}
-	end := v3End.FindString(rest[i:min(len(rest), i+MaxURLBytes)])
-	if end == "" {
-		return 0
+	if at := end + i; at != m.at {
+		// Only the text since the last marker is new.
+		from := max(m.at, at-MaxURLBytes)
+		if i := strings.LastIndexFunc(s[from:at], unicode.IsSpace); i >= 0 {
+			m.after = from + i + 1
+		}
+		m.at = at
+		m.end = at + len(v3End.FindString(s[at:min(len(s), at+MaxURLBytes)]))
 	}
-	return i + len(end)
+	if m.end == m.at || end < m.after {
+		return end
+	}
+	return m.end
 }
 
 // URLs returns each absolute URL in m once, in first-seen order, spelled as

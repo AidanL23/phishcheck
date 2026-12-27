@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/net/html/charset"
 	"golang.org/x/net/idna"
@@ -157,7 +158,7 @@ func parseReplyTo(m *Message, raw string, lim *replyToLimit) []*Address {
 			if c != ',' && c != ';' && c != '>' {
 				continue
 			}
-			if name, address := recoverMailbox(raw[start:i]); address != "" {
+			if name, address, _ := recoverMailbox(raw[start:i]); address != "" {
 				list = append(list, &mail.Address{Name: name, Address: address})
 			}
 			start = min(i+1, len(raw))
@@ -189,10 +190,10 @@ func parseReplyTo(m *Message, raw string, lim *replyToLimit) []*Address {
 // `john@paypal.com <x@evil.net>` spoof (see recoverMailbox). The error is
 // recorded either way.
 func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
-	name, address := recoverMailbox(raw)
+	name, address, unread := recoverMailbox(raw)
 	if address == "" {
 		m.addParseError("%s: %v: %s", field, parseErr, clip(raw))
-		return &Address{Name: name, Raw: strings.ToValidUTF8(raw, "\uFFFD")}
+		return &Address{Name: name, Unread: strings.ToValidUTF8(unread, "\uFFFD"), Raw: strings.ToValidUTF8(raw, "\uFFFD")}
 	}
 	m.addParseError("%s: %v; recovered <%s> from %s", field, parseErr, address, clip(raw))
 	return newAddress(m, field, raw, &mail.Address{Name: name, Address: address})
@@ -201,40 +202,58 @@ func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
 // recoverMailbox reads a mailbox net/mail rejects. The address is what the
 // last "<" opens, closed or not, or a last word that has the only "@", without
 // the spaces around it that some kits leave (#68). The name is the text
-// before it, and is kept when the address can't be read, for the name rules.
-// With no "<", text that has an "@", decoded or not, may be the address
-// itself, so it is no name. What is in quotes is never the address:
-// `"PayPal <service@paypal.com>" x@evil.net` is from evil.net.
-func recoverMailbox(raw string) (name, address string) {
-	raw = strings.TrimSpace(raw)
+// before it. When the text in <> is no address, the name is kept for the name
+// rules and that text returned as unread. With no "<", text that has an "@",
+// decoded or not, may be the address itself, so it is no name.
+//
+// What is in quotes is not the address, as `"PayPal <service@paypal.com>"
+// x@evil.net` is from evil.net, unless none can be read outside them.
+func recoverMailbox(raw string) (name, address, unread string) {
+	raw = strings.TrimRightFunc(raw, func(r rune) bool { return r == '<' || unicode.IsSpace(r) })
+	name, address, unread = readMailbox(raw, blankQuoted(raw))
+	if address == "" {
+		if n, a, _ := readMailbox(raw, raw); a != "" {
+			return n, a, ""
+		}
+	}
+	return name, address, unread
+}
+
+// readMailbox is recoverMailbox with the address looked for in text, which is
+// raw or raw with the quoted parts blanked.
+func readMailbox(raw, text string) (name, address, unread string) {
 	recoverName := func(phrase string) string {
 		return decodeName(strings.Trim(strings.TrimSpace(phrase), `"`))
 	}
 	var phrase, spec string
-	unquoted := blankQuoted(raw)
-	lt, gt := strings.LastIndexByte(unquoted, '<'), strings.LastIndexByte(unquoted, '>')
+	lt := strings.LastIndexByte(text, '<')
 	switch {
-	case lt >= 0 && gt > lt:
-		phrase, spec = raw[:lt], raw[lt+1:gt]
 	case lt >= 0:
 		phrase, spec = raw[:lt], raw[lt+1:]
-	case strings.Count(unquoted, "@") == 1:
-		word := strings.LastIndexFunc(unquoted, unicode.IsSpace) + 1 // 0 if raw is one word
+		if gt := strings.IndexByte(text[lt:], '>'); gt >= 0 {
+			spec = raw[lt+1 : lt+gt]
+		}
+	case strings.Count(text, "@") == 1:
+		word := 0 // where the last word starts
+		if i := strings.LastIndexFunc(text, unicode.IsSpace); i >= 0 {
+			_, n := utf8.DecodeRuneInString(text[i:])
+			word = i + n
+		}
 		phrase, spec = raw[:word], raw[word:]
-	case !strings.Contains(unquoted, "@"):
+	case !strings.Contains(text, "@"):
 		if name = recoverName(raw); strings.Contains(name, "@") {
 			name = ""
 		}
-		return name, ""
+		return name, "", ""
 	}
 	a, err := addrParser.Parse("<" + strings.TrimSpace(spec) + ">")
 	if err == nil {
-		return recoverName(phrase), a.Address
+		return recoverName(phrase), a.Address, ""
 	}
 	if lt >= 0 {
-		return recoverName(phrase), ""
+		return recoverName(phrase), "", spec
 	}
-	return "", ""
+	return "", "", ""
 }
 
 // blankQuoted returns s with each byte inside double quotes as "_", so an

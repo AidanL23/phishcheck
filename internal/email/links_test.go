@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AidanL23/phishcheck/internal/email"
 )
@@ -155,6 +156,32 @@ func TestLinkCapTextRepeats(t *testing.T) {
 	want := []string{"http://example.com/", "http://example.net/bad"}
 	if got := m.URLs(); !slices.Equal(got, want) {
 		t.Errorf("URLs\n got: %q\nwant: %q", got, want)
+	}
+}
+
+// TestTextProofpointV3IsFast: cut links that share one far end marker must not
+// each read up to it: this body took 13 times as long as one with no marker.
+func TestTextProofpointV3IsFast(t *testing.T) {
+	const cut = "https://urldefense.com/v3/__)"
+	for name, end := range map[string]string{
+		"no signature":      "__;" + strings.Repeat("a", 2100),
+		"space before it":   " " + strings.Repeat("b", 200) + "__;!!abc!sig$",
+		"signature, no end": "__;!" + strings.Repeat("a", 2100),
+	} {
+		block := strings.Repeat(cut, 60) + end + "\n"
+		parse := func(block string) time.Duration {
+			raw := "From: a@b.com\nContent-Type: text/plain\n\n" + strings.Repeat(block, 3<<20/len(block))
+			start := time.Now()
+			if _, err := email.Parse([]byte(raw), email.Options{}); err != nil {
+				t.Fatal(err)
+			}
+			return time.Since(start)
+		}
+		// Against the same body with no marker, so a slow machine is fine.
+		plain, marked := parse(strings.ReplaceAll(block, "__;", "xx;")), parse(block)
+		if marked > 5*plain {
+			t.Errorf("%s: took %v, and %v with no marker", name, marked, plain)
+		}
 	}
 }
 

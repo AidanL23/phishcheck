@@ -203,12 +203,10 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 	}
 	// Of an address that can't be read, the domain can still be plain, as in
 	// <service @paypal.com>. It counts only for the brand: that mail is broken,
-	// not an imitation.
+	// not an imitation. With two, which one is meant isn't clear.
 	unread := ""
-	if lt := strings.LastIndexByte(m.From.Raw, '<'); m.From.Address == "" && lt >= 0 {
-		if found := embeddedDomain.FindAllStringSubmatch(strings.ToLower(m.From.Raw[lt:]), -1); len(found) > 0 {
-			unread, _ = email.RegisteredDomain(found[len(found)-1][1]) // "" if it has none
-		}
+	if found := embeddedDomain.FindStringSubmatch(strings.ToLower(m.From.Unread)); found != nil && strings.Count(m.From.Unread, "@") == 1 {
+		unread, _ = email.RegisteredDomain(found[1]) // "" if it has none
 	}
 	var out []Finding
 	seen := map[string]bool{} // one finding per brand, however many readings name it

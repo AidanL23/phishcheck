@@ -45,6 +45,7 @@ func (m *Message) Unwrap(href string) (target, host string, ok bool) {
 type Address struct {
 	Name             string // display name with each encoded-word decoded on its own, as Thunderbird shows it; a word that can't be decoded stays as written; empty if none
 	Address          string // local@domain; empty if it could not be read, even if Name could
+	Unread           string // what was written between < and > when it is no address; else ""
 	Domain           string // lowercased part after the last '@'; the DNS rules look this up
 	RegisteredDomain string // eTLD+1 of Domain; empty means unknown, so never treat two empties as a match
 	Raw              string // header value as received, kept as evidence
@@ -135,7 +136,7 @@ func (m *Message) stringFields() []*string {
 }
 
 func (a *Address) stringFields() []*string {
-	return []*string{&a.Name, &a.Address, &a.Domain, &a.RegisteredDomain, &a.Raw}
+	return []*string{&a.Name, &a.Address, &a.Unread, &a.Domain, &a.RegisteredDomain, &a.Raw}
 }
 
 // Index is an int, so it is not listed.
