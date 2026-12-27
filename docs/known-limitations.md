@@ -41,6 +41,7 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - **"Correios" is Portuguese for post.** Another country's post office signing as "Correios de Cabo Verde" gets `DISPLAY_NAME_BRAND_MISMATCH` (10 points). Only Brazil's correios.com.br and Portugal's ctt.pt are listed.
 - **`mercadopago.com.ve` gets `URL_LOOKALIKE_DOMAIN`**, as one letter from mercadopago.com.pe. MercadoLibre left its Venezuelan business in 2017, so it isn't listed among Mercado Pago's country sites.
 - **Names that mix alphabets in one word**, such as `SMSка`, get `DISPLAY_NAME_OBFUSCATED`. Alone that scores 10, still `CLEAN`.
+- **A link whose own domain is split inside a word across cells or blocks**, such as `<td>s</td><td>potify.com</td>` on a link to spotify.com, gets `LINK_TEXT_MISMATCH` (High), because it reads as potify.com. A `display:inline` style makes no difference. The text without gaps can't clear it, or `www.chase.com</div><div>.evil.net` would pass on a link to evil.net. A split at a dot, or across inline tags such as `<span>`, is fine.
 - **Honest sender names in Cyrillic or Greek are barely tested.** None of the 166 legitimate emails used for tuning has one, so false alarms on them are checked only with made-up names. 52 of the phishing emails do.
 - **A server that writes its DMARC result in a lower header of its own**, below another under the same ID (OpenDMARC under OpenDKIM), gets no DMARC pass. Its findings stay as they would without one.
 
