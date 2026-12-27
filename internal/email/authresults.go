@@ -18,6 +18,7 @@ type AuthResult struct {
 	DMARCFailed  bool     // some dmarc result in this header was fail, even if DMARC is a pass
 	SPFPassed    []string // domains SPF passed for (smtp.mailfrom), lowercased; "" is one the header doesn't name
 	DKIMPassed   []string // domains with a DKIM signature that passed (header.d or header.i), lowercased; "" as in SPFPassed
+	Unchecked    []string // domains whose SPF or DKIM check gave temperror, lowercased; "" as in SPFPassed
 	Encoded      bool     // the whole header was encoded-words, so a pass in it is no proof (see ParseAuthResults)
 	Trusted      bool
 	Raw          string // the value, decoded if it was encoded; used as evidence
@@ -32,6 +33,9 @@ func (a *AuthResult) stringFields() []*string {
 	}
 	for i := range a.DKIMPassed {
 		out = append(out, &a.DKIMPassed[i])
+	}
+	for i := range a.Unchecked {
+		out = append(out, &a.Unchecked[i])
 	}
 	return out
 }
@@ -85,13 +89,19 @@ func ParseAuthResults(value, trustedAuthserv string) AuthResult {
 		switch strings.ToLower(method) {
 		case "spf":
 			ar.SPF = better(ar.SPF, result)
-			if result == "pass" {
-				ar.SPFPassed = append(ar.SPFPassed, domainOf(fields[1:], "smtp.mailfrom"))
+			switch domain := domainOf(fields[1:], "smtp.mailfrom"); result {
+			case "pass":
+				ar.SPFPassed = append(ar.SPFPassed, domain)
+			case "temperror":
+				ar.Unchecked = append(ar.Unchecked, domain)
 			}
 		case "dkim":
 			ar.DKIM = better(ar.DKIM, result)
-			if result == "pass" {
-				ar.DKIMPassed = append(ar.DKIMPassed, domainOf(fields[1:], "header.d", "header.i"))
+			switch domain := domainOf(fields[1:], "header.d", "header.i"); result {
+			case "pass":
+				ar.DKIMPassed = append(ar.DKIMPassed, domain)
+			case "temperror":
+				ar.Unchecked = append(ar.Unchecked, domain)
 			}
 		case "dmarc":
 			// A pass for one From beside a fail for another (two From
@@ -144,11 +154,17 @@ func property(fields []string, key string) string {
 }
 
 // fieldsQuoted is strings.Fields, but spaces inside double quotes don't split.
-// The sender chooses the text in smtp.mailfrom="x@acme.com y"@evil.net.
+// The sender chooses the text in smtp.mailfrom="x@acme.com y"@evil.net, and
+// can put a quote in it as \".
 func fieldsQuoted(s string) []string {
-	quoted := false
+	quoted, escaped := false, false
 	return strings.FieldsFunc(s, func(r rune) bool {
-		if r == '"' {
+		switch {
+		case escaped:
+			escaped = false
+		case r == '\\' && quoted:
+			escaped = true
+		case r == '"':
 			quoted = !quoted
 		}
 		return !quoted && unicode.IsSpace(r)

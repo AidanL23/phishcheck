@@ -104,16 +104,15 @@ func (r authSenderUnverified) Check(_ context.Context, m *email.Message) []Findi
 	// Microsoft writes no SPF result for mail inside one organization, and
 	// dmarc=bestguesspass when SPF or DKIM passed without a DMARC record.
 	// Gmail writes no DMARC result without a record, so it stays quiet there.
-	if ar.SPF == "" || ar.DMARC != "none" {
+	// No DKIM result means it is in another header, or wasn't checked: an
+	// unsigned mail gets dkim=none.
+	if ar.SPF == "" || ar.DKIM == "" || ar.DMARC != "none" {
 		return nil
 	}
-	// A check that couldn't be made, or a pass for a domain the header doesn't
-	// name, may well back up this one.
-	if ar.SPF == "temperror" || ar.DKIM == "temperror" {
-		return nil
-	}
+	// A domain the header doesn't name may well be this one.
 	backsFrom := func(d string) bool { return d == "" || dmarcFromIs(d, m.From.RegisteredDomain) }
-	if slices.ContainsFunc(ar.SPFPassed, backsFrom) || slices.ContainsFunc(ar.DKIMPassed, backsFrom) {
+	if slices.ContainsFunc(ar.SPFPassed, backsFrom) || slices.ContainsFunc(ar.DKIMPassed, backsFrom) ||
+		slices.ContainsFunc(ar.Unchecked, backsFrom) { // it might have passed
 		return nil
 	}
 	f := Finding{

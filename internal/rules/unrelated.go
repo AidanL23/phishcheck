@@ -3,6 +3,7 @@ package rules
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -41,41 +42,46 @@ func (r senderDomainUnrelated) Check(_ context.Context, m *email.Message) []Find
 	}
 	local, _, _ := strings.Cut(m.From.Address, "@")
 	local, _, _ = strings.Cut(local, "+")
-	oneWord := false // the address has one word of the name
+	branded := len(brandsInName(shown)) > 0 // "Ledger Live" is no person
+	oneWord := false                        // the address has one word of the name
 	for _, n := range name {
-		if n.fits(label) || n.isPerson(local) {
+		if n.fits(label) || !branded && n.isPerson(local) {
 			return nil
 		}
-		oneWord = oneWord || slices.ContainsFunc(n.parts, func(p string) bool {
+		oneWord = oneWord || !branded && slices.ContainsFunc(n.parts, func(p string) bool {
 			return len(p) >= 3 && !roleWords[p] && strings.Contains(plainLetters(local, false), p)
 		})
 	}
 
 	names := mentionOf(label)
-	web, linkFits, designed, anchors := false, false, false, 0
+	web, fitting := 0, 0 // links to click, and those to the site of the sender's name
+	designed, anchors := false, 0
 	for _, l := range m.Links {
 		// Also an attached image (cid:), which has no host.
 		designed = designed || l.Source != email.SourceHTMLAnchor && l.Source != email.SourceText
-		host := idnHost(destinationOf(m, l).host).unicode
+		d := destinationOf(m, l)
+		host := idnHost(d.host).unicode
 		if host == "" {
 			continue
 		}
-		if names(host) {
+		if names(host) || names(pathOf(d.href)) {
 			return nil
 		}
 		if l.Source == email.SourceHTMLImg {
 			continue
 		}
-		web = true
+		web++
 		if l.Source == email.SourceHTMLAnchor {
 			anchors++
 		}
-		if rd, err := email.RegisteredDomain(host); err == nil && !linkFits {
+		if rd, err := email.RegisteredDomain(host); err == nil {
 			site, _, _ := strings.Cut(rd, ".")
-			linkFits = name[0].is(site) || name[1].is(site)
+			if name[0].is(site) || name[1].is(site) {
+				fitting++
+			}
 		}
 	}
-	if !web {
+	if web == 0 {
 		return nil // with nothing to click, a personal note is as likely
 	}
 	if names(m.Subject) || slices.ContainsFunc(m.TextParts, names) ||
@@ -88,11 +94,12 @@ func (r senderDomainUnrelated) Check(_ context.Context, m *email.Message) []Find
 		Description: "The sender's domain has nothing to do with the mail: not the sender's name, the subject, the text or any link",
 		Evidence:    fmt.Sprintf("%q is not mentioned; From: %s", clipAddress(m.From.RegisteredDomain), fromEvidence(m.From.Name, m.From.Address)),
 	}
-	// Milder for a plain note, a mailbox such as bob@ from Bob Lee, or a link
-	// to the site of the sender's name: a small shop whose mail comes from
-	// another domain. All the honest mail this fired on while tuning, but one,
-	// was of these kinds.
-	if linkFits || oneWord || !designed && anchors < 3 {
+	// Milder for a plain note, a mailbox such as bob@ from Bob Lee, or links
+	// only to the site of the sender's name: a small shop whose mail comes from
+	// another domain. One such link among others proves nothing, as phishing
+	// copies a brand's whole footer. All the honest mail this fired on while
+	// tuning, but one, was of these kinds.
+	if fitting == web || oneWord || !designed && anchors < 3 {
 		f.Severity = pb.Severity_SEVERITY_LOW
 	}
 	return []Finding{f}
@@ -104,14 +111,26 @@ func (r senderDomainUnrelated) Check(_ context.Context, m *email.Message) []Find
 // also across spaces, so "Example Shop" is found for example-shop.de.
 func mentionOf(label string) func(string) bool {
 	plain, spelled := plainLetters(label, false), plainLetters(label, true)
+	var words []string // of a short label: "e-on" is also written "E.ON"
+	for w := range strings.SplitSeq(label, "-") {
+		words = append(words, plainLetters(w, false))
+	}
 	return func(text string) bool {
 		for _, spell := range []bool{false, true} {
 			if spell && isASCII(text) {
 				break // reads the same
 			}
 			if len(plain) < 5 {
+				next := 0 // the word of label expected now
 				for w := range strings.FieldsFuncSeq(text, notInWord) {
-					if p := plainLetters(w, spell); p == plain || p == spelled {
+					p := plainLetters(w, spell)
+					if p != words[next] {
+						next = 0
+					}
+					if p == words[next] {
+						next++
+					}
+					if p == plain || p == spelled || next == len(words) {
 						return true
 					}
 				}
@@ -123,6 +142,20 @@ func mentionOf(label string) func(string) bool {
 		}
 		return false
 	}
+}
+
+// pathOf returns the path of a URL, without its host or query: a sender's page
+// on another site has its name there, as in facebook.com/jtidrive.
+func pathOf(href string) string {
+	_, rest, _ := strings.Cut(href, "//") // not "://", which "//example.net/x" lacks
+	_, path, _ := strings.Cut(rest, "/")
+	if end := strings.IndexAny(path, "?#"); end >= 0 {
+		path = path[:end]
+	}
+	if plain, err := url.PathUnescape(path); err == nil {
+		return plain
+	}
+	return path
 }
 
 func notInWord(r rune) bool {
@@ -284,8 +317,8 @@ var roleWords = map[string]bool{
 // is reports whether a domain's main label is the name itself. A label that
 // only has the name in it (ledger-verify) may be anyone's.
 func (n senderName) is(label string) bool {
-	site := plainLetters(label, false)
-	return site != "" && (site == n.whole || site == n.core)
+	site, spelled := plainLetters(label, false), plainLetters(label, true)
+	return site != "" && (site == n.whole || site == n.core || spelled == n.whole || spelled == n.core)
 }
 
 // fits reports whether the name and a domain's main label could belong
@@ -295,24 +328,29 @@ func (n senderName) fits(label string) bool {
 	if n.is(label) {
 		return true
 	}
-	site := plainLetters(label, false)
 	if n.core == "" {
 		return false // "Security" fits no account-security-check.com
 	}
-	if len(site) >= 3 && strings.Contains(n.whole, site) || len(n.core) >= 3 && strings.Contains(site, n.core) {
-		return true
-	}
-	for p := range strings.SplitSeq(label, "-") {
-		if p = plainLetters(p, false); len(p) >= 4 && !roleWords[p] && strings.Contains(n.whole, p) {
+	for _, spell := range []bool{false, true} {
+		site := plainLetters(label, spell)
+		if len(site) >= 3 && strings.Contains(n.whole, site) || len(n.core) >= 3 && strings.Contains(site, n.core) {
+			return true
+		}
+		for p := range strings.SplitSeq(label, "-") {
+			if p = plainLetters(p, spell); len(p) >= 4 && !roleWords[p] && strings.Contains(n.whole, p) {
+				return true
+			}
+		}
+		for _, p := range n.parts {
+			if !roleWords[p] && (len(p) >= 4 && strings.Contains(site, p) || len(p) == 3 && strings.HasPrefix(site, p)) {
+				return true
+			}
+		}
+		if len(n.initials) >= 2 && n.initials == site || len(n.initials) >= 3 && strings.Contains(site, n.initials) {
 			return true
 		}
 	}
-	for _, p := range n.parts {
-		if !roleWords[p] && (len(p) >= 4 && strings.Contains(site, p) || len(p) == 3 && strings.HasPrefix(site, p)) {
-			return true
-		}
-	}
-	return len(n.initials) >= 2 && n.initials == site || len(n.initials) >= 3 && strings.Contains(site, n.initials)
+	return false
 }
 
 // isPerson reports whether local, the part of an address before the "@", is
@@ -336,16 +374,15 @@ func mailboxProvider(rd string) bool {
 }
 
 // countryMailboxes are the big free mailboxes, which have a domain in most
-// countries: yahoo.ca, hotmail.co.uk, live.com.au.
-var countryMailboxes = regexp.MustCompile(`^(?:yahoo|hotmail|live|outlook)\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$`)
+// countries: yahoo.ca, aol.co.uk, live.com.au.
+var countryMailboxes = regexp.MustCompile(`^(?:yahoo|hotmail|live|outlook|aol|gmx|yandex|protonmail)\.(?:com|[a-z]{2}|co\.[a-z]{2}|com\.[a-z]{2})$`)
 
 // mailboxProviders are other free mail and internet providers.
 var mailboxProviders = func() map[string]bool {
 	out := map[string]bool{}
 	for d := range strings.FieldsSeq(`
-		gmail.com googlemail.com msn.com ymail.com aol.com icloud.com me.com mac.com gmx.at gmx.ch gmx.com gmx.de
-		gmx.net gmx.us web.de mail.com proton.me protonmail.com pm.me zoho.com fastmail.com hey.com tutanota.com tuta.io
-		hushmail.com duck.com yandex.com yandex.ru mail.ru bk.ru list.ru inbox.ru rambler.ru ukr.net qq.com 163.com
+		gmail.com googlemail.com msn.com ymail.com icloud.com me.com mac.com gmx.net web.de mail.com proton.me pm.me zoho.com
+		fastmail.com hey.com tutanota.com tuta.io hushmail.com duck.com mail.ru bk.ru list.ru inbox.ru rambler.ru ukr.net qq.com 163.com
 		126.com sina.com foxmail.com naver.com daum.net nate.com rediffmail.com comcast.net verizon.net att.net
 		sbcglobal.net cox.net charter.net bellsouth.net earthlink.net btinternet.com sky.com virginmedia.com
 		ntlworld.com talktalk.net shaw.ca rogers.com sympatico.ca telus.net bigpond.com optusnet.com.au xtra.co.nz

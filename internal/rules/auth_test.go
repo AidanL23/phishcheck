@@ -23,6 +23,7 @@ func TestSenderUnverified(t *testing.T) {
 		{"the domain only in a quoted envelope sender", "a@acme.com", []string{`mx.example.com; spf=pass smtp.mailfrom="x@acme.com y"@evil.net; dkim=none; dmarc=none`}, medium},
 		{"DKIM of the domain failed", "a@acme.com", []string{"mx.example.com; spf=none smtp.mailfrom=acme.com; dkim=fail header.d=acme.com; dmarc=none"}, medium},
 		{"another domain's DKIM passed", "a@acme.com", []string{"mx.example.com; spf=pass smtp.mailfrom=mailer.net; dkim=pass header.d=mailer.net; dmarc=none"}, low},
+		{"another domain's DKIM could not be checked", "a@acme.com", []string{"mx.example.com; spf=none; dkim=temperror header.d=evil.net; dmarc=none"}, medium},
 		{"encoded header", "a@acme.com", []string{"=?utf-8?Q?mx.example.com;_spf=3Dnone;_dkim=3Dnone;_dmarc=3Dnone?="}, medium},
 
 		{"SPF passed for its subdomain", "a@acme.com", []string{"mx.example.com; spf=pass smtp.mailfrom=bounce.acme.com; dkim=none; dmarc=none"}, none},
@@ -35,6 +36,10 @@ func TestSenderUnverified(t *testing.T) {
 		{"no DMARC result, as Gmail writes it", "a@acme.com", []string{"mx.example.com; spf=none smtp.mailfrom=acme.com"}, none},
 		{"SPF could not be checked", "a@acme.com", []string{"mx.example.com; spf=temperror smtp.mailfrom=acme.com; dkim=none; dmarc=none"}, none},
 		{"DKIM could not be checked", "a@acme.com", []string{"mx.example.com; spf=none smtp.mailfrom=acme.com; dkim=temperror header.d=acme.com; dmarc=none"}, none},
+		{"its DKIM could not be checked, another's failed", "a@acme.com", []string{"mx.example.com; spf=none; dkim=fail header.d=mailer.net; dkim=temperror header.d=acme.com; dmarc=none"}, none},
+		{"its SPF could not be checked, another's DKIM passed", "a@acme.com", []string{"mx.example.com; spf=temperror smtp.mailfrom=acme.com; dkim=pass header.d=mailer.net; dmarc=none"}, none},
+		{"a check that could not be made names no domain", "a@acme.com", []string{"mx.example.com; spf=none; dkim=temperror; dmarc=none"}, none},
+		{"DKIM results in a header of their own", "a@acme.com", []string{"mx.example.com; spf=none smtp.mailfrom=acme.com; dmarc=none", "mx.example.com; dkim=pass header.d=acme.com"}, none},
 		{"DKIM passed for a domain it doesn't name", "a@acme.com", []string{"mx.example.com; spf=none; dkim=pass; dmarc=none"}, none},
 		{"SPF passed for a domain it doesn't name", "a@acme.com", []string{"mx.example.com; spf=pass (domain of a@acme.com designates 192.0.2.1) smtp.helo=mail.host.net; dkim=none; dmarc=none"}, none},
 		{"untrusted header", "a@acme.com", []string{"mx.evil.net; spf=none; dkim=none; dmarc=none"}, none},

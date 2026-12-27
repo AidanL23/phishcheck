@@ -160,6 +160,7 @@ func TestParsePassedDomains(t *testing.T) {
 		{"none passed", "mx.example.com; spf=softfail smtp.mailfrom=example.com; dkim=fail header.d=example.com", nil, nil},
 		{"pass with no domain", "mx.example.com; spf=pass smtp.helo=mail.example.com; dkim=pass", []string{""}, []string{""}},
 		{"quoted local part", `mx.example.com; spf=pass smtp.mailfrom="x@acme.com y"@evil.net`, []string{"evil.net"}, nil},
+		{"escaped quote in a quoted local part", `mx.example.com; dkim=pass header.i="\" header.d=acme.com x"@evil.net`, nil, []string{"evil.net"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := ParseAuthResults(tt.in, "")
