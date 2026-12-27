@@ -3,6 +3,7 @@ package rules
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -100,11 +101,15 @@ var (
 		download`)
 )
 
+// webAddress matches a URL, which isn't read: a random token in one can hold
+// any short word, as "btc" is in "aQ4btc7Zx".
+var webAddress = regexp.MustCompile(`https?://\S+`)
+
 func (r cryptoLure) Check(_ context.Context, m *email.Message) []Finding {
 	if m.From == nil || m.From.RegisteredDomain == "" {
 		return nil
 	}
-	texts := mailWords(m)
+	texts := wordsIn(m, func(body string) string { return webAddress.ReplaceAllString(body, " ") })
 	if nameFitsSender(m, texts) {
 		return nil
 	}
@@ -139,7 +144,7 @@ func (r cryptoLure) Check(_ context.Context, m *email.Message) []Finding {
 // nameFitsSender reports whether the sender's name belongs with its address: a
 // listed brand on its own domain or a country site, else a name that fits the
 // domain or has a word in the part before the "@". A sender with no name, or
-// only a role such as "Support", fits if texts, from mailWords, name its
+// only a role such as "Support", fits if texts, from wordsIn, name its
 // domain. It is also true if the two can't be compared, being in different
 // alphabets.
 func nameFitsSender(m *email.Message, texts []string) bool {

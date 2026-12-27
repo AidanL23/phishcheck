@@ -42,7 +42,6 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - `PRESSURE_WORDING` and `MONEY_OFFER` know a fixed list of phrases in four languages. Other wording, other languages and text inside images pass. So does a word split by an HTML tag.
 - `MONEY_OFFER` stays quiet as soon as the mail has a web link.
 - `CRYPTO_LURE` knows mostly English phrases, and stays quiet when a word of the sender's name is in its domain or before the `@`, as in `Leap Wallet <leap@concret0.com>`. A sender with no name, or only a role such as "Support", also passes if the text names the sending domain, which a platform such as Zendesk adds to every mail.
-- `MONEY_OFFER`, `PRESSURE_WORDING` and `CRYPTO_LURE` don't read web addresses written in the text.
 
 ### DNS and authentication
 

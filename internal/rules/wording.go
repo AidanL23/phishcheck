@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -27,6 +26,11 @@ var currencySigns = map[rune]string{'$': "usd", '€': "eur", '£': "gbp"}
 // other alphabets are left out. A comma between two numbers says they are apart, as
 // in "$25, 100, 250", and not one, as in "1,000,000".
 func mailWords(m *email.Message) []string {
+	return wordsIn(m, func(body string) string { return body })
+}
+
+// wordsIn is mailWords with each body changed by clean first.
+func wordsIn(m *email.Message, clean func(string) string) []string {
 	bodies := slices.Clone(m.TextParts)
 	for _, h := range m.HTMLParts {
 		bodies = append(bodies, shownText(h))
@@ -35,14 +39,10 @@ func mailWords(m *email.Message) []string {
 		bodies = []string{""}
 	}
 	for i, body := range bodies {
-		bodies[i] = plainWords(m.Subject + "\n" + webAddress.ReplaceAllString(body, " "))
+		bodies[i] = plainWords(m.Subject + "\n" + clean(body))
 	}
 	return bodies
 }
-
-// webAddress matches a URL, which mailWords leaves out: a random token in one
-// can hold any short word, as "btc" is in "aQ4btc7Zx".
-var webAddress = regexp.MustCompile(`https?://\S+`)
 
 // plainWords is mailWords for one text. It goes character by character, as
 // normalizing a text first can make it 18 times longer, and one can be 25 MB.
