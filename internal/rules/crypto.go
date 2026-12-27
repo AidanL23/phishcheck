@@ -157,7 +157,7 @@ func nameFitsSender(m *email.Message, texts []string) bool {
 	if named := brandsIn(words); len(named) > 0 {
 		return slices.ContainsFunc(named, func(b Brand) bool { return countrySite(rd, b) })
 	}
-	everyday := len(brandsByWord(m, words)) > 0 // "Ledger", as in "Ledger Insights"
+	everyday := len(brandsByWord(m, words)) > 0 // "Ledger", which is no person's name
 
 	label, _, _ := strings.Cut(idnHost(rd).unicode, ".")
 	local, _, _ := strings.Cut(m.From.Address, "@")
@@ -167,15 +167,23 @@ func nameFitsSender(m *email.Message, texts []string) bool {
 	if name[0].whole == "" && strings.ContainsFunc(shown, unicode.IsLetter) {
 		return true
 	}
+	// Alone, or with a role, such a word is the brand, whatever else the mail
+	// says. In "Ledger Insights" it may not be.
+	for _, b := range brands {
+		if b.Word != "" && b.Word == name[0].core {
+			return countrySite(rd, b)
+		}
+	}
 	company := !mailboxProvider(rd)
-	if company && len(plainLetters(label, false)) < 3 {
+	if company && plainLetters(label, false) == "" {
 		return true
 	}
 	if name[0].core == "" {
 		return company && slices.ContainsFunc(texts, mentionOf(label))
 	}
+	person := !slices.ContainsFunc(name[0].parts, func(p string) bool { return lureWords[p] })
 	for _, n := range name {
-		if company && n.fits(label) || n.isPerson(local) || !everyday && slices.ContainsFunc(n.parts, func(p string) bool {
+		if company && n.fits(label) || person && n.isPerson(local) || !everyday && slices.ContainsFunc(n.parts, func(p string) bool {
 			return len(p) >= 3 && !roleWords[p] && !lureWords[p] && strings.ContainsFunc(p, unicode.IsLetter) && strings.Contains(local, p)
 		}) {
 			return true
@@ -189,15 +197,21 @@ var lureWords = map[string]bool{
 	"airdrop": true, "crypto": true, "bitcoin": true, "btc": true, "eth": true, "token": true, "tokens": true, "claim": true, "coin": true,
 }
 
-// countrySite reports whether rd is b's name under a country's suffix, such as
-// paypal.co.uk, which isn't listed but is most likely the brand's. Not under
-// one sold to anyone as a word of its own.
+// countrySite reports whether rd is b's name under the suffix of a country
+// where many brands have a site, such as paypal.co.uk, which isn't listed but
+// is most likely the brand's. Others, such as .io and .pw, are cheap or open
+// to anyone.
 func countrySite(rd string, b Brand) bool {
-	suffix, icann := publicsuffix.PublicSuffix(rd)
-	country := suffix[strings.LastIndexByte(suffix, '.')+1:]
-	return icann && len(country) == 2 && !genericCountries[suffix] && domainName(rd) == b.Name
+	suffix, _ := publicsuffix.PublicSuffix(rd)
+	return countrySuffixes[suffix] && domainName(rd) == strings.TrimSuffix(b.Name, ".com")
 }
 
-var genericCountries = map[string]bool{
-	"ai": true, "cc": true, "co": true, "fm": true, "gg": true, "im": true, "io": true, "ly": true, "me": true, "sh": true, "to": true, "tv": true, "ws": true,
-}
+var countrySuffixes = func() map[string]bool {
+	out := map[string]bool{}
+	for s := range strings.FieldsSeq(`
+		at be ca ch cz de dk es fi fr gr hu ie it nl no pl pt ro se sk co.uk
+		com.ar com.au com.br com.mx com.sg com.tr co.in co.jp co.kr co.nz co.za in jp`) {
+		out[s] = true
+	}
+	return out
+}()
