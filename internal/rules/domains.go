@@ -216,6 +216,9 @@ func (r urlLookalikeDomain) Check(_ context.Context, m *email.Message) []Finding
 	return out
 }
 
+// honestNeighbors are ordinary words one edit from a brand's domain.
+var honestNeighbors = map[string]bool{"finance.com": true, "finance.us": true}
+
 // oneEditTarget returns the first brand domain one edit from rd, or "".
 func oneEditTarget(rd string) string {
 	rdLen := utf8.RuneCountInString(rd)
@@ -228,7 +231,7 @@ func oneEditTarget(rd string) string {
 			continue
 		}
 		// The first only: paypal.co is near paypal.com once.
-		if levenshtein(rd, target) == 1 {
+		if levenshtein(rd, target) == 1 && !honestNeighbors[rd] {
 			return target
 		}
 	}

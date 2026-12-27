@@ -237,7 +237,9 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 	}
 	add(m.From.Name, brandsInName(m.From.Name))
 	name := shortened(m.From.Name)
-	add(name, disguisedBrands(name))
+	words := disguisedWords(name)
+	add(name, brandsIn(words))
+	add(name, brandsByWord(m, nameWords(name)+words))
 	return out
 }
 

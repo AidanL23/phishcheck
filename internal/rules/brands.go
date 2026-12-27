@@ -9,12 +9,16 @@ import (
 
 	"golang.org/x/net/publicsuffix"
 	"golang.org/x/text/unicode/norm"
+
+	"github.com/AidanL23/phishcheck/internal/email"
 )
 
 // Brand is one organization phishers commonly impersonate.
 type Brand struct {
 	Name    string   // lowercase, no spaces; Day 4 matches it against host labels (paypal.com.evil.net)
 	Phrases []string // lowercase words, single-spaced, matched as whole words in display names
+	Word    string   // an everyday word that is also the brand's name; it counts only if the mail has one of Beside too
+	Beside  []string // what mail about the brand says, matched as whole words in the subject and body
 	Domains []string // registered domains (eTLD+1) the brand really sends from; never free-mail like gmail.com. A * is one label: detran.*.gov.br
 }
 
@@ -51,9 +55,9 @@ var brands = []Brand{
 	{Name: "correios", Phrases: []string{"correios"}, Domains: []string{"correios.com.br", "ctt.pt"}},
 	// banco.bradesco is under its own TLD, which ownsDomain already covers.
 	{Name: "bradesco", Phrases: []string{"bradesco"}, Domains: []string{"bradesco.com.br"}},
-	// Not bare "ledger": it's an accounting word ("General Ledger"). The
-	// zendesk.com Ledger also mails from is shared, like gmail.com.
+	// "Ledger" is also an accounting word ("General Ledger"). The zendesk.com Ledger also mails from is shared, like gmail.com.
 	{Name: "ledger", Phrases: []string{"ledger live", "ledger wallet", "ledger nano", "ledger support", "ledger security", "ledger recovery"},
+		Word: "ledger", Beside: []string{"ledger live", "ledger wallet", "ledger nano", "ledger stax", "ledger flex", "ledger device", "recovery phrase", "hardware wallet"},
 		Domains: []string{"ledger.com", "ledger.fr", "ledgerwallet.com"}},
 	{Name: "trustwallet", Phrases: []string{"trust wallet", "trustwallet"}, Domains: []string{"trustwallet.com"}},
 	{Name: "metamask", Phrases: []string{"metamask"}, Domains: []string{"metamask.io", "metamask.com"}},
@@ -61,7 +65,7 @@ var brands = []Brand{
 	// mercadopago.com.br, so a missing one is a lookalike. Not
 	// mercadopago.com.ve: MercadoLibre left Venezuela's business in 2017,
 	// so it stays one, as docs/known-limitations.md notes (reviews of PR #53).
-	{Name: "mercadopago", Phrases: []string{"mercado pago", "mercadopago"}, Domains: []string{
+	{Name: "mercadopago", Phrases: []string{"mercado pago", "mercadopago", "mercado livre", "mercadolivre"}, Domains: []string{
 		"mercadopago.com", "mercadopago.com.ar", "mercadopago.com.br", "mercadopago.com.mx", "mercadopago.com.co",
 		"mercadopago.cl", "mercadopago.com.pe", "mercadopago.com.uy", "mercadopago.com.ec", "mercadolivre.com.br",
 	}},
@@ -76,6 +80,33 @@ var brands = []Brand{
 	// it belongs to, whose registered domain is fazenda.gov.br (review of
 	// PR #53). Only the government registers under gov.br.
 	{Name: "receitafederal", Phrases: []string{"receita federal"}, Domains: []string{"rfb.gov.br", "fazenda.gov.br"}},
+	// The most imitated names in the Phase 2 work list that weren't here yet
+	// (#71). Left out: WordPress, the default sender name of every WordPress
+	// site; Norton and Lowe's, also surnames; EDEKA, also the name of its
+	// independent shops; and Decathlon, with a site in some 60 countries.
+	{Name: "coinbase", Phrases: []string{"coinbase"}, Domains: []string{"coinbase.com"}},
+	{Name: "binance", Phrases: []string{"binance"}, Domains: []string{"binance.com", "binance.us"}},
+	{Name: "opensea", Phrases: []string{"opensea"}, Domains: []string{"opensea.io"}},
+	{Name: "trezor", Phrases: []string{"trezor"}, Domains: []string{"trezor.io", "satoshilabs.com"}},
+	{Name: "ripple", Word: "ripple", Beside: []string{"xrp", "xrpl"}, Domains: []string{"ripple.com"}},
+	{Name: "nubank", Phrases: []string{"nubank"}, Domains: []string{"nubank.com.br", "marketingnubank.com.br"}},
+	{Name: "bancodobrasil", Phrases: []string{"banco do brasil", "ourocard"}, Domains: []string{"bb.com.br", "bancodobrasil.com.br"}},
+	{Name: "itau", Phrases: []string{"itau", "ita\u00fa", "itaucard"}, Domains: []string{"itau.com.br", "itau-unibanco.com.br"}},
+	// Its larger country sites, and .lidl, which ownsDomain covers.
+	{Name: "lidl", Phrases: []string{"lidl"}, Domains: []string{
+		"lidl.com", "lidl.de", "lidl.at", "lidl.ch", "lidl.fr", "lidl.be", "lidl.nl", "lidl.lu", "lidl.es", "lidl.pt", "lidl.it",
+		"lidl.co.uk", "lidl.ie", "lidl.dk", "lidl.se", "lidl.fi", "lidl.pl", "lidl.cz", "lidl.sk", "lidl.hu", "lidl.ro", "lidl.bg",
+		"lidl.hr", "lidl.si", "lidl.rs", "lidl.lt", "lidl.lv", "lidl.ee", "lidl-hellas.gr",
+	}},
+	{Name: "adac", Phrases: []string{"adac"}, Domains: []string{"adac.de"}},
+	{Name: "aok", Phrases: []string{"aok"}, Domains: []string{"aok.de"}},
+	{Name: "mcafee", Phrases: []string{"mcafee"}, Domains: []string{"mcafee.com"}},
+	{Name: "costco", Phrases: []string{"costco"}, Domains: []string{"costco.com", "costco.ca", "costco.co.uk", "costcotravel.com"}},
+	{Name: "walmart", Phrases: []string{"walmart"}, Domains: []string{"walmart.com", "walmart.ca", "walmart.com.mx"}},
+	{Name: "homedepot", Phrases: []string{"home depot", "homedepot"}, Domains: []string{"homedepot.com", "homedepot.ca", "homedepot.com.mx"}},
+	{Name: "harborfreight", Phrases: []string{"harbor freight", "harborfreight"}, Domains: []string{"harborfreight.com"}},
+	{Name: "temu", Phrases: []string{"temu"}, Domains: []string{"temu.com", "temuemail.com", "temumail.com", "temuofficial.com", "temufavor.com"}},
+	{Name: "aarp", Phrases: []string{"aarp"}, Domains: []string{"aarp.org"}},
 }
 
 // ownsDomain reports whether registered is one of b's real domains, or sits
@@ -118,9 +149,9 @@ func brandsInName(name string) []Brand {
 	return brandsIn(nameWords(name))
 }
 
-// disguisedBrands returns the brands in a name read past its disguises. It only
-// adds to brandsInName: what drops a hidden character can also join two words.
-func disguisedBrands(name string) []Brand {
+// disguisedWords returns the words of a name read past its disguises. It only
+// adds to nameWords: what drops a hidden character can also join two words.
+func disguisedWords(name string) string {
 	// With each filler and control character as a space and without it:
 	// "Wells\u3164Fargo" needs the first, "Pay\u3164Pal" the second. nameWords
 	// puts a space at each end, so no phrase spans the two.
@@ -135,7 +166,7 @@ func disguisedBrands(name string) []Brand {
 			words.WriteString(" crypto.com ")
 		}
 	}
-	return brandsIn(words.String())
+	return words.String()
 }
 
 // brandsIn returns every brand with a phrase in words, which nameWords wrote.
@@ -147,6 +178,23 @@ func brandsIn(words string) []Brand {
 				out = append(out, b)
 				break // one hit per brand, so a brand never fires twice for one name
 			}
+		}
+	}
+	return out
+}
+
+// brandsByWord returns the brands whose Word is in words, a sender's name, if
+// the mail is about them.
+func brandsByWord(m *email.Message, words string) []Brand {
+	var out []Brand
+	for _, b := range brands {
+		if b.Word == "" || !strings.Contains(words, " "+b.Word+" ") {
+			continue
+		}
+		if slices.ContainsFunc(mailWords(m), func(said string) bool {
+			return slices.ContainsFunc(b.Beside, func(p string) bool { return strings.Contains(said, " "+p+" ") })
+		}) {
+			out = append(out, b)
 		}
 	}
 	return out
