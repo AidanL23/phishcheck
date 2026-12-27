@@ -324,6 +324,13 @@ func TestLinkTextSenderSite(t *testing.T) {
 			[]email.AuthResult{pass[0], {SPF: "pass", DKIM: "pass", Trusted: true}}, tracked("acmerewards.com"), low},
 		{"pass below a trusted dkim-only header", sender,
 			[]email.AuthResult{{SPF: "pass", DKIM: "pass", Trusted: true}, pass[0]}, tracked("acmerewards.com"), high},
+		// An encoded pass is no proof (#68), but takes nothing from a plain one.
+		{"encoded pass", sender,
+			[]email.AuthResult{{DMARC: "pass", DMARCFrom: "mail.acmeshop.com", Encoded: true, Trusted: true}}, tracked("acmerewards.com"), high},
+		{"encoded pass above a plain one", sender,
+			[]email.AuthResult{{DMARC: "pass", DMARCFrom: "mail.acmeshop.com", Encoded: true, Trusted: true}, pass[0]}, tracked("acmerewards.com"), high},
+		{"encoded pass below a plain one", sender,
+			[]email.AuthResult{pass[0], {DMARC: "pass", DMARCFrom: "mail.acmeshop.com", Encoded: true, Trusted: true}}, tracked("acmerewards.com"), low},
 		{"pass below an untrusted header", sender,
 			[]email.AuthResult{{AuthservID: "mx.evil.net", DMARC: "fail"}, pass[0]}, tracked("acmerewards.com"), low},
 		{"trusted dmarc=fail beside the pass", sender,
@@ -371,8 +378,9 @@ func TestLinkTextSenderSite(t *testing.T) {
 }
 
 // TestPunycodeSenderSite: a sender with an international domain links to its
-// own site, so once DMARC proves it is that sender, the spelling is no sign of
-// a trick (#73), unless it or a name below it looks like a brand.
+// own site, so once DMARC proves it is that sender the finding is only LOW
+// (#73), unless the domain, or a name below it, looks like a brand. It is
+// never dropped: no list of lookalikes is complete.
 func TestPunycodeSenderSite(t *testing.T) {
 	pass := func(domain string) []email.AuthResult {
 		return []email.AuthResult{{DMARC: "pass", DMARCFrom: domain, Trusted: true}}
@@ -380,29 +388,24 @@ func TestPunycodeSenderSite(t *testing.T) {
 	for _, tt := range []struct {
 		name, domain, host string
 		auth               []email.AuthResult
-		want               []string // rules that fire
+		want               pb.Severity
 	}{
-		{"own site, DMARC pass", "xn--bcher-kva.de", "www.xn--bcher-kva.de", pass("xn--bcher-kva.de"), nil},
-		{"own site in the other spelling", "b\u00fccher.de", "xn--bcher-kva.de", pass("xn--bcher-kva.de"), nil},
-		{"own site, no pass", "xn--bcher-kva.de", "xn--bcher-kva.de", nil, []string{"URL_PUNYCODE"}},
-		{"another site", "xn--bcher-kva.de", "xn--mller-kva.de", pass("xn--bcher-kva.de"), []string{"URL_PUNYCODE"}},
-		// The sender owns these too, and may name anything under them.
-		{"brand lookalike below the own site", "evil.net", "xn--pypal-4ve.com.evil.net", pass("evil.net"), []string{"URL_PUNYCODE"}},
-		{"brand lookalike with a word added", "xn--pypal-secure-x9j.com", "xn--pypal-secure-x9j.com", pass("xn--pypal-secure-x9j.com"), []string{"URL_PUNYCODE"}},
-		{"brand with an accent and a word added", "p\u00e0ypal-secure.com", "p\u00e0ypal-secure.com", pass("p\u00e0ypal-secure.com"), []string{"URL_PUNYCODE"}},
-		{"own site is a lookalike", "xn--pypal-4ve.com", "xn--pypal-4ve.com", pass("xn--pypal-4ve.com"), []string{"URL_PUNYCODE", "URL_LOOKALIKE_DOMAIN"}},
+		{"own site, DMARC pass", "xn--bcher-kva.de", "www.xn--bcher-kva.de", pass("xn--bcher-kva.de"), low},
+		{"own site in the other spelling", "b\u00fccher.de", "xn--bcher-kva.de", pass("xn--bcher-kva.de"), low},
+		{"own site, no pass", "xn--bcher-kva.de", "xn--bcher-kva.de", nil, medium},
+		{"another site", "xn--bcher-kva.de", "xn--mller-kva.de", pass("xn--bcher-kva.de"), medium},
+		{"brand lookalike below the own site", "evil.net", "xn--pypal-4ve.com.evil.net", pass("evil.net"), medium},
+		{"own site is a brand lookalike", "xn--pypal-4ve.com", "xn--pypal-4ve.com", pass("xn--pypal-4ve.com"), medium},
+		{"brand lookalike with a word added", "xn--pypal-secure-x9j.com", "xn--pypal-secure-x9j.com", pass("xn--pypal-secure-x9j.com"), medium},
+		{"brand with an accent and a word added", "p\u00e0ypal-secure.com", "p\u00e0ypal-secure.com", pass("p\u00e0ypal-secure.com"), medium},
+		{"brand run into a word", "p\u0430ypalsecure.com", "p\u0430ypalsecure.com", pass("p\u0430ypalsecure.com"), medium},
+		{"lookalike not in the table", "m\u0131crosoft-login.com", "m\u0131crosoft-login.com", pass("m\u0131crosoft-login.com"), low},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &email.Message{From: addr("", "a@"+tt.domain, tt.domain), AuthResults: tt.auth,
 				Links: []email.Link{{Href: "https://" + tt.host + "/", Host: tt.host, Source: email.SourceHTMLAnchor}}}
-			var got []string
-			for _, r := range []Rule{urlPunycode{}, urlLookalikeDomain{}} {
-				if len(check(r, m)) > 0 {
-					got = append(got, r.ID())
-				}
-			}
-			if !slices.Equal(got, tt.want) {
-				t.Errorf("got %v, want %v", got, tt.want)
+			if got := check(urlPunycode{}, m); len(got) != 1 || got[0].Severity != tt.want {
+				t.Errorf("got %v, want one finding of severity %v", got, tt.want)
 			}
 		})
 	}

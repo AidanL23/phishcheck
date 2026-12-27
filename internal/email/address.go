@@ -151,13 +151,16 @@ func parseFrom(m *Message, field, raw string) *Address {
 func parseReplyTo(m *Message, raw string, lim *replyToLimit) []*Address {
 	list, err := addrParser.ParseList(raw)
 	if err != nil {
-		// One bad mailbox must not hide the others, so each is read on its
-		// own. A comma in a quoted name splits it too, which costs only part
-		// of the name: the address comes after it.
-		for entry := range strings.FieldsFuncSeq(raw, func(r rune) bool { return r == ',' || r == ';' || r == '>' }) {
-			if name, address := recoverMailbox(entry); address != "" {
+		// One bad mailbox must not hide the others, so each is read on its own.
+		start := 0
+		for i, c := range []byte(blankQuoted(raw) + ",") {
+			if c != ',' && c != ';' && c != '>' {
+				continue
+			}
+			if name, address := recoverMailbox(raw[start:i]); address != "" {
 				list = append(list, &mail.Address{Name: name, Address: address})
 			}
+			start = min(i+1, len(raw))
 		}
 		if len(list) == 0 {
 			a := recoverAddress(m, "Reply-To", raw, err)
@@ -200,23 +203,25 @@ func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
 // the spaces around it that some kits leave (#68). The name is the text
 // before it, and is kept when the address can't be read, for the name rules.
 // With no "<", text that has an "@", decoded or not, may be the address
-// itself, so it is no name.
+// itself, so it is no name. What is in quotes is never the address:
+// `"PayPal <service@paypal.com>" x@evil.net` is from evil.net.
 func recoverMailbox(raw string) (name, address string) {
 	raw = strings.TrimSpace(raw)
 	recoverName := func(phrase string) string {
 		return decodeName(strings.Trim(strings.TrimSpace(phrase), `"`))
 	}
 	var phrase, spec string
-	lt, gt := strings.LastIndexByte(raw, '<'), strings.LastIndexByte(raw, '>')
+	unquoted := blankQuoted(raw)
+	lt, gt := strings.LastIndexByte(unquoted, '<'), strings.LastIndexByte(unquoted, '>')
 	switch {
 	case lt >= 0 && gt > lt:
 		phrase, spec = raw[:lt], raw[lt+1:gt]
 	case lt >= 0:
 		phrase, spec = raw[:lt], raw[lt+1:]
-	case strings.Count(raw, "@") == 1:
-		word := strings.LastIndexFunc(raw, unicode.IsSpace) + 1 // 0 if raw is one word
+	case strings.Count(unquoted, "@") == 1:
+		word := strings.LastIndexFunc(unquoted, unicode.IsSpace) + 1 // 0 if raw is one word
 		phrase, spec = raw[:word], raw[word:]
-	case !strings.Contains(raw, "@"):
+	case !strings.Contains(unquoted, "@"):
 		if name = recoverName(raw); strings.Contains(name, "@") {
 			name = ""
 		}
@@ -230,6 +235,28 @@ func recoverMailbox(raw string) (name, address string) {
 		return recoverName(phrase), ""
 	}
 	return "", ""
+}
+
+// blankQuoted returns s with each byte inside double quotes as "_", so an
+// index in one is an index in the other. A quote that nothing closes quotes
+// nothing.
+func blankQuoted(s string) string {
+	b := []byte(s)
+	open := -1 // where the open quote is
+	for i := 0; i < len(b); i++ {
+		switch {
+		case s[i] == '"' && open < 0:
+			open = i
+		case s[i] == '"':
+			for j := open + 1; j < i; j++ {
+				b[j] = '_'
+			}
+			open = -1
+		case s[i] == '\\' && open >= 0:
+			i++ // the next character is quoted, even a quote
+		}
+	}
+	return string(b)
 }
 
 // decodeName decodes the encoded-words in a name one at a time, as

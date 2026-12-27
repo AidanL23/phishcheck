@@ -13,14 +13,15 @@ type AuthResult struct {
 	DKIM         string
 	DMARC        string
 	DMARCFrom    string // the dmarc result's header.from, lowercased: the From domain DMARC judged; "" if absent
-	DMARCNotPass bool   // some dmarc result in this header was not a pass, even if DMARC is one, or the pass is no proof (see ParseAuthResults)
+	DMARCNotPass bool   // some dmarc result in this header was not a pass, even if DMARC is one
 	DMARCFailed  bool   // some dmarc result in this header was fail, even if DMARC is a pass
+	Encoded      bool   // the whole header was encoded-words, so a pass in it is no proof (see ParseAuthResults)
 	Trusted      bool
 	Raw          string // the value, decoded if it was encoded; used as evidence
 }
 
 // stringFields lists every string in a, for Message.stringFields.
-// Trusted, DMARCNotPass and DMARCFailed are bools, so they are not listed.
+// The bools (DMARCNotPass, DMARCFailed, Encoded and Trusted) hold no text, so they are not listed.
 func (a *AuthResult) stringFields() []*string {
 	return []*string{&a.AuthservID, &a.SPF, &a.DKIM, &a.DMARC, &a.DMARCFrom, &a.Raw}
 }
@@ -46,7 +47,7 @@ func ParseAuthResults(value, trustedAuthserv string) AuthResult {
 	if encoded {
 		value = decodeName(value)
 	}
-	ar := AuthResult{Raw: strings.TrimSpace(value)}
+	ar := AuthResult{Raw: strings.TrimSpace(value), Encoded: encoded}
 
 	clauses := splitClauses(value)
 	if len(clauses) == 0 {
@@ -89,7 +90,6 @@ func ParseAuthResults(value, trustedAuthserv string) AuthResult {
 		}
 	}
 
-	ar.DMARCNotPass = ar.DMARCNotPass || encoded && ar.DMARC == "pass"
 	ar.Trusted = isTrustedAuthserv(ar.AuthservID, trustedAuthserv)
 	return ar
 }

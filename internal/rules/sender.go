@@ -201,18 +201,31 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 	if m.From == nil {
 		return nil
 	}
+	// Of an address that can't be read, the domain can still be plain, as in
+	// <service @paypal.com>. It counts only for the brand: that mail is broken,
+	// not an imitation.
+	unread := ""
+	if lt := strings.LastIndexByte(m.From.Raw, '<'); m.From.Address == "" && lt >= 0 {
+		if found := embeddedDomain.FindAllStringSubmatch(strings.ToLower(m.From.Raw[lt:]), -1); len(found) > 0 {
+			unread, _ = email.RegisteredDomain(found[len(found)-1][1]) // "" if it has none
+		}
+	}
 	var out []Finding
 	seen := map[string]bool{} // one finding per brand, however many readings name it
 	add := func(name string, found []Brand) {
 		for _, b := range found {
-			if seen[b.Name] || b.ownsDomain(m.From.RegisteredDomain) {
+			if seen[b.Name] || b.ownsDomain(m.From.RegisteredDomain) || unread != "" && b.ownsDomain(unread) {
 				continue
 			}
 			seen[b.Name] = true
+			description := "Display name names a well-known brand, but the address is not one of that brand's domains"
+			if m.From.Address == "" {
+				description = "Display name names a well-known brand, but no sender address could be read to confirm it"
+			}
 			out = append(out, Finding{
 				RuleID:      r.ID(),
 				Severity:    pb.Severity_SEVERITY_MEDIUM,
-				Description: "Display name names a well-known brand, but the address is not one of that brand's domains",
+				Description: description,
 				// Brand in the evidence: "PayPal via DocuSign" gives two findings,
 				// and dedupe would merge them if the evidence were the same.
 				Evidence: fmt.Sprintf("%s (brand: %s)", fromEvidence(name, m.From.Address), b.Name),

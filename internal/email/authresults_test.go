@@ -115,13 +115,13 @@ func TestParseEncodedAuthResults(t *testing.T) {
 		want         AuthResult // Raw is not compared
 	}{
 		{"encoded", encodedWords(fails),
-			AuthResult{AuthservID: "mx.example.com", SPF: "fail", DKIM: "none", DMARC: "fail", DMARCFrom: "evil.net", DMARCNotPass: true, DMARCFailed: true, Trusted: true}},
+			AuthResult{AuthservID: "mx.example.com", SPF: "fail", DKIM: "none", DMARC: "fail", DMARCFrom: "evil.net", DMARCNotPass: true, DMARCFailed: true, Encoded: true, Trusted: true}},
 		{"encoded, last word in Q", encodedWords("mx.example.com; spf=softfail") + " =?utf-8?Q?;_dkim=3Dfail?=",
-			AuthResult{AuthservID: "mx.example.com", SPF: "softfail", DKIM: "fail", Trusted: true}},
+			AuthResult{AuthservID: "mx.example.com", SPF: "softfail", DKIM: "fail", Encoded: true, Trusted: true}},
 		{"encoded, another server", encodedWords("mx.evil.net; spf=pass; dmarc=pass header.from=evil.net"),
-			AuthResult{AuthservID: "mx.evil.net", SPF: "pass", DMARC: "pass", DMARCFrom: "evil.net", DMARCNotPass: true}},
+			AuthResult{AuthservID: "mx.evil.net", SPF: "pass", DMARC: "pass", DMARCFrom: "evil.net", Encoded: true}},
 		{"encoded pass is no proof", encodedWords("mx.example.com; dmarc=pass header.from=evil.net"),
-			AuthResult{AuthservID: "mx.example.com", DMARC: "pass", DMARCFrom: "evil.net", DMARCNotPass: true, Trusted: true}},
+			AuthResult{AuthservID: "mx.example.com", DMARC: "pass", DMARCFrom: "evil.net", Encoded: true, Trusted: true}},
 		// The sender chose the text after mailfrom=, so decoding it there
 		// would let the mail write its own results.
 		{"encoded word inside a plain header", "mx.example.com; spf=fail smtp.mailfrom==?utf-8?Q?x;_dmarc=3Dpass_header.from=3Devil.net?=",

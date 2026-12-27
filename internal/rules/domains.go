@@ -3,6 +3,7 @@ package rules
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -27,8 +28,8 @@ type urlPunycode struct{}
 func (urlPunycode) ID() string { return "URL_PUNYCODE" }
 
 func (r urlPunycode) Check(_ context.Context, m *email.Message) []Finding {
-	// A sender proven to own an international domain links to it honestly
-	// (#73), unless the link imitates a brand (see plainPunycode).
+	// A sender proven to own an international domain links to it honestly, so
+	// that is only LOW (#73), unless the link imitates a brand.
 	ownSite := ""
 	if trustedDMARCPass(m) {
 		ownSite = m.From.RegisteredDomain
@@ -37,12 +38,16 @@ func (r urlPunycode) Check(_ context.Context, m *email.Message) []Finding {
 	for _, l := range m.Links {
 		d := destinationOf(m, l)
 		h := idnHost(d.host)
-		if !h.idn || ownSite != "" && plainPunycode(h, ownSite) {
+		if !h.idn {
 			continue
+		}
+		severity := pb.Severity_SEVERITY_MEDIUM
+		if ownSite != "" && plainPunycode(h, ownSite) {
+			severity = pb.Severity_SEVERITY_LOW
 		}
 		out = append(out, Finding{
 			RuleID:      r.ID(),
-			Severity:    pb.Severity_SEVERITY_MEDIUM,
+			Severity:    severity,
 			Description: "Link host uses international characters, which can imitate a familiar domain",
 			// Host, not href: dedupe then merges every link to the same host.
 			Evidence: h.evidence() + d.via(),
@@ -53,8 +58,8 @@ func (r urlPunycode) Check(_ context.Context, m *email.Message) []Finding {
 
 // plainPunycode reports whether h is on site, a sender's own, and is
 // international only because site is. The sender may name anything below it,
-// so xn--pypal-4ve.com.evil.net doesn't count, nor does a site that names a
-// brand once its lookalike letters and accents are plain: "p\u0430ypal-secure.com".
+// so xn--pypal-4ve.com.evil.net doesn't count, nor does a site with a brand's
+// name in it once its lookalike letters and accents are plain: "p\u0430ypal-secure.com".
 func plainPunycode(h hostForms, site string) bool {
 	rd := siteOf(h.ascii)
 	if !sameDomain(rd, site) || strings.Contains("."+strings.TrimSuffix(h.ascii, rd), ".xn--") {
@@ -66,7 +71,10 @@ func plainPunycode(h hostForms, site string) bool {
 		}
 		return r
 	}, norm.NFD.String(idnHost(rd).unicode)))
-	return !namesAnyBrand(plain, siteOf(plain))
+	return !namesAnyBrand(plain, siteOf(plain)) && !slices.ContainsFunc(brands, func(b Brand) bool {
+		// Run into another word too, but not a short name such as "ups".
+		return len(b.Name) >= minLookalikeLabel && strings.Contains(plain, b.Name)
+	})
 }
 
 // hostForms is one host in both spellings, so rules can compare what the

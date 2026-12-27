@@ -27,7 +27,8 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - A brand split by one of the five byte values Windows-1252 leaves unassigned, such as `Pay` and `Pal` around U+0081, isn't caught.
 - A name with broken encoding is read one way only. Mail programs differ: base64 without its padding can show as `DHLto` in one and `DHL` in another, or join two words that PhishCheck keeps apart.
 - An address on a made-up TLD that starts with the sender's own domain isn't reported: `ceo@acme.corp` in the name of a sender at `acme.co`. It looks the same as `jane@x.com` with the next word stuck to it.
-- An address that can't be read, such as one with a space in the middle (`x@customer support.example.com`), gets only the checks on the sender's name.
+- An address that can't be read, such as one with a space in the middle (`x@customer support.example.com`), gets only the checks on the sender's name. If it seems to end in the named brand's own domain, as in `PayPal <x y@paypal.com>`, the brand check stays quiet too, because the brand's own mail can be broken that way.
+- `URL_PUNYCODE` is only Low (5 points) for a verified sender whose own domain imitates a brand with a letter outside the lookalike table, such as the dotless `ı` in `mıcrosoft-login.com`.
 - Swaps between Latin letters, such as `lNC` with a small L, aren't caught.
 - A sender with no TLD gets only `SENDER_DOMAIN_NO_TLD` (Low), which alone still scores `CLEAN`.
 

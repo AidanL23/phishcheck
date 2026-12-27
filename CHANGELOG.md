@@ -17,7 +17,7 @@ Changes to scores or verdicts are always listed.
 - An `Authentication-Results` header that is encoded from end to end is now read, so SPF, DKIM and DMARC failures in it count when it names your trusted server. A pass in one proves nothing, because a server that removes forged headers may not look inside. (#68)
 - A Proofpoint v3 link in a plain-text body is judged by its real destination even when that holds a `)`, `]`, quote or angle bracket. Before, it was cut there and judged on Proofpoint's own domain. (#58)
 - Link text that is a file name, such as `backup.zip`, `README.md` or `main.py`, is no longer read as a website, so it no longer gives `LINK_TEXT_MISMATCH`. Text such as `https://evil.zip/login` still does. (#72)
-- An international domain now matches its `xn--` form in `LINK_TEXT_MISMATCH`, `REPLY_TO_MISMATCH` and `DISPLAY_NAME_EMBEDDED_ADDRESS`, and `URL_PUNYCODE` no longer fires on a link to the sender's own domain when DMARC passes for it. Lookalikes of a brand are still flagged. (#73)
+- An international domain now matches its `xn--` form in `LINK_TEXT_MISMATCH`, `REPLY_TO_MISMATCH` and `DISPLAY_NAME_EMBEDDED_ADDRESS`, and `URL_PUNYCODE` is Low, not Medium, on a link to the sender's own international domain when DMARC passes for it. It stays Medium when the domain, or a name below it, looks like a listed brand. (#73)
 
 ## [0.2.2] - 2026-12-20
 
