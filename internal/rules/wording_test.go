@@ -143,6 +143,7 @@ func TestMailWords(t *testing.T) {
 		{"", "$5M in 24h", " usd 5 m in 24 h "},
 		{"", "1,000.50 or 25, 100", " 1 000 50 or 25 , 100 "}, // a comma keeps two numbers apart
 		{"", "$$$ \uff56\uff45\uff52\uff49\uff46\uff59 stra\u00dfe", " usd verify strasse "},
+		{"", "See https://x.example/aQ4btc7Z now", " see now "},
 		{"", "", " "},
 	} {
 		m := &email.Message{Subject: tt.subject, TextParts: []string{tt.body}}

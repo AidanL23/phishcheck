@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -34,10 +35,14 @@ func mailWords(m *email.Message) []string {
 		bodies = []string{""}
 	}
 	for i, body := range bodies {
-		bodies[i] = plainWords(m.Subject + "\n" + body)
+		bodies[i] = plainWords(m.Subject + "\n" + webAddress.ReplaceAllString(body, " "))
 	}
 	return bodies
 }
+
+// webAddress matches a URL, which mailWords leaves out: a random token in one
+// can hold any short word, as "btc" is in "aQ4btc7Zx".
+var webAddress = regexp.MustCompile(`https?://\S+`)
 
 // plainWords is mailWords for one text. It goes character by character, as
 // normalizing a text first can make it 18 times longer, and one can be 25 MB.
@@ -298,27 +303,36 @@ const maxPhraseGap = 300
 
 func (r pressureWording) Check(_ context.Context, m *email.Message) []Finding {
 	for _, said := range mailWords(m) {
-		var last [2]string // the last pressure and the last request
-		var ends [2]int    // where each ends
-		for i, word := range wordsOf(said) {
-			for kind, list := range [2]phrases{pressurePhrases, requestPhrases} {
-				p := list.at(said[i:], word)
-				if p == "" {
-					continue
-				}
-				last[kind], ends[kind] = p, i+len(p)
-				if other := 1 - kind; last[other] != "" && i-ends[other] <= maxPhraseGap {
-					return []Finding{{
-						RuleID:      r.ID(),
-						Severity:    pb.Severity_SEVERITY_LOW,
-						Description: "The text puts pressure on the reader and asks for something: a threat or deadline next to a request",
-						Evidence:    fmt.Sprintf("%q near %q", last[0], last[1]),
-					}}
-				}
-			}
+		if pressure, request := near(said, pressurePhrases, requestPhrases); pressure != "" {
+			return []Finding{{
+				RuleID:      r.ID(),
+				Severity:    pb.Severity_SEVERITY_LOW,
+				Description: "The text puts pressure on the reader and asks for something: a threat or deadline next to a request",
+				Evidence:    fmt.Sprintf("%q near %q", pressure, request),
+			}}
 		}
 	}
 	return nil
+}
+
+// near returns the first phrase of a and of b that are at most maxPhraseGap
+// apart in said, in either order, or two empty strings.
+func near(said string, a, b phrases) (inA, inB string) {
+	var last [2]string // the last phrase of each
+	var ends [2]int    // where each ends
+	for i, word := range wordsOf(said) {
+		for kind, list := range [2]phrases{a, b} {
+			p := list.at(said[i:], word)
+			if p == "" {
+				continue
+			}
+			last[kind], ends[kind] = p, i+len(p)
+			if other := 1 - kind; last[other] != "" && i-ends[other] <= maxPhraseGap {
+				return last[0], last[1]
+			}
+		}
+	}
+	return "", ""
 }
 
 // moneyOffer fires on an offer of a fortune in a mail with nothing to click:
