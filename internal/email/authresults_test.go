@@ -51,7 +51,7 @@ func TestParseAuthResults(t *testing.T) {
 			AuthResult{AuthservID: "MX.Example.COM", DMARC: "pass", Trusted: true}},
 		{"forged: wrong authserv-id claiming pass is parsed but not trusted",
 			"mx.attacker.net; spf=pass; dkim=pass; dmarc=pass", trusted,
-			AuthResult{AuthservID: "mx.attacker.net", SPF: "pass", DKIM: "pass", DMARC: "pass"}},
+			AuthResult{AuthservID: "mx.attacker.net", SPF: "pass", SPFPassed: []string{""}, DKIM: "pass", DKIMPassed: []string{""}, DMARC: "pass"}},
 		{"empty config trusts nothing",
 			"mx.example.com; dmarc=pass", "",
 			AuthResult{AuthservID: "mx.example.com", DMARC: "pass"}},
@@ -121,7 +121,7 @@ func TestParseEncodedAuthResults(t *testing.T) {
 		{"encoded, last word in Q", encodedWords("mx.example.com; spf=softfail") + " =?utf-8?Q?;_dkim=3Dfail?=",
 			AuthResult{AuthservID: "mx.example.com", SPF: "softfail", DKIM: "fail", Encoded: true, Trusted: true}},
 		{"encoded, another server", encodedWords("mx.evil.net; spf=pass; dmarc=pass header.from=evil.net"),
-			AuthResult{AuthservID: "mx.evil.net", SPF: "pass", DMARC: "pass", DMARCFrom: "evil.net", Encoded: true}},
+			AuthResult{AuthservID: "mx.evil.net", SPF: "pass", SPFPassed: []string{""}, DMARC: "pass", DMARCFrom: "evil.net", Encoded: true}},
 		{"encoded pass is no proof", encodedWords("mx.example.com; dmarc=pass header.from=evil.net"),
 			AuthResult{AuthservID: "mx.example.com", DMARC: "pass", DMARCFrom: "evil.net", Encoded: true, Trusted: true}},
 		// The sender chose the text after mailfrom=, so decoding it there
@@ -158,7 +158,8 @@ func TestParsePassedDomains(t *testing.T) {
 			[]string{"example.net"}, []string{"example.com", "bulk.example.org"}},
 		{"null sender", "mx.example.com; spf=pass smtp.mailfrom= smtp.helo=mail.example.com", []string{"mail.example.com"}, nil},
 		{"none passed", "mx.example.com; spf=softfail smtp.mailfrom=example.com; dkim=fail header.d=example.com", nil, nil},
-		{"pass with no domain", "mx.example.com; spf=pass; dkim=pass", nil, nil},
+		{"pass with no domain", "mx.example.com; spf=pass smtp.helo=mail.example.com; dkim=pass", []string{""}, []string{""}},
+		{"quoted local part", `mx.example.com; spf=pass smtp.mailfrom="x@acme.com y"@evil.net`, []string{"evil.net"}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := ParseAuthResults(tt.in, "")

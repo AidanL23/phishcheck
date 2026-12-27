@@ -107,7 +107,12 @@ func (r authSenderUnverified) Check(_ context.Context, m *email.Message) []Findi
 	if ar.SPF == "" || ar.DMARC != "none" {
 		return nil
 	}
-	backsFrom := func(d string) bool { return dmarcFromIs(d, m.From.RegisteredDomain) }
+	// A check that couldn't be made, or a pass for a domain the header doesn't
+	// name, may well back up this one.
+	if ar.SPF == "temperror" || ar.DKIM == "temperror" {
+		return nil
+	}
+	backsFrom := func(d string) bool { return d == "" || dmarcFromIs(d, m.From.RegisteredDomain) }
 	if slices.ContainsFunc(ar.SPFPassed, backsFrom) || slices.ContainsFunc(ar.DKIMPassed, backsFrom) {
 		return nil
 	}

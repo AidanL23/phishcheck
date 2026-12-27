@@ -14,6 +14,7 @@ type Finding struct {
 	RuleID      string      // stable ID such as "REPLY_TO_MISMATCH"; scoring and dedupe key on it
 	Severity    pb.Severity // the proto enum, so the report needs no conversion; UNSPECIFIED is a rule bug
 	Description string      // what the rule means, same text every time it fires
+	ReplyTo     bool        // it is about a Reply-To address, not the sender's own
 	Evidence    string      // the exact header, URL or filename that fired it; untrusted, clean() before printing
 }
 

@@ -142,11 +142,11 @@ High findings are worth 20 and Medium ones 10 unless marked below. One rule adds
 | `REPLY_TO_MISMATCH` | Medium | Replies go to a different domain than From |
 | `RETURN_PATH_MISMATCH` | Low | Bounces go to a different domain than From. Bulk mailers do this too, so it only adds to other findings |
 | `SENDER_DEFAULT_TENANT_DOMAIN` | High | From is on `*.onmicrosoft.com`, the default domain of a new Microsoft 365 tenant |
-| `SENDER_DOMAIN_UNRELATED` | High or Low | The mail has a link, and the sender's domain appears nowhere in it: not in the sender's name, the subject, the text or any link. Low for a plain note, or when a link fits the sender's name. Free mailboxes and personal addresses such as `bob.lee@` are skipped. Points from `DISPLAY_NAME_BRAND_MISMATCH` and `SENDER_DEFAULT_TENANT_DOMAIN` count toward it |
+| `SENDER_DOMAIN_UNRELATED` | High or Low | The mail has a link, and the sender's domain appears nowhere in it: not in the sender's name, the subject, the text or any link. Low for a plain note, a mailbox such as `bob@` from Bob Lee, or a link to the site of the sender's name. Free mailboxes and full-name addresses such as `bob.lee@` are skipped. Points from `DISPLAY_NAME_BRAND_MISMATCH` and `SENDER_DEFAULT_TENANT_DOMAIN` count toward it |
 | `SENDER_DOMAIN_NO_TLD` | Low | The From or Reply-To domain is a single label, as in `no-reply@mailer` |
 | `AUTH_DMARC_FAIL` | High (25) | Your trusted server says `dmarc=fail` |
 | `AUTH_SPF_FAIL`, `AUTH_DKIM_FAIL` | Medium | Your trusted server says SPF failed or soft-failed, or DKIM failed |
-| `AUTH_SENDER_UNVERIFIED` | Medium (15) or Low | Your trusted server found nothing that backs up the From domain: SPF and DKIM didn't pass for it, and it says `dmarc=none`. Low when another domain's DKIM passed. Points from `AUTH_SPF_FAIL`, `AUTH_DKIM_FAIL` and `SENDER_DOMAIN_NO_SPF` count toward it, so one problem isn't scored twice |
+| `AUTH_SENDER_UNVERIFIED` | Medium (15) or Low | Your trusted server found nothing that backs up the From domain: SPF and DKIM didn't pass for it, and it says `dmarc=none`. Quiet when a check couldn't be made. Low when another domain's DKIM passed. Points from `AUTH_SPF_FAIL`, `AUTH_DKIM_FAIL` and `SENDER_DOMAIN_NO_SPF` count toward it, so one problem isn't scored twice |
 | `AUTH_RESULTS_UNTRUSTED` | Info | An Authentication-Results header isn't from the trusted server, so it is shown but ignored |
 | `AUTH_RESULTS_MISSING` | Info | There is no Authentication-Results header |
 

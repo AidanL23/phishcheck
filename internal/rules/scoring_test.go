@@ -40,6 +40,8 @@ func TestScore(t *testing.T) {
 			[]int32{5, 10}, 15, clean},
 		{"a brand's name on an unrelated domain", []rules.Finding{f("SENDER_DOMAIN_UNRELATED", high), f("DISPLAY_NAME_BRAND_MISMATCH", medium)},
 			[]int32{10, 10}, 20, suspicious},
+		{"a Reply-To's problem is another one", []rules.Finding{f("AUTH_SENDER_UNVERIFIED", medium),
+			{RuleID: "SENDER_DOMAIN_NO_SPF", Severity: medium, ReplyTo: true}}, []int32{15, 10}, 25, suspicious},
 		{"never less than without it", []rules.Finding{f("AUTH_SPF_FAIL", medium), f("AUTH_SENDER_UNVERIFIED", medium), f("AUTH_DKIM_FAIL", medium)},
 			[]int32{10, 0, 10}, 20, suspicious},
 		{"another problem adds up", []rules.Finding{f("AUTH_SENDER_UNVERIFIED", medium), f("REPLY_TO_MISMATCH", medium)},

@@ -3,6 +3,7 @@ package email
 import (
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // AuthResult is one parsed Authentication-Results header (RFC 8601).
@@ -15,8 +16,8 @@ type AuthResult struct {
 	DMARCFrom    string   // the dmarc result's header.from, lowercased: the From domain DMARC judged; "" if absent
 	DMARCNotPass bool     // some dmarc result in this header was not a pass, even if DMARC is one
 	DMARCFailed  bool     // some dmarc result in this header was fail, even if DMARC is a pass
-	SPFPassed    []string // domains SPF passed for (smtp.mailfrom, or smtp.helo without one), lowercased
-	DKIMPassed   []string // domains with a DKIM signature that passed (header.d or header.i), lowercased
+	SPFPassed    []string // domains SPF passed for (smtp.mailfrom), lowercased; "" is one the header doesn't name
+	DKIMPassed   []string // domains with a DKIM signature that passed (header.d or header.i), lowercased; "" as in SPFPassed
 	Encoded      bool     // the whole header was encoded-words, so a pass in it is no proof (see ParseAuthResults)
 	Trusted      bool
 	Raw          string // the value, decoded if it was encoded; used as evidence
@@ -69,7 +70,7 @@ func ParseAuthResults(value, trustedAuthserv string) AuthResult {
 	}
 
 	for _, clause := range clauses[1:] {
-		fields := strings.Fields(spacesAroundEquals.ReplaceAllString(clause, "="))
+		fields := fieldsQuoted(spacesAroundEquals.ReplaceAllString(clause, "="))
 		if len(fields) == 0 {
 			continue
 		}
@@ -84,13 +85,13 @@ func ParseAuthResults(value, trustedAuthserv string) AuthResult {
 		switch strings.ToLower(method) {
 		case "spf":
 			ar.SPF = better(ar.SPF, result)
-			if d := domainOf(fields[1:], "smtp.mailfrom", "smtp.helo"); result == "pass" && d != "" {
-				ar.SPFPassed = append(ar.SPFPassed, d)
+			if result == "pass" {
+				ar.SPFPassed = append(ar.SPFPassed, domainOf(fields[1:], "smtp.mailfrom"))
 			}
 		case "dkim":
 			ar.DKIM = better(ar.DKIM, result)
-			if d := domainOf(fields[1:], "header.d", "header.i"); result == "pass" && d != "" {
-				ar.DKIMPassed = append(ar.DKIMPassed, d)
+			if result == "pass" {
+				ar.DKIMPassed = append(ar.DKIMPassed, domainOf(fields[1:], "header.d", "header.i"))
 			}
 		case "dmarc":
 			// A pass for one From beside a fail for another (two From
@@ -142,8 +143,20 @@ func property(fields []string, key string) string {
 	return ""
 }
 
+// fieldsQuoted is strings.Fields, but spaces inside double quotes don't split.
+// The sender chooses the text in smtp.mailfrom="x@acme.com y"@evil.net.
+func fieldsQuoted(s string) []string {
+	quoted := false
+	return strings.FieldsFunc(s, func(r rune) bool {
+		if r == '"' {
+			quoted = !quoted
+		}
+		return !quoted && unicode.IsSpace(r)
+	})
+}
+
 // domainOf returns the domain in the first of keys that has one, given as a
-// domain or an address.
+// domain or an address, or "".
 func domainOf(fields []string, keys ...string) string {
 	for _, key := range keys {
 		v := property(fields, key)

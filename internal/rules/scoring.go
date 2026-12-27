@@ -106,8 +106,10 @@ func Score(findings []Finding) Result {
 	}
 	for i, f := range findings {
 		var counted int32
-		for _, id := range sameProblem[f.RuleID] {
-			counted += used[id]
+		for j, other := range findings {
+			if !other.ReplyTo && slices.Contains(sameProblem[f.RuleID], other.RuleID) {
+				counted += res.Points[j]
+			}
 		}
 		cut := min(counted, res.Points[i])
 		res.Points[i] -= cut

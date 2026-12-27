@@ -28,6 +28,25 @@ func TestSenderDomainUnrelated(t *testing.T) {
 			html(`<img src="https://cdn.example.net/a.png"><a href="https://nam02.safelinks.protection.outlook.com/?url=https%3A%2F%2Fexample.net%2F">Update</a>`), high},
 		// Milder: it could be a plain note, or the link does fit the name.
 		{"a plain note with a link", "Wallet Service <info@jtidrive.com>", "Hello", text("See https://example.net/x"), low},
+		{"a password form is no plain note", "Wallet Service <info@jtidrive.com>", "Hello",
+			html(`<form action="https://example.net/p"><input type="password"></form>`), high},
+		{"an image map is no plain note", "Wallet Service <info@jtidrive.com>", "Hello",
+			html(`<map><area href="https://example.net/p"></map>`), high},
+		{"an attached logo is no plain note", "Wallet Service <info@jtidrive.com>", "Hello",
+			html(`<img src="cid:logo"><a href="https://example.net/p">Open</a>`), high},
+		{"a link that adds to the sender name", "Ledger <info@jtidrive.com>", "Hello",
+			html(strings.ReplaceAll(rich, "login.example.net", "ledger-verify.com")), high},
+		{"only role words in the name", "Security <a@account-security-check.com>", "Hello", html(rich), high},
+		{"short domain inside another word", "Orders <info@ace.com>", "Your place", html(rich + `<p>Your place</p>`), high},
+		{"short domain in markup", "Orders <info@dth.com>", "Hello", html(rich + `<p style="width:1px">Hi</p>`), high},
+		{"domain only in a comment or a style", "Orders <info@jtidrive.com>", "Hello",
+			html(rich + `<!-- jtidrive --><style>.jtidrive{color:red}</style>`), high},
+		// One word of the name is as likely a company's mailbox as a person's.
+		{"one word of the name in the address", "Riverside Pottery <pottery@jtidrive.com>", "Hello", html(rich), low},
+		{"a company's role as its address", "Invoice Department <invoice@jtidrive.com>", "Hello", html(rich), high},
+		{"a first name in the address", "Bob Lee <bob@jtidrive.com>", "Hello", html(rich), low},
+		{"a link fits the name, in xn--", "Bücher <info@jtidrive.com>", "Hello",
+			html(strings.ReplaceAll(rich, "login.example.net", "xn--bcher-kva.de")), low},
 		{"a link fits the sender name", "Riverside Pottery <shop@jtidrive.com>", "New bowls", html(strings.ReplaceAll(rich, "login.example.net", "riversidepottery.com")), low},
 
 		{"in the name", "JTI Drive <info@jtidrive.com>", "Hi", html(rich), none},
@@ -37,6 +56,17 @@ func TestSenderDomainUnrelated(t *testing.T) {
 		{"in the subject", "Orders <info@jtidrive.com>", "Your JTIdrive order", html(rich), none},
 		{"in the text", "Orders <info@jtidrive.com>", "Hi", html(rich + "<p>JTI Drive Ltd</p>"), none},
 		{"in the text, written with spaces", "Orders <info@example-shop.de>", "Hi", html(rich + "<p>Example Shop GmbH</p>"), none},
+		{"in the text, with an entity", "Orders <info@example-shop.de>", "Hi", html(rich + "<p>Example&nbsp;Shop</p>"), none},
+		{"in the text, across inline tags", "Orders <info@example-shop.de>", "Hi", html(rich + "<p>Example <b>Shop</b></p>"), none},
+		{"in the text, as an accented entity", "Orders <info@cafezoe.fr>", "Hi", html(rich + "<p>Caf&eacute; Zo&euml;</p>"), none},
+		{"in an image's alt text", "Orders <info@jtidrive.com>", "Hi", html(rich + `<img src="cid:logo" alt="JTI Drive">`), none},
+		{"umlaut spelled out in the domain", "Orders <info@mueller-bau.de>", "Hi", html(rich + "<p>Müller Bau GmbH</p>"), none},
+		{"sharp s spelled out in the domain", "Orders <info@weissbach.de>", "Hi", html(rich + "<p>Weißbach GmbH</p>"), none},
+		{"umlaut in the name, spelled out in the domain", "Jürgen Köhler GmbH <info@koehler-dach.de>", "Hi", html(rich), none},
+		{"Nordic letters", "Orders <info@soerensen-moebler.dk>", "Hi", html(rich + "<p>Sørensen Møbler</p>"), none},
+		{"short domain as a word", "Orders <info@ace.com>", "Hi", html(rich + "<p>ACE Hardware</p>"), none},
+		{"short domain as a link's site", "Orders <info@ace.com>", "Hi", html(rich + `<a href="https://shop.ace.com/">Shop</a>`), none},
+		{"in a mailto link", "Orders <info@jtidrive.com>", "Hi", html(rich + `<a href="mailto:help@jtidrive.com">Write to us</a>`), none},
 		{"in an address in the text", "Orders <info@jtidrive.com>", "Hi", html(rich + "<p>help@jtidrive.com</p>"), none},
 		{"in a link", "Orders <info@jtidrive.com>", "Hi", html(rich + `<a href="https://shop.jtidrive.com/">Shop</a>`), none},
 		{"in an image", "Orders <info@jtidrive.com>", "Hi", html(rich + `<img src="https://img.jtidrive.com/a.png">`), none},
@@ -47,6 +77,7 @@ func TestSenderDomainUnrelated(t *testing.T) {
 		{"a person's own address", "Bob Lee <bob.lee@jtidrive.com>", "Hi", html(rich), none},
 		{"a person's initial and surname", "Robert Lee <rlee+work@jtidrive.com>", "Hi", html(rich), none},
 		{"free mailbox", "Wallet Service <wallet@gmail.com>", "Hi", html(rich), none},
+		{"free mailbox in another country", "Jane <smith1974@yahoo.ca>", "Hi", html(rich), none},
 		{"provider's mailbox", "Jane <smith1974@btinternet.com>", "Hi", html(rich), none},
 		{"no link", "Wallet Service <info@jtidrive.com>", "Hi", text("Call me"), none},
 		{"only images", "Wallet Service <info@jtidrive.com>", "Hi", html(`<img src="https://cdn.example.net/a.png">`), none},
@@ -72,6 +103,22 @@ func TestSenderDomainUnrelated(t *testing.T) {
 				t.Errorf("got %+v, want one finding of severity %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPlainLetters(t *testing.T) {
+	for _, tt := range []struct{ in, plain, spelled string }{
+		{"Example-Shop 24", "exampleshop24", "exampleshop24"},
+		{"Café Zoë", "cafezoe", "cafezoe"},
+		{"MÜLLER Größe", "mullergrosse", "muellergroesse"},
+		{"Mu\u0308ller A\u030arhus", "mullerarhus", "muelleraarhus"},
+		{"Sørensen Ærø Łódź İzmir", "sorensenaerolodzizmir", "soerensenaeroelodzizmir"},
+		{"ＰａｙＰａｌ \U0001d400", "paypala", "paypala"},
+		{"Acme™ ½ Иван \ufdfa", "acme", "acme"},
+	} {
+		if p, s := plainLetters(tt.in, false), plainLetters(tt.in, true); p != tt.plain || s != tt.spelled {
+			t.Errorf("%q: got %q and %q, want %q and %q", tt.in, p, s, tt.plain, tt.spelled)
+		}
 	}
 }
 
