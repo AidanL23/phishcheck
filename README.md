@@ -146,7 +146,7 @@ High findings are worth 20 and Medium ones 10 unless marked below. One rule adds
 | `SENDER_DOMAIN_NO_TLD` | High or Low | The From or Reply-To domain is a single label, as in `no-reply@mailer`. High for a From when the mail has a link to a public site outside the recipient's own company |
 | `SENDER_ADDRESS_UNREADABLE` | High | From holds no address that can be read, as in `Blast <>`, and the mail has such a link |
 | `FREE_MAILBOX_ORGANIZATION` | Medium | The sender's name claims a bank, a listed brand or a case number, but the address is a free mailbox such as Gmail with none of the name in it |
-| `RECIPIENT_NOT_SHOWN` | Medium | To and Cc show no address, as in `undisclosed-recipients:;`. Points from `AUTH_SENDER_UNVERIFIED` and `SENDER_DOMAIN_NO_SPF` count toward it, because small clubs often have both |
+| `RECIPIENT_NOT_SHOWN` | Medium | To and Cc show no address, as in `undisclosed-recipients:;`. Points from the SPF and DKIM findings, `AUTH_SENDER_UNVERIFIED` and `SENDER_DOMAIN_NO_SPF` count toward it, because small clubs often have a weak setup too |
 | `AUTH_DMARC_FAIL` | High (25) | Your trusted server says `dmarc=fail` |
 | `AUTH_SPF_FAIL`, `AUTH_DKIM_FAIL` | Medium | Your trusted server says SPF failed or soft-failed, or DKIM failed |
 | `AUTH_SENDER_UNVERIFIED` | Medium (15) or Low | Your trusted server found nothing that backs up the From domain: SPF and DKIM didn't pass for it, and it says `dmarc=none`. Quiet when a check of that domain couldn't be made. Low when another domain's DKIM passed. Points from `AUTH_SPF_FAIL`, `AUTH_DKIM_FAIL` and `SENDER_DOMAIN_NO_SPF` count toward it, so one problem isn't scored twice |

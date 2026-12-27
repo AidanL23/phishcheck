@@ -47,8 +47,8 @@ var sameProblem = []struct {
 	{"AUTH_SENDER_UNVERIFIED", []string{"AUTH_SPF_FAIL", "AUTH_DKIM_FAIL", "SENDER_DOMAIN_NO_SPF"}},
 	// These already say that the name, or any mail, doesn't belong there (#70).
 	{"SENDER_DOMAIN_UNRELATED", []string{"DISPLAY_NAME_BRAND_MISMATCH", "SENDER_DEFAULT_TENANT_DOMAIN"}},
-	// Both are as common in a small club or shop that writes to its members (#71).
-	{"RECIPIENT_NOT_SHOWN", []string{"AUTH_SENDER_UNVERIFIED", "SENDER_DOMAIN_NO_SPF"}},
+	// A weak setup is as common in a small club or shop that writes to its members (#71).
+	{"RECIPIENT_NOT_SHOWN", []string{"AUTH_SENDER_UNVERIFIED", "AUTH_SPF_FAIL", "AUTH_DKIM_FAIL", "SENDER_DOMAIN_NO_SPF"}},
 }
 
 // Score thresholds: below suspiciousAt is clean.

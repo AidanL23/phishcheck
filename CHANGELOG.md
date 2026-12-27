@@ -11,7 +11,7 @@ Changes to scores or verdicts are always listed.
 - `AUTH_SENDER_UNVERIFIED` fires when your trusted server found nothing that backs up the From domain: SPF and DKIM didn't pass for it, and it has no DMARC policy. It is Medium (15 points), or Low (5) when another domain signed the mail, and the points of the SPF, DKIM and no-SPF-record findings count toward it. Scores rise for such mail. (#69)
 - `SENDER_DOMAIN_UNRELATED` fires when a mail has a link and the sender's domain appears nowhere in it: not in the sender's name, the subject, the text or any link. It is High (20 points), or Low (5) for a plain note, a mailbox such as `bob@` from Bob Lee, or links only to the site of the sender's name. It needs no trusted server and no brand list. Many phishing emails that scored `CLEAN` are now `SUSPICIOUS`. (#70)
 - `SENDER_ADDRESS_UNREADABLE` (High, 20 points) fires when From holds no readable address and the mail has a link to a public site outside the recipient's own company. (#71)
-- `RECIPIENT_NOT_SHOWN` (Medium) fires when To and Cc show no address. Points for a missing SPF record or an unverified sender count toward it. (#71)
+- `RECIPIENT_NOT_SHOWN` (Medium) fires when To and Cc show no address. Points for a failed SPF or DKIM check, a missing SPF record or an unverified sender count toward it. (#71)
 - `FREE_MAILBOX_ORGANIZATION` (Medium) fires on a bank's, a brand's or a case number's name on a free mailbox whose address has nothing of the name. (#71)
 - `MONEY_OFFER` (Medium) fires on an offer of a fortune, such as an inheritance, in a mail with no link. (#71)
 - `PRESSURE_WORDING` (Low) fires on a threat or deadline next to a request, in English, German, Portuguese and French. (#62)
