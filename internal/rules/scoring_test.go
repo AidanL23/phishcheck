@@ -38,6 +38,8 @@ func TestScore(t *testing.T) {
 		// A sender nothing backs up and the reason why are one problem (#69).
 		{"one problem counts once", []rules.Finding{f("AUTH_SENDER_UNVERIFIED", medium), f("SENDER_DOMAIN_NO_SPF", medium)},
 			[]int32{5, 10}, 15, clean},
+		{"a brand's name on an unrelated domain", []rules.Finding{f("SENDER_DOMAIN_UNRELATED", high), f("DISPLAY_NAME_BRAND_MISMATCH", medium)},
+			[]int32{10, 10}, 20, suspicious},
 		{"never less than without it", []rules.Finding{f("AUTH_SPF_FAIL", medium), f("AUTH_SENDER_UNVERIFIED", medium), f("AUTH_DKIM_FAIL", medium)},
 			[]int32{10, 0, 10}, 20, suspicious},
 		{"another problem adds up", []rules.Finding{f("AUTH_SENDER_UNVERIFIED", medium), f("REPLY_TO_MISMATCH", medium)},

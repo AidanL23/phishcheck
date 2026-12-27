@@ -12,6 +12,7 @@ func All() []Rule {
 		displayNameObfuscated{},
 		senderNoTLD{},
 		senderDefaultTenant{},
+		senderDomainUnrelated{},
 		returnPathMismatch{},
 		// Header rules (§3.6): Authentication-Results.
 		authDMARCFail,

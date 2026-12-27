@@ -39,6 +39,8 @@ var mediumWeights = map[string]int32{
 // domain isn't scored twice: many small honest senders have one (#69).
 var sameProblem = map[string][]string{
 	"AUTH_SENDER_UNVERIFIED": {"AUTH_SPF_FAIL", "AUTH_DKIM_FAIL", "SENDER_DOMAIN_NO_SPF"},
+	// These already say that the name, or any mail, doesn't belong there (#70).
+	"SENDER_DOMAIN_UNRELATED": {"DISPLAY_NAME_BRAND_MISMATCH", "SENDER_DEFAULT_TENANT_DOMAIN"},
 }
 
 // Score thresholds: below suspiciousAt is clean.

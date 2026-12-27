@@ -1,7 +1,7 @@
 {
   "job_id": "",
   "verdict": "VERDICT_SUSPICIOUS",
-  "score": 25,
+  "score": 30,
   "findings": [
     {
       "rule_id": "URL_LOOKALIKE_DOMAIN",
@@ -9,6 +9,13 @@
       "description": "Link domain is one character away from a well-known brand's domain",
       "evidence": "paypa1.com ~ paypal.com",
       "points": 25
+    },
+    {
+      "rule_id": "SENDER_DOMAIN_UNRELATED",
+      "severity": "SEVERITY_LOW",
+      "description": "The sender's domain has nothing to do with the mail: not the sender's name, the subject, the text or any link",
+      "evidence": "\"example.org\" is not mentioned; From: \"Payment Alerts\" <alerts@payment-alerts.example.org>",
+      "points": 5
     }
   ],
   "urls": [
