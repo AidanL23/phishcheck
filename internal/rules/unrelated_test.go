@@ -45,6 +45,7 @@ func TestSenderDomainUnrelated(t *testing.T) {
 		{"one word of the name in the address", "Riverside Pottery <pottery@jtidrive.com>", "Hello", html(rich), low},
 		{"a company's role as its address", "Invoice Department <invoice@jtidrive.com>", "Hello", html(rich), high},
 		{"a first name in the address", "Bob Lee <bob@jtidrive.com>", "Hello", html(rich), low},
+		{"a brand that is also a word, in the address", "Ledger <ledger@jtidrive.com>", "Your recovery phrase", html(rich), high},
 		{"a brand's product as a full-name address", "Ledger Live <ledgerlive@jtidrive.com>", "Hello", html(rich), high},
 		{"a copied mail with one link that fits the name", "Ledger <info@jtidrive.com>", "Hello", html(rich + `<a href="https://ledger.com/privacy">Privacy</a>`), high},
 		{"a link fits the name, in xn--", "Bücher <info@jtidrive.com>", "Hello",

@@ -8,6 +8,7 @@ type Message struct {
 	From        *Address      // nil if there is no From header
 	ReplyTo     []*Address    // empty if there is no Reply-To header
 	ReturnPath  *Address      // the topmost Return-Path; nil if there is none or it is the null <>
+	Recipients  []string      // addresses in To and Cc, lowercased, each once, the first 50; empty if none is shown
 	Subject     string        // encoded-words decoded
 	Received    []ReceivedHop // header order: index 0 is the most recent hop
 	AuthResults []AuthResult  // one per Authentication-Results header, header order
@@ -119,6 +120,9 @@ func (m *Message) stringFields() []*string {
 	}
 	for i := range m.Attachments {
 		ps = append(ps, m.Attachments[i].stringFields()...)
+	}
+	for i := range m.Recipients {
+		ps = append(ps, &m.Recipients[i])
 	}
 	for i := range m.TextParts {
 		ps = append(ps, &m.TextParts[i])

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -236,7 +237,9 @@ func (r displayNameBrandMismatch) Check(_ context.Context, m *email.Message) []F
 	}
 	add(m.From.Name, brandsInName(m.From.Name))
 	name := shortened(m.From.Name)
-	add(name, disguisedBrands(name))
+	words := disguisedWords(name)
+	add(name, brandsIn(words))
+	add(name, brandsByWord(m, nameWords(name)+words))
 	return out
 }
 
@@ -272,30 +275,103 @@ func (r displayNameObfuscated) Check(_ context.Context, m *email.Message) []Find
 // senderNoTLD fires on a From or Reply-To such as no-reply@teuiokskhhxkpq:
 // a single label can't be a sender on the internet. The DNS rules skip these,
 // having no registered domain to look up. LOW: internal hosts send as
-// root@localhost.
+// root@localhost. HIGH for a From when the mail also leads out of the reader's
+// company (#71), which a copier's or a server's rarely does.
 type senderNoTLD struct{}
 
 func (senderNoTLD) ID() string { return "SENDER_DOMAIN_NO_TLD" }
 
 func (r senderNoTLD) Check(_ context.Context, m *email.Message) []Finding {
 	var out []Finding
-	check := func(header string, a *email.Address) {
+	check := func(header string, a *email.Address, severity pb.Severity) {
 		// "[" is an IP literal, which has no TLD by design.
 		if a == nil || a.Domain == "" || strings.Contains(a.Domain, ".") || strings.HasPrefix(a.Domain, "[") {
 			return
 		}
 		out = append(out, Finding{
 			RuleID:      r.ID(),
-			Severity:    pb.Severity_SEVERITY_LOW,
+			Severity:    severity,
 			Description: "Sender address has a domain with no top-level domain, which cannot exist on the internet",
 			Evidence:    fmt.Sprintf("%s: %q", header, clipAddress(a.Address)),
 		})
 	}
-	check("From", m.From)
+	from := pb.Severity_SEVERITY_LOW
+	if linksOutside(m) {
+		from = pb.Severity_SEVERITY_HIGH
+	}
+	check("From", m.From, from)
 	for _, rt := range m.ReplyTo {
-		check("Reply-To", rt)
+		check("Reply-To", rt, pb.Severity_SEVERITY_LOW)
 	}
 	return out
+}
+
+// senderUnreadable fires on a From that holds no address, such as
+// "Blast <>" or <noreply@theskimm,com>, in a mail with a link to click (#71).
+// Every rule about the sender's domain is blind to it, and honest software
+// writes a valid From. HIGH: alone it reaches SUSPICIOUS.
+type senderUnreadable struct{}
+
+func (senderUnreadable) ID() string { return "SENDER_ADDRESS_UNREADABLE" }
+
+func (r senderUnreadable) Check(_ context.Context, m *email.Message) []Finding {
+	evidence := "no From header"
+	if m.From != nil {
+		if m.From.Address != "" || email.IsExchangeAddress(m.From.Unread) {
+			return nil
+		}
+		evidence = "From: " + quoteClip(m.From.Raw)
+	}
+	if !linksOutside(m) {
+		return nil
+	}
+	return []Finding{{
+		RuleID:      r.ID(),
+		Severity:    pb.Severity_SEVERITY_HIGH,
+		Description: "The mail has no From address that can be read, so nothing shows who sent it",
+		Evidence:    evidence,
+	}}
+}
+
+// linksOutside reports whether the mail has a link to click that leads to a
+// public site outside the company it is addressed to. A server's alert links
+// to an intranet host, an IP address or the company's own site.
+func linksOutside(m *email.Message) bool {
+	return slices.ContainsFunc(m.Links, func(l email.Link) bool {
+		if l.Source == email.SourceHTMLImg {
+			return false
+		}
+		host := destinationOf(m, l).host
+		if _, isIP := ipHost(host); isIP {
+			return false
+		}
+		site, ok := claimedSite(host)
+		if !ok {
+			// A shared host such as s3.amazonaws.com is on the Public Suffix
+			// List itself. The rest is no public site: backup1.contoso.local.
+			suffix, icann := publicsuffix.PublicSuffix(host)
+			return !icann && suffix == host && strings.Contains(host, ".")
+		}
+		if linkGateways[site] {
+			return false // it may lead back into the company
+		}
+		if mailboxProvider(site) {
+			return true // no one's company, and some host anyone's pages
+		}
+		// Every recipient, or the sender could add one on the link's site.
+		return (len(m.Recipients) == 0 || slices.ContainsFunc(m.Recipients, func(to string) bool { return !atCompany(to, site) }))
+	})
+}
+
+// atCompany reports whether an address is on a registered domain or below it,
+// or an Exchange one, which only a company's own server uses.
+func atCompany(address, registered string) bool {
+	if email.IsExchangeAddress(address) {
+		return true
+	}
+	_, domain, _ := strings.Cut(address, "@")
+	rd, err := email.RegisteredDomain(domain)
+	return err == nil && sameDomain(rd, registered)
 }
 
 // senderDefaultTenant fires on a From address on *.onmicrosoft.com, the

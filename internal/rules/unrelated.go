@@ -42,8 +42,8 @@ func (r senderDomainUnrelated) Check(_ context.Context, m *email.Message) []Find
 	}
 	local, _, _ := strings.Cut(m.From.Address, "@")
 	local, _, _ = strings.Cut(local, "+")
-	branded := len(brandsInName(shown)) > 0 // "Ledger Live" is no person
-	oneWord := false                        // the address has one word of the name
+	branded := len(brandsInName(shown)) > 0 || len(brandsByWord(m, nameWords(shown))) > 0 // "Ledger Live" is no person
+	oneWord := false                                                                      // the address has one word of the name
 	for _, n := range name {
 		if n.fits(label) || !branded && n.isPerson(local) {
 			return nil
@@ -98,8 +98,9 @@ func (r senderDomainUnrelated) Check(_ context.Context, m *email.Message) []Find
 	// only to the site of the sender's name: a small shop whose mail comes from
 	// another domain. One such link among others proves nothing, as phishing
 	// copies a brand's whole footer. All the honest mail this fired on while
-	// tuning, but one, was of these kinds.
-	if fitting == web || oneWord || !designed && anchors < 3 {
+	// tuning, but one, was of these kinds. Milder also between colleagues, who
+	// rarely name their own company.
+	if internalMail(m) || fitting == web || oneWord || !designed && anchors < 3 {
 		f.Severity = pb.Severity_SEVERITY_LOW
 	}
 	return []Finding{f}
@@ -176,7 +177,7 @@ func shownText(body string) string {
 		case html.TextToken:
 			if !skip {
 				b.Write(z.Text())
-				b.WriteByte(' ')
+				b.WriteByte('\n') // not a space, which can be inside a number
 			}
 		case html.EndTagToken:
 			skip = false

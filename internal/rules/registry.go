@@ -11,9 +11,12 @@ func All() []Rule {
 		displayNameBrandMismatch{},
 		displayNameObfuscated{},
 		senderNoTLD{},
+		senderUnreadable{},
+		freeMailboxOrganization{},
 		senderDefaultTenant{},
 		senderDomainUnrelated{},
 		returnPathMismatch{},
+		noRecipient{},
 		// Header rules (§3.6): Authentication-Results.
 		authDMARCFail,
 		authSPFFail,
@@ -29,6 +32,9 @@ func All() []Rule {
 		urlLookalikeDomain{},
 		urlBrandInUnrelatedDomain{},
 		urlShortener{},
+		// Wording rules: what the mail says.
+		pressureWording{},
+		moneyOffer{},
 		// Attachment rules (§4.3): what a file would do if opened.
 		attachmentRiskyType{},
 		attachmentDoubleExtension{},

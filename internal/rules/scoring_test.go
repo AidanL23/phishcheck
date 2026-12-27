@@ -44,6 +44,16 @@ func TestScore(t *testing.T) {
 			{RuleID: "SENDER_DOMAIN_NO_SPF", Severity: medium, ReplyTo: true}}, []int32{15, 10}, 25, suspicious},
 		{"never less than without it", []rules.Finding{f("AUTH_SPF_FAIL", medium), f("AUTH_SENDER_UNVERIFIED", medium), f("AUTH_DKIM_FAIL", medium)},
 			[]int32{10, 0, 10}, 20, suspicious},
+		{"a small club: no SPF record and no recipient shown", []rules.Finding{f("RECIPIENT_NOT_SHOWN", medium), f("AUTH_SENDER_UNVERIFIED", medium), f("SENDER_DOMAIN_NO_SPF", medium)},
+			[]int32{0, 5, 10}, 15, clean},
+		{"a small club: SPF failed and no recipient shown", []rules.Finding{f("RECIPIENT_NOT_SHOWN", medium), f("AUTH_SENDER_UNVERIFIED", medium), f("AUTH_SPF_FAIL", medium)},
+			[]int32{0, 5, 10}, 15, clean},
+		{"the same, the other way round", []rules.Finding{f("AUTH_SPF_FAIL", medium), f("AUTH_SENDER_UNVERIFIED", medium), f("RECIPIENT_NOT_SHOWN", medium)},
+			[]int32{10, 5, 0}, 15, clean},
+		// Only what the unverified finding has left counts, or one more bad
+		// finding would lower the score.
+		{"no recipient shown beside a cut finding", []rules.Finding{f("RECIPIENT_NOT_SHOWN", medium), f("AUTH_SENDER_UNVERIFIED", low), f("REPLY_TO_MISMATCH", medium)},
+			[]int32{5, 5, 10}, 20, suspicious},
 		{"another problem adds up", []rules.Finding{f("AUTH_SENDER_UNVERIFIED", medium), f("REPLY_TO_MISMATCH", medium)},
 			[]int32{15, 10}, 25, suspicious},
 		// An override is for a rule's HIGH findings: a LOW one is worth 5 (#52).

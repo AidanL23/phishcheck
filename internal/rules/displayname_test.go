@@ -162,6 +162,22 @@ func TestAddedBrands(t *testing.T) {
 		{"receita federal itself", "Receita Federal", "rfb.gov.br", ""},
 		{"receita federal staff, under the Ministry of Finance", "Receita Federal", "fazenda.gov.br", ""},
 		{"receita federal on a state treasury's domain", "Receita Federal", "fazenda.sp.gov.br", "receitafederal"},
+		{"mercado livre", "Mercado Livre", "evil.net", "mercadopago"},
+		{"mercado livre itself", "Mercado Livre", "mercadolivre.com.br", ""},
+		{"coinbase", "Coinbase Support", "eventbrite.com", "coinbase"},
+		{"coinbase itself", "Coinbase", "coinbase.com", ""},
+		{"nubank", "Nubank - Bloqueio", "gmail.com", "nubank"},
+		{"nubank's marketing", "Nubank", "marketingnubank.com.br", ""},
+		{"itau with an accent", "Ita\u00fa Cart\u00f5es", "evil.net", "itau"},
+		{"itaucard", "Itaucard Pontos", "gmail.com", "itau"},
+		{"banco do brasil's card", "Ourocard - Cod. 586", "gmail.com", "bancodobrasil"},
+		{"banco do brasil itself", "Banco do Brasil", "bb.com.br", ""},
+		{"lidl", "LIDL Gewinnspiel", "evil.net", "lidl"},
+		{"lidl in another country", "Lidl", "lidl.co.uk", ""},
+		{"lidl under its own TLD", "Lidl", "info.lidl", ""},
+		{"adac", "ADAC-Mitgliederservice", "evil.net", "adac"},
+		{"temu's mail domain", "Temu", "temuemail.com", ""},
+		{"the home depot", "The Home Depot", "evil.net", "homedepot"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &email.Message{From: addr(tt.from, "a@"+tt.domain, tt.domain)}
@@ -291,7 +307,7 @@ func TestDisguiseChecksOnHugeName(t *testing.T) {
 	for _, unit := range []string{"a ", "\u0430a ", "\U0001d41a", "\ufdfa", "crypto.com-", "a\u200b\u3164\u0301"} {
 		from := addr(strings.Repeat(unit, 2<<20/len(unit)), "a@evil.net", "evil.net")
 		start := time.Now()
-		disguisedBrands(shortened(from.Name))
+		disguisedWords(shortened(from.Name))
 		check(displayNameObfuscated{}, &email.Message{From: from})
 		if d := time.Since(start); d > 10*time.Second { // loose, for CI with -race
 			t.Errorf("%+q: took %v", unit, d)

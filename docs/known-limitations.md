@@ -30,7 +30,17 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - An address that can't be read, such as one with a space in the middle (`x@customer support.example.com`), gets only the checks on the sender's name. If it seems to end in the named brand's own domain, as in `PayPal <x y@paypal.com>`, the brand check stays quiet too, because the brand's own mail can be broken that way.
 - `URL_PUNYCODE` is only Low (5 points) for a verified sender whose own domain imitates a brand with a letter outside the lookalike table, such as the dotless `ı` in `mıcrosoft-login.com`.
 - Swaps between Latin letters, such as `lNC` with a small L, aren't caught.
-- A sender with no TLD gets only `SENDER_DOMAIN_NO_TLD` (Low), which alone still scores `CLEAN`.
+- A sender with no TLD gets only a Low `SENDER_DOMAIN_NO_TLD` when the mail has no link, or links only to an IP address or to the domain of every recipient shown. The sender writes To and Cc, so naming only an address on the link's own site has that effect.
+- An address that starts with `/O=` is taken for a colleague's Exchange address, as Outlook saves it. In From it gives no `SENDER_ADDRESS_UNREADABLE`, and in To it counts as the reader's own company.
+- A link rewritten by Mimecast or Barracuda isn't counted as leading outside the company, because its target can't be read.
+- `FREE_MAILBOX_ORGANIZATION` stays quiet when a word of the name is in the address, as in `PayPal Support <paypal.help22@gmail.com>`. That is how small businesses pick theirs. The brand still gives 10 points. It also stays quiet for an internet provider's name on its own domain, such as `Vodafone Billing` at vodafone.de, because providers send bills from there.
+- A sender who owns a domain with a DMARC pass can address the mail only to a made-up colleague there, with the victim in Bcc, and gets 5 points instead of 20 from `SENDER_DOMAIN_UNRELATED`.
+- A link to any site with "ripple" in its name, or one letter from ripple.com, isn't compared with Ripple's, because too many honest sites have such names.
+
+### Wording
+
+- `PRESSURE_WORDING` and `MONEY_OFFER` know a fixed list of phrases in four languages. Other wording, other languages and text inside images pass. So does a word split by an HTML tag.
+- `MONEY_OFFER` stays quiet as soon as the mail has a web link.
 
 ### DNS and authentication
 
@@ -50,7 +60,12 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - **Small honest senders with no SPF, DKIM or DMARC** get `AUTH_SENDER_UNVERIFIED` (15 points), and one more finding makes them `SUSPICIOUS`. How often that happens in real work mail isn't known: the legitimate emails I tune on have almost none. In 110 simulated emails (written by AI, not real mail) it flagged 1.
 - **A small shop whose domain doesn't fit its name**, with a mail service that rewrites every link and no mention of the domain in the text, gets `SENDER_DOMAIN_UNRELATED` (20 points). That was 1 of 170 simulated honest emails (written by AI, not real mail) and none of 166 real ones. In one more simulated email its 5 points were the last ones needed, after a failed SPF check and a link shortener.
 - **A small shop that mails from a domain unlike its name** and links to its own site and to others, such as Facebook, also gets the full 20 points. Links only to its own site get 5.
-- **Internal mail from a company's role mailbox**, such as `IT Helpdesk <it@contoso.com>` with a logo and a link to a form, gets `SENDER_DOMAIN_UNRELATED` (20 points) if it never names the company, because colleagues rarely do. PhishCheck doesn't read the recipient's address, so it can't tell that both are at one company.
+- **Internal mail from a company's role mailbox**, such as `IT Helpdesk <it@contoso.com>` with a logo and a link to a form, gets `SENDER_DOMAIN_UNRELATED` (20 points) if it never names the company and no DMARC pass proves the sender. With a pass it gets 5. Microsoft 365 usually writes `dmarc=none` for mail inside one organization, so there it still gets 20.
+- **An office machine that links to a public site**, such as a copier sending as `scan@mfp-2floor` with the maker's website in its footer, gets `SENDER_DOMAIN_NO_TLD` (20 points).
+- **A club or school that writes in Bcc** gets `RECIPIENT_NOT_SHOWN` (10 points). One more finding, such as a Reply-To on another domain, makes it `SUSPICIOUS`.
+- **A listed brand's country site, regional club or partner that isn't in the list**, such as Lidl in a small country or a site like `adac-example.de`, gets `DISPLAY_NAME_BRAND_MISMATCH` (10 points), and 10 more if its links have the brand as a word in the domain.
+- **A small business with a listed brand's name in its own**, writing from a free mailbox whose address doesn't have the name, such as `Amazon River Tours <bookings22@gmail.com>`, gets 20 points.
+- **A crypto newsletter called "Ledger" or "Ripple"** that writes about hardware wallets or XRP gets the same 10 points.
 - **Honest sender names in Cyrillic or Greek are barely tested.** None of the 166 legitimate emails used for tuning has one, so false alarms on them are checked only with made-up names. 52 of the phishing emails do.
 - **A server that writes its DMARC result in a lower header of its own**, below another under the same ID (OpenDMARC under OpenDKIM), gets no DMARC pass. Its findings stay as they would without one.
 

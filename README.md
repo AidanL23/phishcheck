@@ -65,7 +65,7 @@ The client has three commands. `make build` puts it at `bin/phishcheck`, or use 
 <!-- Update these scores if weights or trust settings change -->
 **What to expect from the samples:** most sender domains are made up, so `SENDER_DOMAIN_NXDOMAIN` is common. Three attack samples come out `CLEAN`:
 - `auth-fail.eml` scores 0 because no mail server is trusted. Trusting `mx.example.com` makes it 45.
-- `auth-forged.eml` (payroll fraud) and `replyto-mismatch.eml` (invoice fraud, 10 points) rely on their wording, which no rule analyzes.
+- `auth-forged.eml` (payroll fraud) and `replyto-mismatch.eml` (invoice fraud, 10 points) rely on wording that sounds like ordinary business mail.
 
 **While editing Go**, run only Redis in Docker and the rest with `go run`:
 
@@ -142,8 +142,11 @@ High findings are worth 20 and Medium ones 10 unless marked below. One rule adds
 | `REPLY_TO_MISMATCH` | Medium | Replies go to a different domain than From |
 | `RETURN_PATH_MISMATCH` | Low | Bounces go to a different domain than From. Bulk mailers do this too, so it only adds to other findings |
 | `SENDER_DEFAULT_TENANT_DOMAIN` | High | From is on `*.onmicrosoft.com`, the default domain of a new Microsoft 365 tenant |
-| `SENDER_DOMAIN_UNRELATED` | High or Low | The mail has a link, and the sender's domain appears nowhere in it: not in the sender's name, the subject, the text or any link. Low for a plain note, a mailbox such as `bob@` from Bob Lee, or links only to the site of the sender's name. Free mailboxes and full-name addresses such as `bob.lee@` are skipped. Points from `DISPLAY_NAME_BRAND_MISMATCH` and `SENDER_DEFAULT_TENANT_DOMAIN` count toward it |
-| `SENDER_DOMAIN_NO_TLD` | Low | The From or Reply-To domain is a single label, as in `no-reply@mailer` |
+| `SENDER_DOMAIN_UNRELATED` | High or Low | The mail has a link, and the sender's domain appears nowhere in it: not in the sender's name, the subject, the text or any link. Low for a plain note, a mailbox such as `bob@` from Bob Lee, links only to the site of the sender's name, or mail only to colleagues on the same domain when DMARC passed. Free mailboxes and full-name addresses such as `bob.lee@` are skipped. Points from `DISPLAY_NAME_BRAND_MISMATCH` and `SENDER_DEFAULT_TENANT_DOMAIN` count toward it |
+| `SENDER_DOMAIN_NO_TLD` | High or Low | The From or Reply-To domain is a single label, as in `no-reply@mailer`. High for a From when the mail has a link to a public site outside the recipient's own company |
+| `SENDER_ADDRESS_UNREADABLE` | High | From is missing or holds no address that can be read, as in `Blast <>`, and the mail has such a link |
+| `FREE_MAILBOX_ORGANIZATION` | Medium | The sender's name claims a bank, a listed brand or a case number, but the address is a free mailbox such as Gmail with none of the name in it |
+| `RECIPIENT_NOT_SHOWN` | Medium | To and Cc show no address, as in `undisclosed-recipients:;`. Points from the SPF and DKIM findings, `AUTH_SENDER_UNVERIFIED` and `SENDER_DOMAIN_NO_SPF` count toward it, because small clubs often have a weak setup too |
 | `AUTH_DMARC_FAIL` | High (25) | Your trusted server says `dmarc=fail` |
 | `AUTH_SPF_FAIL`, `AUTH_DKIM_FAIL` | Medium | Your trusted server says SPF failed or soft-failed, or DKIM failed |
 | `AUTH_SENDER_UNVERIFIED` | Medium (15) or Low | Your trusted server found nothing that backs up the From domain: SPF and DKIM didn't pass for it, and it says `dmarc=none`. Quiet when a check of that domain couldn't be made. Low when another domain's DKIM passed. Points from `AUTH_SPF_FAIL`, `AUTH_DKIM_FAIL` and `SENDER_DOMAIN_NO_SPF` count toward it, so one problem isn't scored twice |
@@ -175,9 +178,18 @@ Companies often send from a subdomain with no records of its own, such as `news.
 | `URL_PUNYCODE` | Medium or Low | The host uses international characters. Low on the sender's own domain when DMARC passed for it, unless it looks like a listed brand |
 | `URL_SHORTENER` | Low | The link goes through one of 10 URL shorteners |
 
-- **`LINK_TEXT_MISMATCH` is Low** when the link goes to the sender's own domain, your trusted server says DMARC passed for it, and the text names no listed brand. Marketing mail does this with its click trackers.
+- **`LINK_TEXT_MISMATCH` is Low** when your trusted server says DMARC passed for the sender, the text names no listed brand, and the link goes to the sender's own domain or a known click tracker, such as Mailchimp's or Mimecast's.
 - **Outlook Safe Links, Symantec ClickTime and Proofpoint URL Defense** links are judged by where they send the click.
 - **Hosts and link text** are read as a browser shows them, so invisible characters, fullwidth letters and a brand's domain split across HTML blocks don't hide it.
+
+### Wording
+
+The subject and text are read in English, German, Portuguese and French, past hidden characters and lookalike letters. Wording is easy to change, so neither rule is enough alone.
+
+| Rule | Severity | Fires when |
+|---|---|---|
+| `PRESSURE_WORDING` | Low | A threat or deadline ("will be suspended") is close to a request ("verify your") |
+| `MONEY_OFFER` | Medium | A mail with no link offers a sum of a million or more with a word such as "inheritance", or has three such words |
 
 ### Attachments
 
@@ -196,7 +208,7 @@ Only the file name and first bytes are read.
 | `PARSE_ERROR` | Info | Part of the email didn't parse cleanly or was cut, so rules may have missed something |
 | `FINDINGS_TRUNCATED` | Info | One rule had more than 20 findings, and the rest were left out |
 
-**The 24 listed brands:** PayPal, Microsoft, Apple, Amazon, Google, Netflix, DocuSign, DHL, FedEx, UPS, Chase, Bank of America, Wells Fargo, LinkedIn, Dropbox, Crypto.com, Correios, Bradesco, Ledger, Trust Wallet, MetaMask, Mercado Pago, Detran and Receita Federal.
+**The 42 listed brands:** PayPal, Microsoft, Apple, Amazon, Google, Netflix, DocuSign, DHL, FedEx, UPS, Chase, Bank of America, Wells Fargo, LinkedIn, Dropbox, Crypto.com, Correios, Bradesco, Ledger, Trust Wallet, MetaMask, Mercado Pago, Detran, Receita Federal, Coinbase, Binance, OpenSea, Trezor, Ripple, Nubank, Banco do Brasil, Itaú, Lidl, ADAC, AOK, McAfee, Costco, Walmart, Home Depot, Harbor Freight, Temu and AARP. "Ledger", "Ripple" and "McAfee" are also ordinary words or names, so on their own they count only when the mail is about the brand.
 
 ## How it works
 
@@ -256,8 +268,8 @@ The reasons behind these choices are in [design decisions](docs/design-decisions
 The ones most likely to matter. [Known limitations in detail](docs/known-limitations.md) has the rest, mostly ways to disguise a link or name that still work.
 
 **Phishing it misses**
-- Message wording is not analyzed, so a text-only scam such as invoice fraud can score `CLEAN`.
-- Brands outside the list of 24 are not recognized.
+- Wording adds only 5 or 10 points, so a text-only scam such as invoice fraud can still score `CLEAN`.
+- Brands outside the list of 42 are not recognized.
 - An attacker whose own domain passes DMARC can show an unlisted brand, such as Spotify, in a link's text and get 5 points instead of 25.
 
 **Legitimate mail it flags**

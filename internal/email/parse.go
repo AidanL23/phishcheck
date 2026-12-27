@@ -61,6 +61,7 @@ func Parse(raw []byte, opts Options) (*Message, error) {
 	// insurance against a nil-pointer panic on input nobody anticipated.
 	if env.Root != nil {
 		parseAddresses(m, env.Root.Header)
+		parseRecipients(m, env.Root.Header)
 		// Top-level headers only; an attached .eml's Received headers aren't this message's.
 		parseReceived(m, env.Root.Header)
 		// Same for A-R. Header order is kept for the report; trust is by authserv-id only.
