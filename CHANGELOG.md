@@ -15,6 +15,7 @@ Changes to scores or verdicts are always listed.
 - A sender whose name shows its own address with a sign or word stuck to it, such as `jane@x.com™`, no longer gets `DISPLAY_NAME_EMBEDDED_ADDRESS`. (#67)
 - A stray space before the `>` in From no longer hides the sender's address, and the display name is checked even when no address can be read. Such emails skipped every sender rule before, so their scores can rise. (#68)
 - An `Authentication-Results` header that is encoded from end to end is now read, so SPF, DKIM and DMARC failures in it count when it names your trusted server. A pass in one proves nothing, because a server that removes forged headers may not look inside. (#68)
+- A Proofpoint v3 link in a plain-text body is judged by its real destination even when that holds a `)`, `]`, quote or angle bracket. Before, it was cut there and judged on Proofpoint's own domain. (#58)
 
 ## [0.2.2] - 2026-12-20
 

@@ -268,7 +268,9 @@ func extractTextLinks(s string) []Link {
 		if loc == nil {
 			break
 		}
-		u := strings.TrimRight(s[loc[0]:loc[1]], ".,;:!?")
+		// The scan goes on from the end of the match, not of a longer v3
+		// link, or that could swallow another link.
+		u := strings.TrimRight(s[loc[0]:loc[1]+v3Tail(s[loc[0]:loc[1]], s[loc[1]:])], ".,;:!?")
 		s = s[loc[1]:]
 		if !seen[u] {
 			seen[u] = true
@@ -276,6 +278,33 @@ func extractTextLinks(s string) []Link {
 		}
 	}
 	return links
+}
+
+// v3Prefix is how a Proofpoint v3 link starts, and v3End how it ends:
+// "__;<characters>!<signature>" (see decodeV3).
+var (
+	v3Prefix = regexp.MustCompile(`(?i)^https?://urldefense\.(?:com|us)/v3/__`)
+	v3End    = regexp.MustCompile(`^__;[\w=-]*![^\s\p{Z}<>"'\)\]]*`)
+)
+
+// v3Tail returns how many bytes of rest, the text after link, still belong to
+// it. That is 0 unless link is a Proofpoint v3 link cut short: its target can
+// hold characters that end any other link, and without its end it can't be
+// decoded (#58). It looks MaxURLBytes ahead, so a body full of cut links
+// isn't read to the end for each.
+func v3Tail(link, rest string) int {
+	if !v3Prefix.MatchString(link) || strings.Contains(link, "__;") {
+		return 0
+	}
+	i := strings.Index(rest[:min(len(rest), MaxURLBytes)], "__;")
+	if i < 0 || strings.ContainsFunc(rest[:i], unicode.IsSpace) {
+		return 0
+	}
+	end := v3End.FindString(rest[i:min(len(rest), i+MaxURLBytes)])
+	if end == "" {
+		return 0
+	}
+	return i + len(end)
 }
 
 // URLs returns each absolute URL in m once, in first-seen order, spelled as
