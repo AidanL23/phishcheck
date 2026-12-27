@@ -15,6 +15,7 @@ Changes to scores or verdicts are always listed.
 - `FREE_MAILBOX_ORGANIZATION` (Medium) fires on a bank's, a brand's or a case number's name on a free mailbox whose address has nothing of the name. (#71)
 - `MONEY_OFFER` (Medium) fires on an offer of a fortune, such as an inheritance, in a mail with no link. (#71)
 - `PRESSURE_WORDING` (Low) fires on a threat or deadline next to a request, in English, German, Portuguese and French. (#62)
+- `CRYPTO_LURE` (High, 20 points) fires on mail about the reader's crypto, such as an airdrop or a recovery phrase, from a sender whose name fits neither its domain nor its address. (#87)
 - 18 more brands: Coinbase, Binance, OpenSea, Trezor, Ripple, Nubank, Banco do Brasil, Itaú, Lidl, ADAC, AOK, McAfee, Costco, Walmart, Home Depot, Harbor Freight, Temu and AARP. Every brand rule uses them, so scores can rise. Mercado Livre now counts as Mercado Pago. (#71)
 - A sender called just "Ledger" gives `DISPLAY_NAME_BRAND_MISMATCH` when the mail is about its wallets. (#64)
 

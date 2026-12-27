@@ -184,12 +184,13 @@ Companies often send from a subdomain with no records of its own, such as `news.
 
 ### Wording
 
-The subject and text are read in English, German, Portuguese and French, past hidden characters and lookalike letters. Wording is easy to change, so neither rule is enough alone.
+The subject and text are read in English, German, Portuguese and French, past hidden characters and lookalike letters. Wording is easy to change, so it is never enough alone: `CRYPTO_LURE` also needs a sender who doesn't fit.
 
 | Rule | Severity | Fires when |
 |---|---|---|
 | `PRESSURE_WORDING` | Low | A threat or deadline ("will be suspended") is close to a request ("verify your") |
 | `MONEY_OFFER` | Medium | A mail with no link offers a sum of a million or more with a word such as "inheritance", or has three such words |
+| `CRYPTO_LURE` | High | The text is about the reader's crypto (an airdrop, a recovery phrase, "verify your wallet"), and the sender's name fits neither its domain nor the part before the `@`. Points from `SENDER_DOMAIN_UNRELATED`, `DISPLAY_NAME_BRAND_MISMATCH` and `FREE_MAILBOX_ORGANIZATION` count toward it |
 
 ### Attachments
 

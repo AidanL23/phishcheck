@@ -41,6 +41,7 @@ The README lists the limitations most likely to matter. This page has the rest: 
 
 - `PRESSURE_WORDING` and `MONEY_OFFER` know a fixed list of phrases in four languages. Other wording, other languages and text inside images pass. So does a word split by an HTML tag.
 - `MONEY_OFFER` stays quiet as soon as the mail has a web link.
+- `CRYPTO_LURE` knows mostly English phrases, and stays quiet when a word of the sender's name is in its domain or before the `@`, as in `Leap Wallet <leap@concret0.com>`.
 
 ### DNS and authentication
 
@@ -65,6 +66,7 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - **A club or school that writes in Bcc** gets `RECIPIENT_NOT_SHOWN` (10 points). One more finding, such as a Reply-To on another domain, makes it `SUSPICIOUS`.
 - **A listed brand's country site, regional club or partner that isn't in the list**, such as Lidl in a small country or a site like `adac-example.de`, gets `DISPLAY_NAME_BRAND_MISMATCH` (10 points), and 10 more if its links have the brand as a word in the domain.
 - **A small business with a listed brand's name in its own**, writing from a free mailbox whose address doesn't have the name, such as `Amazon River Tours <bookings22@gmail.com>`, gets 20 points.
+- **An honest crypto newsletter or shop on someone else's platform** gets `CRYPTO_LURE` (20 points) if nothing in the address has its name. Only 5 of the 166 legitimate emails I tune on mention crypto, so how often that happens isn't known.
 - **A crypto newsletter called "Ledger" or "Ripple"** that writes about hardware wallets or XRP gets the same 10 points.
 - **Honest sender names in Cyrillic or Greek are barely tested.** None of the 166 legitimate emails used for tuning has one, so false alarms on them are checked only with made-up names. 52 of the phishing emails do.
 - **A server that writes its DMARC result in a lower header of its own**, below another under the same ID (OpenDMARC under OpenDKIM), gets no DMARC pass. Its findings stay as they would without one.

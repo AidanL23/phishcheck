@@ -13,7 +13,8 @@ import (
 )
 
 // Wording rules: what the mail says (#62, #71). Wording is easy to change, so
-// these are supporting evidence and none is enough alone.
+// these are supporting evidence and none is enough alone. cryptoLure, in
+// crypto.go, also looks at the sender.
 
 // currencySigns become words, so that a sum keeps its currency.
 var currencySigns = map[rune]string{'$': "usd", '€': "eur", '£': "gbp"}

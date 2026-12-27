@@ -35,6 +35,7 @@ func All() []Rule {
 		// Wording rules: what the mail says.
 		pressureWording{},
 		moneyOffer{},
+		cryptoLure{},
 		// Attachment rules (§4.3): what a file would do if opened.
 		attachmentRiskyType{},
 		attachmentDoubleExtension{},
