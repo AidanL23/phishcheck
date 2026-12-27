@@ -230,14 +230,24 @@ var wordGaps = strings.NewReplacer(
 	"\u1d40\u1d39", " ", "\u02e2\u1d39", " ", "\u02bc", " ",
 )
 
-// markAfterWord matches Ⓡ or Ⓜ where it ends a word, as in "PayPalⓇ", which
-// NFKC would read as "PayPalR". Anywhere else it spells a letter: "Ⓜicrosoft",
-// "ⒶⓂⒶⓏⓄⓃ" (the last range is the circled letters).
-var markAfterWord = regexp.MustCompile(`(\pL)[ⓇⓂ]([^\pLⒶ-ⓩ]|$)`)
+// markGaps match Ⓡ or Ⓜ where a reader sees a sign, not the letter NFKC spells:
+// ending a word ("PayPalⓇ"), or where exactly one of the words it touches is
+// in another alphabet ("жⓇPayPal", "ⓇМТС"). Anywhere else it is a letter:
+// "Ⓜicrosoft", "ⒶⓂⒶⓏⓄⓃ". Ⓐ-ⓩ are the circled letters, and
+// [^\PL\p{Latin}\p{Common}] is a letter of another alphabet.
+var markGaps = []*regexp.Regexp{
+	regexp.MustCompile(`([\pLⒶ-ⓩ])[ⓇⓂ]([^\pLⒶ-ⓩ]|$)`),
+	regexp.MustCompile(`((?:^|\PL)[^\PL\p{Latin}\p{Common}]+)[ⓇⓂ]([^\PL\p{Latin}\p{Common}]*\p{Latin}|\PL|$)`),
+	regexp.MustCompile(`(^|\PL|\p{Latin}[^\PL\p{Latin}\p{Common}]*)[ⓇⓂ]([^\PL\p{Latin}\p{Common}]+(?:\PL|$))`),
+}
 
 // asRead returns a display name as a reader sees it, lookalikes not yet folded.
 func asRead(name string) string {
-	return scriptGaps(noHidden(markAfterWord.ReplaceAllString(wordGaps.Replace(lunateSigma.Replace(name)), "$1 $2")))
+	name = wordGaps.Replace(lunateSigma.Replace(name))
+	for _, gap := range markGaps {
+		name = gap.ReplaceAllString(name, "$1 $2")
+	}
+	return scriptGaps(noHidden(name))
 }
 
 // scriptGaps puts a space where a Latin, Cyrillic or Greek letter meets a
