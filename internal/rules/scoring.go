@@ -36,13 +36,19 @@ var mediumWeights = map[string]int32{
 
 // sameProblem lists, for a rule, the rules that report the same problem from
 // another side. Their points count toward its weight, so one badly set up
-// domain isn't scored twice: many small honest senders have one (#69).
-var sameProblem = map[string][]string{
-	"AUTH_SENDER_UNVERIFIED": {"AUTH_SPF_FAIL", "AUTH_DKIM_FAIL", "SENDER_DOMAIN_NO_SPF"},
+// domain isn't scored twice: many small honest senders have one (#69). In
+// order, as a rule here can be in a later one's list, which then counts only
+// what that rule has left. Counting more would let one more bad finding lower
+// the score.
+var sameProblem = []struct {
+	rule   string
+	others []string
+}{
+	{"AUTH_SENDER_UNVERIFIED", []string{"AUTH_SPF_FAIL", "AUTH_DKIM_FAIL", "SENDER_DOMAIN_NO_SPF"}},
 	// These already say that the name, or any mail, doesn't belong there (#70).
-	"SENDER_DOMAIN_UNRELATED": {"DISPLAY_NAME_BRAND_MISMATCH", "SENDER_DEFAULT_TENANT_DOMAIN"},
+	{"SENDER_DOMAIN_UNRELATED", []string{"DISPLAY_NAME_BRAND_MISMATCH", "SENDER_DEFAULT_TENANT_DOMAIN"}},
 	// Both are as common in a small club or shop that writes to its members (#71).
-	"RECIPIENT_NOT_SHOWN": {"AUTH_SENDER_UNVERIFIED", "SENDER_DOMAIN_NO_SPF"},
+	{"RECIPIENT_NOT_SHOWN", []string{"AUTH_SENDER_UNVERIFIED", "SENDER_DOMAIN_NO_SPF"}},
 }
 
 // Score thresholds: below suspiciousAt is clean.
@@ -106,17 +112,20 @@ func Score(findings []Finding) Result {
 		res.Points[i] = p
 		res.Total += p
 	}
-	before := slices.Clone(res.Points) // so the order of the findings doesn't matter
-	for i, f := range findings {
+	for _, same := range sameProblem {
 		var counted int32
-		for j, other := range findings {
-			if !other.ReplyTo && slices.Contains(sameProblem[f.RuleID], other.RuleID) {
-				counted += before[j]
+		for i, f := range findings {
+			if !f.ReplyTo && slices.Contains(same.others, f.RuleID) {
+				counted += res.Points[i]
 			}
 		}
-		cut := min(counted, res.Points[i])
-		res.Points[i] -= cut
-		res.Total -= cut
+		for i, f := range findings {
+			if f.RuleID == same.rule {
+				cut := min(counted, res.Points[i])
+				res.Points[i] -= cut
+				res.Total -= cut
+			}
+		}
 	}
 	res.Verdict = verdictFor(res.Total)
 	return res

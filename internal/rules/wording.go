@@ -22,7 +22,8 @@ var currencySigns = map[rune]string{'$': "usd", '€': "eur", '£': "gbp"}
 // subject before it: lowercase words without accents, single-spaced, with a
 // space at each end. Hidden characters are dropped and lookalike letters
 // folded, so a disguised word reads as a person sees it. Other letters of
-// other alphabets are left out.
+// other alphabets are left out. A comma between two numbers says they are apart, as
+// in "$25, 100, 250", and not one, as in "1,000,000".
 func mailWords(m *email.Message) []string {
 	bodies := slices.Clone(m.TextParts)
 	for _, h := range m.HTMLParts {
@@ -43,7 +44,9 @@ func plainWords(s string) string {
 	const space, letter, digit = 0, 1, 2
 	out := make([]byte, 1, len(s)+2)
 	out[0] = ' '
-	last := space // what out ends in
+	last := space  // what out ends in
+	apart := false // since the last digit came more than one "1,000"-style separator
+	separators := 0
 	end := func() {
 		if last != space {
 			out = append(out, ' ')
@@ -54,7 +57,7 @@ func plainWords(s string) string {
 		var plain string
 		if r < unicode.MaxASCII {
 			plain = commonLetters[r][0]
-		} else if invisible(r) || unicode.Is(unicode.Mn, r) {
+		} else if (invisible(r) || unicode.Is(unicode.Mn, r)) && !strings.ContainsRune(fillers, r) {
 			continue // it may be inside a word
 		} else if l, ok := lookalikes[r]; ok {
 			plain = commonLetters[l][0]
@@ -62,10 +65,12 @@ func plainWords(s string) string {
 			plain = plainLetters(string(r), false)
 		}
 		if plain == "" {
-			if r >= unicode.MaxASCII && unicode.IsLetter(r) {
+			if r >= unicode.MaxASCII && unicode.IsLetter(r) && !strings.ContainsRune(fillers, r) {
 				continue // of another alphabet: dropped, but no gap
 			}
 			end()
+			separators++
+			apart = apart || separators > 1 || !strings.ContainsRune(" .,'\u00a0\u202f\u2019", r)
 			if sign := currencySigns[r]; sign != "" && !bytes.HasSuffix(out, []byte(" "+sign+" ")) {
 				out = append(append(out, sign...), ' ')
 			}
@@ -78,6 +83,10 @@ func plainWords(s string) string {
 		if last != kind {
 			end() // "5M" and "24h" are two words
 		}
+		if kind == digit && apart && len(out) > 1 && out[len(out)-2] >= '0' && out[len(out)-2] <= '9' {
+			out = append(out, ", "...)
+		}
+		apart, separators = false, 0
 		out = append(out, plain...)
 		last = kind
 	}
@@ -306,6 +315,7 @@ type moneyOffer struct{}
 
 func (moneyOffer) ID() string { return "MONEY_OFFER" }
 
+// windfallPhrases are all five letters or longer; Check compares the first five.
 var windfallPhrases = newPhrases(`
 	beneficiary
 	beneficiaries
@@ -347,7 +357,9 @@ func (r moneyOffer) Check(_ context.Context, m *email.Message) []Finding {
 		var found []string // different windfall phrases
 		var s sum
 		for i, word := range wordsOf(said) {
-			if p := windfallPhrases.at(said[i:], word); p != "" && len(found) < 3 && !slices.Contains(found, p) {
+			// "Donate" and "donation" are one clue, so they count once.
+			if p := windfallPhrases.at(said[i:], word); p != "" && len(found) < 3 &&
+				!slices.ContainsFunc(found, func(f string) bool { return f[:5] == p[:5] }) {
 				found = append(found, p)
 			}
 			s.read(word)

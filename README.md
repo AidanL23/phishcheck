@@ -142,7 +142,7 @@ High findings are worth 20 and Medium ones 10 unless marked below. One rule adds
 | `REPLY_TO_MISMATCH` | Medium | Replies go to a different domain than From |
 | `RETURN_PATH_MISMATCH` | Low | Bounces go to a different domain than From. Bulk mailers do this too, so it only adds to other findings |
 | `SENDER_DEFAULT_TENANT_DOMAIN` | High | From is on `*.onmicrosoft.com`, the default domain of a new Microsoft 365 tenant |
-| `SENDER_DOMAIN_UNRELATED` | High or Low | The mail has a link, and the sender's domain appears nowhere in it: not in the sender's name, the subject, the text or any link. Low for a plain note, a mailbox such as `bob@` from Bob Lee, links only to the site of the sender's name, or mail to a colleague on the same domain when DMARC passed. Free mailboxes and full-name addresses such as `bob.lee@` are skipped. Points from `DISPLAY_NAME_BRAND_MISMATCH` and `SENDER_DEFAULT_TENANT_DOMAIN` count toward it |
+| `SENDER_DOMAIN_UNRELATED` | High or Low | The mail has a link, and the sender's domain appears nowhere in it: not in the sender's name, the subject, the text or any link. Low for a plain note, a mailbox such as `bob@` from Bob Lee, links only to the site of the sender's name, or mail only to colleagues on the same domain when DMARC passed. Free mailboxes and full-name addresses such as `bob.lee@` are skipped. Points from `DISPLAY_NAME_BRAND_MISMATCH` and `SENDER_DEFAULT_TENANT_DOMAIN` count toward it |
 | `SENDER_DOMAIN_NO_TLD` | High or Low | The From or Reply-To domain is a single label, as in `no-reply@mailer`. High for a From when the mail has a link to a public site outside the recipient's own company |
 | `SENDER_ADDRESS_UNREADABLE` | High | From holds no address that can be read, as in `Blast <>`, and the mail has such a link |
 | `FREE_MAILBOX_ORGANIZATION` | Medium | The sender's name claims a bank, a listed brand or a case number, but the address is a free mailbox such as Gmail with none of the name in it |
@@ -208,7 +208,7 @@ Only the file name and first bytes are read.
 | `PARSE_ERROR` | Info | Part of the email didn't parse cleanly or was cut, so rules may have missed something |
 | `FINDINGS_TRUNCATED` | Info | One rule had more than 20 findings, and the rest were left out |
 
-**The 42 listed brands:** PayPal, Microsoft, Apple, Amazon, Google, Netflix, DocuSign, DHL, FedEx, UPS, Chase, Bank of America, Wells Fargo, LinkedIn, Dropbox, Crypto.com, Correios, Bradesco, Ledger, Trust Wallet, MetaMask, Mercado Pago, Detran, Receita Federal, Coinbase, Binance, OpenSea, Trezor, Ripple, Nubank, Banco do Brasil, Itaú, Lidl, ADAC, AOK, McAfee, Costco, Walmart, Home Depot, Harbor Freight, Temu and AARP. "Ledger" and "Ripple" are also ordinary words, so on their own they count only when the mail is about the brand.
+**The 42 listed brands:** PayPal, Microsoft, Apple, Amazon, Google, Netflix, DocuSign, DHL, FedEx, UPS, Chase, Bank of America, Wells Fargo, LinkedIn, Dropbox, Crypto.com, Correios, Bradesco, Ledger, Trust Wallet, MetaMask, Mercado Pago, Detran, Receita Federal, Coinbase, Binance, OpenSea, Trezor, Ripple, Nubank, Banco do Brasil, Itaú, Lidl, ADAC, AOK, McAfee, Costco, Walmart, Home Depot, Harbor Freight, Temu and AARP. "Ledger", "Ripple" and "McAfee" are also ordinary words or names, so on their own they count only when the mail is about the brand.
 
 ## How it works
 

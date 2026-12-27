@@ -21,7 +21,8 @@ Changes to scores or verdicts are always listed.
 ### Changed
 
 - `SENDER_DOMAIN_NO_TLD` is High (20 points), not Low, for a From address when the mail has a link to a public site outside the recipient's own company. Many phishing emails that scored `CLEAN` are now `SUSPICIOUS`. (#71)
-- `SENDER_DOMAIN_UNRELATED` is Low for mail to a colleague on the sender's own domain when DMARC passed. (#71)
+- `SENDER_DOMAIN_UNRELATED` is Low for mail only to colleagues on the sender's own domain when DMARC passed. (#71)
+- A From that lists several plain addresses is read as the last of them. Before, the sender counted as unreadable. (#71)
 - `LINK_TEXT_MISMATCH` is Low (5 points), not High (25), when the link goes through a known click tracker or link-checking gateway, DMARC passed for the sender and the text names no listed brand. Scores fall for such mail. (#74)
 
 ## [0.2.3] - 2026-12-26

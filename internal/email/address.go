@@ -3,6 +3,7 @@ package email
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"mime"
 	"net"
 	"net/mail"
@@ -63,20 +64,12 @@ func parseAddresses(m *Message, h textproto.MIMEHeader) {
 const maxRecipients = 50
 
 // parseRecipients reads the addresses in To and Cc. The sender writes both, so
-// they say who the mail claims to be for. It takes any word with an "@" in it,
-// so that a broken list still shows them.
+// they say who the mail claims to be for.
 func parseRecipients(m *Message, h textproto.MIMEHeader) {
 	seen := map[string]bool{}
-	separator := func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`<>()",;:`, r) }
 	for _, raw := range slices.Concat(h.Values("To"), h.Values("Cc")) {
-		for word := range strings.FieldsFuncSeq(decodeName(raw), separator) {
-			local, domain, _ := strings.Cut(word, "@")
-			domain, _, _ = strings.Cut(domain, "@")
-			if local == "" || domain == "" {
-				continue
-			}
-			a := strings.ToLower(local + "@" + domain)
-			if seen[a] {
+		for a := range recipientsIn(raw) {
+			if a = strings.ToLower(a); seen[a] {
 				continue
 			}
 			if len(m.Recipients) == maxRecipients {
@@ -86,6 +79,48 @@ func parseRecipients(m *Message, h textproto.MIMEHeader) {
 			m.Recipients = append(m.Recipients, a)
 		}
 	}
+}
+
+// recipientsIn yields the addresses in one To or Cc value. In one net/mail
+// rejects, or a very long one, it takes any word with an "@" outside quotes, or
+// one that starts as an Exchange address does, so a broken list still shows them.
+func recipientsIn(raw string) iter.Seq[string] {
+	const maxParsed = 64 << 10 // net/mail is slow on megabytes
+	return func(yield func(string) bool) {
+		if len(raw) <= maxParsed {
+			if list, err := addrParser.ParseList(raw); err == nil {
+				for _, a := range list {
+					if !yield(a.Address) {
+						return
+					}
+				}
+				return
+			}
+		}
+		text := strings.NewReplacer(" @", "@", "@ ", "@").Replace(blankQuoted(decodeName(raw)))
+		separator := func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(`<>()",;:`, r) }
+		for word := range strings.FieldsFuncSeq(text, separator) {
+			local, domain, _ := strings.Cut(word, "@")
+			domain, _, _ = strings.Cut(domain, "@")
+			switch {
+			case IsExchangeAddress(word):
+				if !yield(word) {
+					return
+				}
+			case local != "" && domain != "":
+				if !yield(local + "@" + domain) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// IsExchangeAddress reports whether s is how Exchange names a mailbox of its
+// own organization, "/O=CONTOSO/OU=.../CN=BLEE". Outlook saves colleagues' mail
+// with it.
+func IsExchangeAddress(s string) bool {
+	return len(s) > 3 && strings.EqualFold(s[:3], "/o=")
 }
 
 const (
@@ -222,6 +257,12 @@ func parseReplyTo(m *Message, raw string, lim *replyToLimit) []*Address {
 func recoverAddress(m *Message, field, raw string, parseErr error) *Address {
 	name, address, unread := recoverMailbox(raw)
 	if address == "" {
+		// From may list several authors: "ann@acme.com, bob@acme.com".
+		if list, err := addrParser.ParseList(raw); err == nil && len(list) > 1 {
+			last := list[len(list)-1] // the one recoverMailbox would take
+			m.addParseError("%s: %d addresses, using the last, <%s>", field, len(list), last.Address)
+			return newAddress(m, field, raw, last)
+		}
 		m.addParseError("%s: %v: %s", field, parseErr, clip(raw))
 		return &Address{Name: name, Unread: strings.ToValidUTF8(unread, "\uFFFD"), Raw: strings.ToValidUTF8(raw, "\uFFFD")}
 	}

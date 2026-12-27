@@ -32,7 +32,9 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - Swaps between Latin letters, such as `lNC` with a small L, aren't caught.
 - A sender with no TLD gets only a Low `SENDER_DOMAIN_NO_TLD` when the mail has no link, or links only to an IP address or to the domain of every recipient shown. The sender writes To and Cc, so naming only an address on the link's own site has that effect.
 - An unreadable From that starts with `/O=` is taken for a colleague's Exchange address, as Outlook saves it, and gets no `SENDER_ADDRESS_UNREADABLE`.
-- `FREE_MAILBOX_ORGANIZATION` stays quiet when a word of the name is in the address, as in `PayPal Support <paypal.help22@gmail.com>`. That is how small businesses pick theirs. The brand still gives 10 points.
+- `FREE_MAILBOX_ORGANIZATION` stays quiet when a word of the name is in the address, as in `PayPal Support <paypal.help22@gmail.com>`. That is how small businesses pick theirs. The brand still gives 10 points. It also stays quiet for a name that has the provider's own in it, such as `Vodafone Billing` at vodafone.de, because providers send bills from there.
+- A sender who owns a domain with a DMARC pass can address the mail only to a made-up colleague there, with the victim in Bcc, and gets 5 points instead of 20 from `SENDER_DOMAIN_UNRELATED`.
+- A link to any site with "ripple" in its name, or one letter from ripple.com, isn't compared with Ripple's, because too many honest sites have such names.
 
 ### Wording
 

@@ -2,7 +2,6 @@ package rules
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
@@ -29,10 +28,19 @@ func (r noRecipient) Check(_ context.Context, m *email.Message) []Finding {
 }
 
 // internalMail reports whether the mail is from one address of a company to
-// another, with the sender proven by DMARC. Mail to the sender's own address
-// doesn't count: phishing sent in Bcc is often addressed that way.
+// others there only, with the sender proven by DMARC. Every recipient, as the
+// sender could add a made-up colleague to any mail. Mail to the sender's own
+// address doesn't count: phishing sent in Bcc is often addressed that way.
 func internalMail(m *email.Message) bool {
-	return trustedDMARCPass(m) && slices.ContainsFunc(m.Recipients, func(to string) bool {
-		return onDomain(to, m.From.RegisteredDomain) && !strings.EqualFold(to, m.From.Address)
-	})
+	if !trustedDMARCPass(m) {
+		return false
+	}
+	colleague := false
+	for _, to := range m.Recipients {
+		if !onDomain(to, m.From.RegisteredDomain) {
+			return false
+		}
+		colleague = colleague || !strings.EqualFold(to, m.From.Address)
+	}
+	return colleague
 }

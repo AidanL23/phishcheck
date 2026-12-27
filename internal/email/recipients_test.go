@@ -26,6 +26,10 @@ func TestParseRecipients(t *testing.T) {
 		{"group", "To: Friends:bob@example.com,ann@example.com;\r\n", []string{"bob@example.com", "ann@example.com"}},
 		{"broken", "To: \"Bob <bob@example.com\r\n", []string{"bob@example.com"}},
 		{"encoded", "To: =?utf-8?Q?bob=40example.com?=\r\n", []string{"bob@example.com"}},
+		{"quoted local part", "To: \"bob.lee.\"@docomo.ne.jp\r\n", []string{"bob.lee.@docomo.ne.jp"}},
+		{"space before the @", "To: bob @example.com\r\n", []string{"bob@example.com"}},
+		{"not one in a name", "To: \"eve@evil.net\" <bob@example.com>\r\n", []string{"bob@example.com"}},
+		{"not one in a name, in a broken list", "To: \"eve@evil.net\" <bob@example.com>, <<\r\n", []string{"bob@example.com"}},
 		{"only the first 50", "To: " + strings.Join(many, ", ") + "\r\n", many[:50]},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

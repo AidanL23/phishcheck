@@ -177,7 +177,7 @@ func shownText(body string) string {
 		case html.TextToken:
 			if !skip {
 				b.Write(z.Text())
-				b.WriteByte(' ')
+				b.WriteByte('\n') // not a space, which can be inside a number
 			}
 		case html.EndTagToken:
 			skip = false

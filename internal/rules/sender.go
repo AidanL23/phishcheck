@@ -315,7 +315,7 @@ type senderUnreadable struct{}
 func (senderUnreadable) ID() string { return "SENDER_ADDRESS_UNREADABLE" }
 
 func (r senderUnreadable) Check(_ context.Context, m *email.Message) []Finding {
-	if m.From == nil || m.From.Address != "" || exchangeAddress(m.From.Unread) || !linksOutside(m) {
+	if m.From == nil || m.From.Address != "" || email.IsExchangeAddress(m.From.Unread) || !linksOutside(m) {
 		return nil
 	}
 	return []Finding{{
@@ -324,13 +324,6 @@ func (r senderUnreadable) Check(_ context.Context, m *email.Message) []Finding {
 		Description: "The From header has no address that can be read, so nothing shows who sent this mail",
 		Evidence:    "From: " + quoteClip(m.From.Raw),
 	}}
-}
-
-// exchangeAddress reports whether s is how Exchange names a mailbox of the
-// reader's own organization, "/O=CONTOSO/OU=.../CN=BLEE". Outlook saves
-// colleagues' mail with it.
-func exchangeAddress(s string) bool {
-	return strings.HasPrefix(strings.ToLower(s), "/o=")
 }
 
 // linksOutside reports whether the mail has a link to click that leads to a
@@ -345,9 +338,18 @@ func linksOutside(m *email.Message) bool {
 		if _, isIP := ipHost(host); isIP {
 			return false
 		}
-		site, ok := claimedSite(host) // not ok for a made-up TLD: backup1.contoso.local
+		site, ok := claimedSite(host)
+		if !ok {
+			// A shared host such as s3.amazonaws.com is on the Public Suffix
+			// List itself. The rest is no public site: backup1.contoso.local.
+			suffix, icann := publicsuffix.PublicSuffix(host)
+			return !icann && suffix == host && strings.Contains(host, ".")
+		}
+		if mailboxProvider(site) {
+			return true // no one's company, and some host anyone's pages
+		}
 		// Every recipient, or the sender could add one on the link's site.
-		return ok && (len(m.Recipients) == 0 || slices.ContainsFunc(m.Recipients, func(to string) bool { return !onDomain(to, site) }))
+		return (len(m.Recipients) == 0 || slices.ContainsFunc(m.Recipients, func(to string) bool { return !onDomain(to, site) }))
 	})
 }
 

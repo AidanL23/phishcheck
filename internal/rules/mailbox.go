@@ -31,19 +31,23 @@ var organizationWords = func() map[string]bool {
 }()
 
 func (r freeMailboxOrganization) Check(_ context.Context, m *email.Message) []Finding {
-	if m.From == nil || !mailboxProvider(m.From.RegisteredDomain) {
+	// Providers send their own bills from these domains too, often from a
+	// subdomain, where no one else has a mailbox.
+	if m.From == nil || !mailboxProvider(m.From.RegisteredDomain) || m.From.Domain != m.From.RegisteredDomain {
 		return nil
 	}
+	provider, _, _ := strings.Cut(m.From.Domain, ".")
 	name := shortened(m.From.Name)
 	local, _, _ := strings.Cut(m.From.Address, "@")
 	local = plainLetters(local, false)
-	claims := len(brandsInName(name)) > 0 || len(brandsIn(disguisedWords(name))) > 0
+	words := nameWords(name) + disguisedWords(name)
+	claims := len(brandsIn(words)) > 0 || len(brandsByWord(m, words)) > 0
 	for _, p := range readName(foldLookalikes(noHidden(name)), false).parts {
 		number := len(p) >= 5 && !strings.ContainsFunc(p, func(r rune) bool { return !unicode.IsDigit(r) })
 		switch {
 		case organizationWords[p] || number:
 			claims = true
-		case len(p) >= 3 && !roleWords[p] && strings.Contains(local, p):
+		case p == provider || len(p) >= 3 && !roleWords[p] && strings.Contains(local, p):
 			return nil
 		}
 	}

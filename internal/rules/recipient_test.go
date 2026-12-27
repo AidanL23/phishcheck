@@ -48,6 +48,10 @@ func TestSenderWithoutDomain(t *testing.T) {
 
 		{"the link's site added in Cc", "From: Alerts <root@web01>" + to + "\r\nCc: x@evil.net", link, high, none},
 
+		{"a page in an S3 bucket", "From: Visa <x@promo7017>" + to, `<a href="https://s3.amazonaws.com/bkt/login.html">Open</a>`, high, none},
+		{"a page at the reader's own free provider", "From: Visa <x@promo7017>\r\nTo: bob@free.fr", `<a href="http://login-visa.free.fr/">Open</a>`, high, none},
+		{"two plain addresses", "From: ann@acme.com, bob@acme.com\r\nSender: ann@acme.com" + to, link, none, none},
+
 		// Office machines have no real domain either.
 		{"a copier's scan", "From: Scanner <scan@mfp-2floor>" + to, "2 pages", low, none},
 		{"a server's alert with an intranet link", "From: root <root@backup1>" + to, `<a href="http://backup1.contoso.local/jobs/42">Job</a>`, low, none},
@@ -93,6 +97,7 @@ func TestNoRecipient(t *testing.T) {
 		{"only Cc", "From: a@acme.com\r\nTo: undisclosed-recipients:;\r\nCc: bob@example.com", none},
 		{"a group", "From: a@acme.com\r\nTo: Friends: bob@example.com, ann@example.com;", none},
 		{"a broken list", "From: a@acme.com\r\nTo: Bob bob@example.com <<", none},
+		{"an Exchange address", "From: a@acme.com\r\nTo: Ann Bell </O=CONTOSO/OU=EXCHANGE/CN=RECIPIENTS/CN=ABELL>", none},
 		{"an encoded address", "From: a@acme.com\r\nTo: =?utf-8?B?" + "Ym9iQGV4YW1wbGUuY29t" + "?=", none},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -116,7 +121,10 @@ func TestInternalMail(t *testing.T) {
 	}{
 		{"to a colleague", pass + from + "To: bob@contoso.com", low},
 		{"to a colleague on a subdomain", pass + from + "To: Bob <Bob@UK.Contoso.com>", low},
-		{"to a colleague among others", pass + from + "To: ann@example.net\r\nCc: bob@contoso.com", low},
+		{"to two colleagues", pass + from + "To: ann@contoso.com\r\nCc: bob@contoso.com", low},
+		// The sender could add a made-up colleague to any mail.
+		{"to a colleague and someone else", pass + from + "To: ann@example.net\r\nCc: bob@contoso.com", high},
+		{"a colleague only in a recipient's name", pass + from + "To: \"bob@contoso.com\" <ann@example.net>", high},
 		{"to someone else", pass + from + "To: bob@example.net", high},
 		// Phishing sent in Bcc is often addressed to the sender itself.
 		{"to itself", pass + from + "To: IT Helpdesk <IT@contoso.com>", high},

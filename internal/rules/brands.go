@@ -89,7 +89,9 @@ var brands = []Brand{
 	{Name: "binance", Phrases: []string{"binance"}, Domains: []string{"binance.com", "binance.us"}},
 	{Name: "opensea", Phrases: []string{"opensea"}, Domains: []string{"opensea.io"}},
 	{Name: "trezor", Phrases: []string{"trezor"}, Domains: []string{"trezor.io", "satoshilabs.com"}},
-	{Name: "ripple", Word: "ripple", Beside: []string{"xrp", "xrpl"}, Domains: []string{"ripple.com"}},
+	// With its dot for the same reason as crypto.com: ripple-yoga.com and
+	// tipple.com have nothing to do with it.
+	{Name: "ripple.com", Word: "ripple", Beside: []string{"xrp", "xrpl"}, Domains: []string{"ripple.com"}},
 	{Name: "nubank", Phrases: []string{"nubank"}, Domains: []string{"nubank.com.br", "marketingnubank.com.br"}},
 	{Name: "bancodobrasil", Phrases: []string{"banco do brasil", "ourocard"}, Domains: []string{"bb.com.br", "bancodobrasil.com.br"}},
 	{Name: "itau", Phrases: []string{"itau", "ita\u00fa", "itaucard"}, Domains: []string{"itau.com.br", "itau-unibanco.com.br"}},
@@ -101,7 +103,10 @@ var brands = []Brand{
 	}},
 	{Name: "adac", Phrases: []string{"adac"}, Domains: []string{"adac.de"}},
 	{Name: "aok", Phrases: []string{"aok"}, Domains: []string{"aok.de"}},
-	{Name: "mcafee", Phrases: []string{"mcafee"}, Domains: []string{"mcafee.com"}},
+	// Also a surname.
+	{Name: "mcafee", Phrases: []string{"mcafee support", "mcafee security", "mcafee antivirus", "mcafee total", "mcafee protection", "mcafee team", "mcafee payment", "mcafee renewal"},
+		Word: "mcafee", Beside: []string{"antivirus", "anti virus", "virus", "viruses", "viren", "malware", "subscription", "protection", "schutz", "renew", "renewal", "expired", "abgelaufen", "total protection"},
+		Domains: []string{"mcafee.com"}},
 	{Name: "costco", Phrases: []string{"costco"}, Domains: []string{"costco.com", "costco.ca", "costco.co.uk", "costcotravel.com"}},
 	{Name: "walmart", Phrases: []string{"walmart"}, Domains: []string{"walmart.com", "walmart.ca", "walmart.com.mx"}},
 	{Name: "homedepot", Phrases: []string{"home depot", "homedepot"}, Domains: []string{"homedepot.com", "homedepot.ca", "homedepot.com.mx"}},
@@ -189,7 +194,7 @@ func brandsIn(words string) []Brand {
 func brandsByWord(m *email.Message, words string) []Brand {
 	var out []Brand
 	for _, b := range brands {
-		if b.Word == "" || !strings.Contains(words, " "+b.Word+" ") {
+		if b.Word == "" || !strings.Contains(words, " "+b.Word+" ") && !strings.Contains(words, " "+iOrL.Replace(b.Word)+" ") {
 			continue
 		}
 		if slices.ContainsFunc(mailWords(m), func(said string) bool {
