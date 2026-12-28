@@ -9,9 +9,9 @@ PhishCheck automates the first five minutes of a phishing ticket in a security o
 - **a score**, where every point traces to a finding
 - **a verdict**: clean, suspicious or likely phishing
 
-It never fetches a link or opens an attachment. It is a triage aid, not a mail filter: it flagged 61% of 12,862 real phishing emails and 4 of 113 legitimate ones (see [Results](#results)).
+It never fetches a link or opens an attachment. It is a triage aid, not a mail filter: on emails its rules were never tuned on, it flagged 88% of 3,868 from a phishing collection, but also 19 of 81 legitimate ones (see [Results](#results)).
 
-It's written in Go: a command-line client, a gRPC API, and workers fed by a Redis queue. The current release is [v0.2.0](https://github.com/AidanL23/phishcheck/releases/tag/v0.2.0).
+It's written in Go: a command-line client, a gRPC API, and workers fed by a Redis queue. The current release is [v0.3.0](https://github.com/AidanL23/phishcheck/releases/tag/v0.3.0).
 
 **Contents:** [Demo](#demo) · [Run it](#run-it) · [Configuration](#configuration) · [Results](#results) · [What it checks](#what-it-checks) · [How it works](#how-it-works) · [Security notes](#security-notes) · [Known limitations](#known-limitations) · [Testing](#testing) · [More documentation](#more-documentation)
 
@@ -103,20 +103,22 @@ PHISHCHECK_TRUSTED_AUTHSERV=mx.google.com go run ./cmd/worker                   
 
 ## Results
 
-<!-- Corpus table from 2026-12-17; the legitimate row and the untrusted figure were rerun on v0.2.0 with live DNS on 2026-12-18. -->
-Measured on two sets: 12,862 phishing emails from [phishing_pot](https://github.com/rf-peixoto/phishing_pot), and 113 legitimate emails (newsletters, receipts and account notices) from one personal inbox, which stay out of the repository.
+<!-- The final check of 2026-12-27: v0.2.2 against main at 8d7b568, run once, with the same DNS answers for both. -->
+Measured once, before v0.3.0, on emails held back from the start of that work: 3,868 from [phishing_pot](https://github.com/rf-peixoto/phishing_pot), and 81 legitimate ones (newsletters, receipts and account notices) from one person's two inboxes, which stay out of the repository.
 
-| Verdict | Phishing | Legitimate |
+| Verdict | Phishing set | Legitimate |
 |---|---|---|
-| `CLEAN` | 39.0% (5,010) | 96.5% (109) |
-| `SUSPICIOUS` | 47.1% (6,063) | 2.7% (3) |
-| `LIKELY_PHISHING` | 13.9% (1,789) | 0.9% (1) |
+| `CLEAN` | 11.8% (455) | 76.5% (62) |
+| `SUSPICIOUS` | 56.5% (2,185) | 22.2% (18) |
+| `LIKELY_PHISHING` | 31.7% (1,228) | 1.2% (1) |
 
-- **Missed phishing: 39%.** The main gaps are scams that rely on wording and brands outside the list.
-- **False positives: 4 of 113 (3.5%).** The sample is small and one person's mail, so the true rate is roughly 1% to 9%, and other inboxes will differ.
-- **These rates need a trusted mail server.** With none set, 29 of the same 113 legitimate emails are flagged instead of 4.
+- **Flagged phishing: 88.2%, up from 65.9% in v0.2.2.** About 40% of phishing_pot is ordinary spam, estimated from 300 emails that two AI agents labelled separately.
+- **False positives: 19 of 81 (23%), against 18 in v0.2.2.** The sample is small, so the true rate is roughly 16% to 34%. All 19 passed SPF, DKIM and DMARC. They are mostly small businesses and newsletters that send through a mailing service.
+- **Earlier releases claimed 3.5%.** That was measured on the same emails the rules were adjusted to, which made it look far better than it is.
+- **v0.3.0 missed its own bar by one email.** The bar was more phishing and no more false positives than v0.2.2. One new rule, `SENDER_DOMAIN_UNRELATED`, caused it. I kept the rule, and [design decisions](docs/design-decisions.md#7-where-are-the-false-positives) says why.
+- **These rates need a trusted mail server.** With none set, 26 of the same 81 legitimate emails are flagged.
 
-The phishing emails come from many servers. That run trusted `mx.microsoft.com`, which only some of them passed through.
+That run trusted `mx.microsoft.com` for the phishing set, which only some of those emails name. With Microsoft's older headers, which name no server, trusted too, 90.8% are flagged.
 
 ## What it checks
 
@@ -274,6 +276,7 @@ The ones most likely to matter. [Known limitations in detail](docs/known-limitat
 - An attacker whose own domain passes DMARC can show an unlisted brand, such as Spotify, in a link's text and get 5 points instead of 25.
 
 **Legitimate mail it flags**
+- Small businesses and newsletters that send through a mailing service, even when they pass SPF, DKIM and DMARC. A Reply-To on their own domain and a sending subdomain with no SPF or MX record add up.
 - Bounces from a Microsoft 365 tenant's `postmaster@<tenant>.onmicrosoft.com` look like a new tenant.
 - A sender whose domain has no MX or address record is `SUSPICIOUS` on that alone, unless the subdomain exception applies.
 

@@ -23,32 +23,47 @@ Links can carry per-recipient tokens, even in the hostname, so a request or DNS 
 The worker parses hostile input. The images have no shell or package manager and run as an unprivileged user, which leaves an attacker fewer tools and permissions. It does not prevent exploitation. Code running inside the worker could still reach the network and Redis, which has no password and holds the stored emails. Redis authentication and network restrictions would be the next hardening steps.
 
 ## 7. Where are the false positives?
-On 113 legitimate emails from my own inbox, 4 (3.5%) were flagged, down from 33 before v0.2.0. That is with my mail server trusted. With none configured, 29 are flagged, because the two biggest fixes need a trusted DMARC pass:
-- **Click-tracking links.** They trigger LINK_TEXT_MISMATCH, which alone is enough for SUSPICIOUS. A link to the sender's own domain now gives only a Low finding (5 points), unless its text names a listed brand.
-- **Sender subdomains with no DNS records.** Those findings are dropped when the main domain receives mail.
+On 81 legitimate emails that no rule was tuned on, v0.3.0 flags 19 (23%), and v0.2.2 flags 18. That is with my mail server trusted. With none configured, 26 are flagged.
+
+Until then I believed the rate was 3.5%, from 113 emails. I had fixed the rules on those same emails, so of course they did well. A second set from before the new rules, held back until the end, showed the real picture. I run that kind of check once per set: after looking at the results, those emails can't test anything again.
+
+**What gets flagged.** All 19 pass SPF, DKIM and DMARC. They come from 11 senders, mostly small businesses and newsletters that send through a service such as Constant Contact. Older rules cause most of it, because such mail has several of these at once:
+- a Reply-To on the business's own domain, not the service's
+- a sending subdomain with no SPF or MX record, or none at all
+- link text that shows one site while the link goes through a click tracker
+
+**Fixed before, with a trusted DMARC pass:**
+- **Click-tracking links.** A link to the sender's own domain, or through a known tracker, gives only a Low finding (5 points), unless its text names a listed brand.
+- **Sender subdomains with no DNS records.** Those findings are dropped when the main domain receives mail. Some services' main domains don't, so their mail is still flagged.
 
 Both fixes trust whoever owns the sending domain, and an attacker can own one too. Such an attacker can show a brand outside my list and get 5 points instead of 25.
 
+**Why I kept a rule that missed the bar.** Before the final check I wrote down that v0.3.0 should catch more phishing than v0.2.2 with no more false positives, and that a new rule that flags honest mail would be left out. It caught 88.2% of the phishing set, up from 65.9%, but flagged one more honest email. `SENDER_DOMAIN_UNRELATED` was the only new rule that tipped honest mail over: 3 emails from 2 senders. I kept it anyway, knowing I decided that after seeing the result:
+- Without it, about 9.5 points less of the phishing set would be flagged.
+- Three emails from two senders are too few to tell how often it is wrong.
+
+I'll decide again when I have enough new honest mail to test it properly.
+
 **Senders nothing backs up.** `AUTH_SENDER_UNVERIFIED` is worth 15 points, not enough alone. None of my 166 legitimate emails trips it, but almost none of them is work mail, so I also had 110 honest emails written by AI that didn't know the rules. **Those are simulated, not real mail**, and never count toward the rates above. They showed that a small firm with no SPF record was scored for it twice. Counting one problem once took the simulated false alarms from 7 to 1, and still flags 451 more of the 8,994 phishing emails I tune on.
 
-**Senders the mail never mentions.** `SENDER_DOMAIN_UNRELATED` is worth 20, enough alone, because honest mail nearly always names its sender somewhere. In the emails I tune on it fires on 5,793 of 8,994 phishing emails and none of 166 legitimate ones. A plain note gets only 5: every simulated honest email it fired on was one of those, except a small shop whose domain doesn't fit its name and whose mail service rewrites every link. Mail whose links all go to the site of the sender's name also gets 5. One such link isn't enough, because phishing copies a brand's whole footer.
+**Senders the mail never mentions.** `SENDER_DOMAIN_UNRELATED` is worth 20, enough alone, because honest mail nearly always names its sender somewhere. In the emails I tune on it fires on 5,793 of 8,994 phishing emails and none of 166 legitimate ones. On the held-back ones it was the finding that tipped 3 of 81 legitimate emails over. A plain note gets only 5: every simulated honest email it fired on was one of those, except a small shop whose domain doesn't fit its name and whose mail service rewrites every link. Mail whose links all go to the site of the sender's name also gets 5. One such link isn't enough, because phishing copies a brand's whole footer.
 
 **Small signals.** The rest of the missed phishing has no single cause, so I added several signals and compared each with the version before it:
 - **A sender with no usable address** was by far the biggest: about 9% of the phishing set. It is worth 20 points only with a link that leaves the reader's company, because copiers and servers send from names like `scan@mfp-2floor` too.
 - **No recipient, a bank's name on Gmail, more brands and big sums of money** are worth 10 each, so none is enough alone. A listed brand on a free mailbox is two of them, and reaches 20 on purpose: Nubank or Ledger doesn't write from Gmail.
 - **Pressure wording** is worth 5. I checked the phrases on about 10,800 honest emails from two old public collections (Enron and SpamAssassin, around 2001). It fires on 5 of them. The word "million" was in 3% of that mail, so a sum counts only next to a word such as "inheritance".
 
-**Crypto lures.** About 18 of the 45 hand-labelled phishing emails still missed after that were about crypto. `CRYPTO_LURE` needs two things: the text wants something done with the reader's crypto, and the sender's name fits neither its domain nor its address. It is worth 20, enough alone, or 5 when there is nothing to open. On the emails I tune on it adds 92 phishing emails and no legitimate one, but that set has almost no honest crypto mail. My first version fired on single words and caught 25 more, but it would also have flagged "BTC fell 3%", and most of its hits were "btc" or "xrp" inside random link codes. It has no off switch: a setting would only help someone who had already been hit by a false alarm, and the same email should get the same verdict everywhere.
+**Crypto lures.** Of 300 emails that two AI agents labelled separately, both called 184 phishing. 45 of those were still missed after that, and about 18 were about crypto. `CRYPTO_LURE` needs two things: the text wants something done with the reader's crypto, and the sender's name fits neither its domain nor its address. It is worth 20, enough alone, or 5 when there is nothing to open. On the emails I tune on it adds 92 phishing emails and no legitimate one, but that set has almost no honest crypto mail. My first version fired on single words and caught 25 more, but it would also have flagged "BTC fell 3%", and most of its hits were "btc" or "xrp" inside random link codes. It has no off switch: a setting would only help someone who had already been hit by a false alarm, and the same email should get the same verdict everywhere.
 
 Simulated mail (written by AI, not real) showed that a small club often has both a weak SPF setup and a Bcc list, so those count once.
 
-What still gets flagged: links through Amazon SES when the sender has no DMARC pass, and subdomains with no DNS records when there is no DMARC result. The sample is small and one person's inbox, so the rate is rough.
+On the last 61 simulated honest emails, sealed until the rules were final, 3 are flagged, against none in v0.2.2. All 3 have `AUTH_SENDER_UNVERIFIED` and a Reply-To on another domain.
 
 ## 8. What would I build next, and in what order?
-First I worked through the GitHub issues, because new features don't help if the verdicts can't be trusted. I fixed detection gaps such as unusual IP addresses, wrapped links and disguised names, then the queue losing jobs. Last, I collected legitimate mail, measured the false positives and fixed the main causes.
+First I worked through the GitHub issues, because new features don't help if the verdicts can't be trusted. I fixed detection gaps such as unusual IP addresses, wrapped links and disguised names, then the queue losing jobs. Last, I collected legitimate mail, measured the false positives and fixed the main causes I could see.
 
-The Docker setup can now be given a trusted server too, so it can reach the lower false-positive rate. It still trusts none by default, because only the user knows which server received their mail.
+The Docker setup can now be given a trusted server too, so it flags less honest mail. It still trusts none by default, because only the user knows which server received their mail.
 
-What's left there: grow the legitimate sample beyond one inbox (issue #19). The largest remaining gap is that 39% of the phishing set still scored CLEAN in v0.2.0. The rules added since will be measured on held-back emails before v0.3.0.
+What's left there, and first: the false positives on mail sent through services, which the held-back emails showed. Any fix needs new honest mail to prove it, from more people than me (issue #19).
 
-After that, in order: a command that analyzes an email without the server, Postgres history, TLS and authentication, and a web UI. Kubernetes is optional, because one machine is enough for the mail this handles. A full security audit comes last, before 1.0.0. If others needed access sooner, TLS and authentication would come first.
+After that, in order: a command that analyzes an email without the server, Postgres history, optional lookups of domain age and file reputation (off by default), TLS and authentication, and a web UI. Kubernetes is optional, because one machine is enough for the mail this handles. A full security audit comes last, before 1.0.0. If others needed access sooner, TLS and authentication would come first.
