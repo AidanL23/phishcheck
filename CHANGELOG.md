@@ -6,6 +6,14 @@ Changes to scores or verdicts are always listed.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+This release flags far more phishing: 88.2% of 3,868 held-back emails from a phishing collection, up from 65.9% in 0.2.2.
+
+**It also missed its own bar.** The bar was more phishing than 0.2.2 and no more false positives, and it flags 19 of 81 held-back legitimate emails where 0.2.2 flags 18. `SENDER_DOMAIN_UNRELATED` is the new rule responsible, for 3 emails from 2 senders. It was kept because leaving it out would lose about 9.5 points of the phishing set, and 3 emails are too few to judge it by. That will be decided again with new honest mail.
+
+**The false-positive rate is much higher than earlier releases claimed:** about 23%, not 3.5%. The old figure came from emails the rules had been adjusted to. See the [results](README.md#results).
+
 ### Added
 
 - `AUTH_SENDER_UNVERIFIED` fires when your trusted server found nothing that backs up the From domain: SPF and DKIM didn't pass for it, and it has no DMARC policy. It is Medium (15 points), or Low (5) when another domain signed the mail, and the points of the SPF, DKIM and no-SPF-record findings count toward it. Scores rise for such mail. (#69)
@@ -58,7 +66,8 @@ Changes to scores or verdicts are always listed.
 
 See the [release notes on GitHub](https://github.com/AidanL23/phishcheck/releases).
 
-[Unreleased]: https://github.com/AidanL23/phishcheck/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/AidanL23/phishcheck/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/AidanL23/phishcheck/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/AidanL23/phishcheck/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/AidanL23/phishcheck/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/AidanL23/phishcheck/compare/v0.2.0...v0.2.1
