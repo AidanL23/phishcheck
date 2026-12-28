@@ -23,9 +23,9 @@ Links can carry per-recipient tokens, even in the hostname, so a request or DNS 
 The worker parses hostile input. The images have no shell or package manager and run as an unprivileged user, which leaves an attacker fewer tools and permissions. It does not prevent exploitation. Code running inside the worker could still reach the network and Redis, which has no password and holds the stored emails. Redis authentication and network restrictions would be the next hardening steps.
 
 ## 7. Where are the false positives?
-On 81 legitimate emails that no rule was tuned on, v0.3.0 flags 19 (23%), and v0.2.2 flags 18. That is with my mail server trusted. With none configured, 26 are flagged.
+On 81 legitimate emails held back while I built the new rules, v0.3.0 flags 19 (23%), and v0.2.2 flags 18. That is with my mail server trusted. With none configured, 26 are flagged.
 
-Until then I believed the rate was 3.5%, from 113 emails. I had fixed the rules on those same emails, so of course they did well. A second set from before the new rules, held back until the end, showed the real picture. I run that kind of check once per set: after looking at the results, those emails can't test anything again.
+Until then I believed the rate was 3.5%, from 113 emails. I had fixed the rules on those same emails, so of course they did well. A set held back until the new rules were final, most of it from a second inbox, showed the real picture. I run that kind of check once per set: after looking at the results, those emails can't test anything again.
 
 **What gets flagged.** All 19 pass SPF, DKIM and DMARC. They come from 11 senders, mostly small businesses and newsletters that send through a service such as Constant Contact. Older rules cause most of it, because such mail has several of these at once:
 - a Reply-To on the business's own domain, not the service's

@@ -9,7 +9,7 @@ PhishCheck automates the first five minutes of a phishing ticket in a security o
 - **a score**, where every point traces to a finding
 - **a verdict**: clean, suspicious or likely phishing
 
-It never fetches a link or opens an attachment. It is a triage aid, not a mail filter: on emails its rules were never tuned on, it flagged 88% of 3,868 from a phishing collection, but also 19 of 81 legitimate ones (see [Results](#results)).
+It never fetches a link or opens an attachment. It is a triage aid, not a mail filter: on emails held back while its newest rules were built, it flagged 88% of 3,868 from a phishing collection, but also 19 of 81 legitimate ones (see [Results](#results)).
 
 It's written in Go: a command-line client, a gRPC API, and workers fed by a Redis queue. The current release is [v0.3.0](https://github.com/AidanL23/phishcheck/releases/tag/v0.3.0).
 
@@ -117,6 +117,8 @@ Measured once, before v0.3.0, on emails held back from the start of that work: 3
 - **Earlier releases claimed 3.5%.** That was measured on the same emails the rules were adjusted to, which made it look far better than it is.
 - **v0.3.0 missed its own bar by one email.** The bar was more phishing and no more false positives than v0.2.2. One new rule, `SENDER_DOMAIN_UNRELATED`, caused it. I kept the rule, and [design decisions](docs/design-decisions.md#7-where-are-the-false-positives) says why.
 - **These rates need a trusted mail server.** With none set, 26 of the same 81 legitimate emails are flagged.
+
+This is a fair test of the rules added since v0.2.2 only. The older ones were built with all of phishing_pot and 15 of the 81 legitimate emails in view.
 
 That run trusted `mx.microsoft.com` for the phishing set, which only some of those emails name. With Microsoft's older headers, which name no server, trusted too, 90.8% are flagged.
 
