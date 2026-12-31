@@ -95,7 +95,7 @@ func Run(ctx context.Context, raw []byte, deps Deps) (*pb.Report, error) {
 		ReceivedChain: reportHops(m.Received),
 		Sha256:        sha,
 		AnalyzedAt:    timestamppb.Now(),
-		Email:         summarize(m, attached),
+		Email:         summarize(m, attached, deps.TrustedAuthserv),
 	}, nil
 }
 

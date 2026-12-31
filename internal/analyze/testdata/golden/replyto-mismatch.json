@@ -40,7 +40,8 @@
       "dmarc": "pass",
       "trusted": true,
       "dmarc_proves_sender": true,
-      "pass_unproven": false
+      "pass_unproven": false,
+      "trusted_server": "mx.example.com"
     },
     "attached": false
   }

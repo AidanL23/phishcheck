@@ -42,6 +42,9 @@ func TestSummary(t *testing.T) {
 			&pb.AuthSummary{Server: "mx.example.com", Dmarc: "pass", Trusted: true}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.want != nil {
+				tt.want.TrustedServer = trusted // the setting, whatever the email says
+			}
 			got := run(t, tt.headers+from+"\nhi\n").GetEmail()
 			want := &pb.EmailSummary{FromName: "Caf\u00e9", FromAddress: "a@example.org", Subject: "\u00dcber",
 				Date: "Tue, 1 Dec 2026 09:00:00 +0000", Auth: tt.want}

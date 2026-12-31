@@ -58,6 +58,7 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - `SENDER_DOMAIN_UNRELATED` is easy to avoid once known: naming the sending domain anywhere in the text, even hidden, or in any link's host or path is enough. It also stays quiet for mail without a link, free mailboxes, a sender name with no Latin letters, and an address built from a full name (`bob.lee@`). Text hidden with CSS counts as shown.
 - `AUTH_SENDER_UNVERIFIED` needs a server that writes `dmarc=none`, as Microsoft does. Gmail leaves DMARC out when a domain has no policy, so the rule stays quiet there. It also stays quiet when the header has no DKIM result, which may be in another header, and for a phisher who set up SPF or DKIM on a domain of their own.
 - Trusting Authentication-Results is safe only if the server named in `PHISHCHECK_TRUSTED_AUTHSERV` strips incoming headers that carry its own authserv-id (RFC 8601 §5). If it doesn't, and it writes no header of its own, an attacker can add one with that ID claiming `pass`.
+- A server that writes its name in quotes, as in `"mx.example.com"; spf=pass`, can't be trusted. None of the 9,379 login headers I tune the rules on does. Removing the quotes would also trust a forged header in that form, which a server that strips its own name may miss.
 
 ## Honest mail that is flagged
 

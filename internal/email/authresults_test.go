@@ -170,3 +170,11 @@ func TestParsePassedDomains(t *testing.T) {
 		})
 	}
 }
+
+// A quoted name is legal, but a server that removes forged headers in its own
+// name may miss that form, so it isn't unquoted and trusted (review of PR #93).
+func TestQuotedAuthservIDIsNotTrusted(t *testing.T) {
+	if ParseAuthResults(`"mx.example.com"; dmarc=pass`, "mx.example.com").Trusted {
+		t.Error("a quoted authserv-id was trusted")
+	}
+}
