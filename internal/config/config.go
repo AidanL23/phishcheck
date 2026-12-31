@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -37,11 +38,11 @@ func Load() (Config, error) {
 func load(getenv func(string) string) (Config, error) {
 	var errs []error
 	cfg := Config{
-		GRPCAddr:        str(getenv, "PHISHCHECK_GRPC_ADDR", ":50051"),
-		RedisAddr:       str(getenv, "REDIS_ADDR", "localhost:6379"),
-		RedisPassword:   getenv("REDIS_PASSWORD"),
-		TrustedAuthserv: getenv("PHISHCHECK_TRUSTED_AUTHSERV"),
+		GRPCAddr:      str(getenv, "PHISHCHECK_GRPC_ADDR", ":50051"),
+		RedisAddr:     str(getenv, "REDIS_ADDR", "localhost:6379"),
+		RedisPassword: getenv("REDIS_PASSWORD"),
 	}
+	cfg.TrustedAuthserv = authserv(getenv, "PHISHCHECK_TRUSTED_AUTHSERV", &errs)
 	cfg.MaxEmailBytes = positiveInt(getenv, "PHISHCHECK_MAX_EMAIL_BYTES", 25<<20, &errs) // 25 MB
 	cfg.TTL = positiveDuration(getenv, "PHISHCHECK_TTL", 168*time.Hour, &errs)
 	cfg.DNSTimeout = positiveDuration(getenv, "PHISHCHECK_DNS_TIMEOUT", 3*time.Second, &errs)
@@ -76,6 +77,18 @@ func str(getenv func(string) string, key, def string) string {
 		return v
 	}
 	return def
+}
+
+// authserv reads a server name copied from an Authentication-Results header.
+// The ";" after it is dropped. A value that could never match a header's name
+// is an error, not a setting that silently trusts nothing.
+func authserv(getenv func(string) string, key string, errs *[]error) string {
+	v := strings.Trim(getenv(key), "; \t\r\n")
+	if strings.ContainsAny(v, "=; \t\r\n") {
+		*errs = append(*errs, fmt.Errorf("%s=%q: want only the server's name, like mx.google.com", key, v))
+		return ""
+	}
+	return v
 }
 
 func positiveInt(getenv func(string) string, key string, def int64, errs *[]error) int64 {

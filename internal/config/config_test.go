@@ -86,3 +86,30 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		})
 	}
 }
+
+// The README used to say "the first word of the header", which copied as
+// written ends in a semicolon and trusted nothing (#77).
+func TestTrustedAuthserv(t *testing.T) {
+	for _, tt := range []struct {
+		value, want string
+		ok          bool
+	}{
+		{"", "", true},
+		{" ; ", "", true}, // nothing left: the worker warns, as for an empty value
+		{"mx.google.com", "mx.google.com", true},
+		{"mx.google.com;", "mx.google.com", true},
+		{"  mx.google.com ; ", "mx.google.com", true},
+		{"spf=pass", "", false}, // the first word of an older Microsoft header
+		{"mx.google.com; spf=pass", "", false},
+		{"mx.microsoft.com 1", "", false}, // with the version Microsoft adds: would match no header
+		{"mx.google.com;mx.microsoft.com", "", false},
+	} {
+		cfg, err := load(env(map[string]string{"PHISHCHECK_TRUSTED_AUTHSERV": tt.value}))
+		if (err == nil) != tt.ok || cfg.TrustedAuthserv != tt.want {
+			t.Errorf("%q: got %q, %v; want %q, ok=%v", tt.value, cfg.TrustedAuthserv, err, tt.want, tt.ok)
+		}
+		if err != nil && !strings.Contains(err.Error(), "PHISHCHECK_TRUSTED_AUTHSERV") {
+			t.Errorf("%q: the error doesn't name the variable: %v", tt.value, err)
+		}
+	}
+}

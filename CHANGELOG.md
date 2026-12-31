@@ -12,10 +12,12 @@ Changes to scores or verdicts are always listed.
 - `ATTACHED_EMAIL` (Info) says which of the two emails the score is from, and `ATTACHED_EMAIL_SKIPPED` (Info) that an attached email was not analyzed. (#75)
 - `submit-dir` names the files it skipped. (#75)
 - The text report explains each finding, starts with the email's From, Subject, Date and SPF, DKIM and DMARC results (marked trusted or not), and lists attachments. Repeats of one rule are grouped. (#76)
+- The worker logs a warning when it starts with no trusted mail server. The text report names the server that wrote an email's login results when it isn't trusted, as a suggestion for `PHISHCHECK_TRUSTED_AUTHSERV`. It is never trusted by itself, and scores don't change. (#77)
 - `email` in the `--json` report and the API: the same summary. It is missing from reports made before this version. (#76)
 
 ### Changed
 
+- `PHISHCHECK_TRUSTED_AUTHSERV` works with the `;` that follows the name in the header. Before, `mx.google.com;` trusted nothing, so scores can change if yours was set that way. A value that can't be a server's name, such as `spf=pass`, stops the worker and the API at startup. (#77)
 - Evidence starts with the part that matters: `dmarc=fail` for the `AUTH_*` rules, the link's real host for `LINK_TEXT_MISMATCH` and `URL_CREDENTIALS_IN_URL`. A script that reads their `evidence` in `--json` may need a change. Scores are the same. (#76)
 - A file that isn't an email, such as a saved web page, fails with a clear message instead of scoring `CLEAN`. An Outlook `.msg` file fails with advice to save it as `.eml`. (#75)
 - An attachment whose type has a stray `boundary` setting is checked. Before, its content was ignored, so a program named `invoice.pdf` gave no `ATTACHMENT_CONTENT_MISMATCH`. (#75)

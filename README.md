@@ -32,6 +32,7 @@ from      "Payment Alerts" <alerts@payment-alerts.example.org>
 subject   You sent a payment
 date      Tue, 01 Dec 2026 09:30:00 -0500
 auth      spf=pass dkim=pass dmarc=pass (from mx.example.com, not trusted, so ignored)
+          if mx.example.com is your own mail server, set PHISHCHECK_TRUSTED_AUTHSERV to it; check first, as a sender can write this name
 file      lookalike.eml
 sha256    b92e389aac5839c9caffb85a50e9b89aebafaab171bbc72e569a68f6629ac821
 job       d6e690e7-b918-4b73-a941-93157ef51d20
@@ -112,13 +113,21 @@ Settings are environment variables. The defaults work for a local run.
 | `PHISHCHECK_ADDR` | `localhost:50051` | Address the client connects to |
 | `REDIS_ADDR`, `REDIS_PASSWORD` | `localhost:6379`, none | Redis connection |
 
-**Set the trusted server for real mail.** Without it, the `AUTH_*_FAIL` rules never fire and far more legitimate mail is flagged (see [Results](#results)). Its value is the first word of the `Authentication-Results` header your own server adds, such as `mx.google.com` for Gmail:
+**Set the trusted server for real mail.** Without it, the `AUTH_*_FAIL` rules never fire and far more legitimate mail is flagged (see [Results](#results)). Its value is the name your own server puts first in the `Authentication-Results` header it adds, up to the `;`:
+
+| Your mail is received by | Value |
+|---|---|
+| Gmail | `mx.google.com` |
+| Microsoft 365 or Outlook.com | `mx.microsoft.com` |
 
 ```bash
 PHISHCHECK_TRUSTED_AUTHSERV=mx.google.com docker compose -f deploy/docker-compose.yml up --build -d --wait   # Docker
 PHISHCHECK_TRUSTED_AUTHSERV=mx.google.com go run ./cmd/worker                                                # go run
 ```
 
+- **Not sure of the name?** Submit an email you received. When its server isn't trusted, the report names it under `auth`. It is never trusted by itself, because a sender can write that header.
+- **Older Microsoft mail can't be trusted.** Before autumn 2026 its header named no server and began with a result such as `spf=pass`. A value like that is refused.
+- **With nothing set,** the worker logs a warning when it starts.
 - **Check first** that your server strips incoming headers that claim its name. Otherwise an attacker can forge a pass.
 - **Set it every time you run `up`.** Running `up` again without it recreates the workers with no trusted server. A value left exported in your shell reaches them too.
 

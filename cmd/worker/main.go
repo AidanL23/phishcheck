@@ -53,6 +53,15 @@ func checkDNSTimeout(timeout time.Duration) error {
 	return nil
 }
 
+// warnNoTrustedServer says when no mail server is trusted: the AUTH_*_FAIL
+// rules never fire then, and more honest mail is flagged.
+func warnNoTrustedServer(logger *slog.Logger, trusted string) {
+	if trusted == "" {
+		logger.Warn("no trusted mail server: SPF, DKIM and DMARC results are ignored, so more honest mail is flagged; " +
+			"set PHISHCHECK_TRUSTED_AUTHSERV to the server that receives your mail")
+	}
+}
+
 func run() error {
 	// Cancelled on Ctrl+C or SIGTERM (`docker stop`). Both loops stop taking
 	// new jobs, and run waits for any job in progress (reclaimWG below).
@@ -86,6 +95,7 @@ func run() error {
 	// Log the settings before dialing: if the connection fails, this line
 	// shows what the worker tried. LogValue redacts the Redis password.
 	logger.Info("worker starting", "config", cfg)
+	warnNoTrustedServer(logger, cfg.TrustedAuthserv)
 
 	rdb := redis.NewClient(&redis.Options{
 		Addr:     cfg.RedisAddr,

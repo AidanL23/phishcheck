@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,5 +130,19 @@ func TestCheckDNSTimeout(t *testing.T) {
 		if (err == nil) != tt.ok {
 			t.Errorf("checkDNSTimeout(%s) = %v, want ok=%v", tt.timeout, err, tt.ok)
 		}
+	}
+}
+
+// Trusting no server flags far more honest mail, so it must not be silent (#77).
+func TestWarnNoTrustedServer(t *testing.T) {
+	var buf bytes.Buffer
+	l := slog.New(slog.NewJSONHandler(&buf, nil))
+	warnNoTrustedServer(l, "mx.example.com")
+	if buf.Len() != 0 {
+		t.Errorf("warned with a server set: %s", buf.String())
+	}
+	warnNoTrustedServer(l, "")
+	if got := buf.String(); !strings.Contains(got, `"level":"WARN"`) || !strings.Contains(got, "PHISHCHECK_TRUSTED_AUTHSERV") {
+		t.Errorf("want a warning naming the variable, got %q", got)
 	}
 }

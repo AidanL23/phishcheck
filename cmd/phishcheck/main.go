@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -544,7 +545,17 @@ func printEmail(w io.Writer, e *pb.EmailSummary) {
 	fmt.Fprintf(w, "subject   %s\n", cmp.Or(clean(e.GetSubject(), 120), "(none)"))
 	fmt.Fprintf(w, "date      %s\n", cmp.Or(clean(e.GetDate(), 60), "(none)"))
 	fmt.Fprintf(w, "auth      %s\n", authLine(e.GetAuth()))
+	// Not for an attached email: its header names the server of whoever
+	// forwarded it, and the setting may already be right.
+	if a := e.GetAuth(); !a.GetTrusted() && !e.GetAttached() && serverName.MatchString(a.GetServer()) {
+		fmt.Fprintf(w, "          if %s is your own mail server, set PHISHCHECK_TRUSTED_AUTHSERV to it; check first, as a sender can write this name\n",
+			clean(a.GetServer(), 0))
+	}
 }
+
+// serverName is what the report will suggest as a setting. The sender may have
+// written the name, and the reader may paste it into a shell.
+var serverName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$`)
 
 // authLine gives the SPF, DKIM and DMARC results and how far to believe them.
 func authLine(a *pb.AuthSummary) string {
