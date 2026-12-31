@@ -469,7 +469,10 @@ func printReport(out io.Writer, r *pb.Report) error {
 	if ts := r.GetAnalyzedAt(); ts != nil { // AsTime on nil gives 1970, which looks like real data
 		analyzed = ts.AsTime().Local().Format(time.DateTime)
 	}
-	fmt.Fprintf(w, "verdict   %s (score %d)\n", enumName(r.GetVerdict(), "VERDICT_"), r.GetScore())
+	fmt.Fprintf(w, "verdict   %s (score %d)\n", verdictText(r), r.GetScore())
+	if un := notChecked(r); len(un) > 0 {
+		fmt.Fprintf(w, "unchecked %s\n", strings.Join(un, "; "))
+	}
 	printEmail(w, r.GetEmail())
 	fmt.Fprintf(w, "file      %s\n", clean(r.GetFilename(), 80))
 	fmt.Fprintf(w, "sha256    %s\n", r.GetSha256())
@@ -521,6 +524,44 @@ func printReport(out io.Writer, r *pb.Report) error {
 	}
 	_, err := out.Write(w.Bytes())
 	return err
+}
+
+// verdictText is the verdict in words for people; --json keeps the enum names.
+// "Clean" would sound like a promise that the email is safe, and "likely
+// phishing" claims too much, as ordinary spam scores high too (#78).
+func verdictText(r *pb.Report) string {
+	switch v := r.GetVerdict(); {
+	case v == pb.Verdict_VERDICT_CLEAN && r.GetScore() == 0:
+		return "Nothing found"
+	case v == pb.Verdict_VERDICT_CLEAN:
+		return "Low score"
+	case v == pb.Verdict_VERDICT_SUSPICIOUS:
+		return "Suspicious"
+	case v == pb.Verdict_VERDICT_LIKELY_PHISHING:
+		return "High risk"
+	default: // not a verdict, so it must not read like one
+		return enumName(v, "VERDICT_")
+	}
+}
+
+// notChecked names what the rules could not check, so a low score isn't taken
+// for more than it is.
+func notChecked(r *pb.Report) []string {
+	var out []string
+	// Reports from before v0.4.0 have no summary to tell this by.
+	if r.GetEmail() != nil && !r.GetEmail().GetAuth().GetTrusted() {
+		out = append(out, "SPF, DKIM and DMARC results")
+	}
+	for _, note := range []struct{ rule, text string }{
+		{"DNS_LOOKUP_FAILED", "some DNS lookups"},
+		{"ATTACHED_EMAIL_SKIPPED", "an attached email"},
+		{"PARSE_ERROR", "parts that could not be read"},
+	} {
+		if slices.ContainsFunc(r.GetFindings(), func(f *pb.Finding) bool { return f.GetRuleId() == note.rule }) {
+			out = append(out, note.text)
+		}
+	}
+	return out
 }
 
 // printEmail prints the summary of the email the score is from. Reports
@@ -823,6 +864,7 @@ func printDirTable(w io.Writer, results []dirResult) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "FILE\tVERDICT\tSCORE\tWORKER\tJOB")
 	perWorker := map[string]int{}
+	reports, unchecked := 0, 0
 	for _, res := range results {
 		name := clean(res.file, 40)
 		if res.err != nil {
@@ -835,8 +877,12 @@ func printDirTable(w io.Writer, results []dirResult) error {
 		}
 		r := res.report
 		perWorker[r.GetWorkerId()]++
+		reports++
+		if len(notChecked(r)) > 0 {
+			unchecked++
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n",
-			name, enumName(r.GetVerdict(), "VERDICT_"), r.GetScore(), r.GetWorkerId(), res.jobID)
+			name, verdictText(r), r.GetScore(), r.GetWorkerId(), res.jobID)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -848,6 +894,10 @@ func printDirTable(w io.Writer, results []dirResult) error {
 		if res.err != nil && res.jobID != "" {
 			fmt.Fprintf(os.Stderr, "%s: %s\n", clean(res.file, 40), clean(res.err.Error(), 0))
 		}
+	}
+
+	if unchecked > 0 {
+		fmt.Fprintf(os.Stderr, "\nnot fully checked: %d of %d emails; phishcheck report <job-id> says what\n", unchecked, reports)
 	}
 
 	// The Day 6 two-replica proof: two worker names here means the consumer

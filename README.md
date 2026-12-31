@@ -7,7 +7,7 @@ PhishCheck automates the first five minutes of a phishing ticket in a security o
 
 - **findings** from the headers, links, attachments and sender's domain, each with its evidence
 - **a score**, where every point traces to a finding
-- **a verdict**: clean, suspicious or likely phishing
+- **a verdict**, from "nothing found" to "high risk"
 
 It never fetches a link or opens an attached file. It is a triage aid, not a mail filter: on emails held back while its newest rules were built, it flagged 88% of 3,868 from a phishing collection, but also 19 of 81 legitimate ones (see [Results](#results)).
 
@@ -27,7 +27,8 @@ d6e690e7-b918-4b73-a941-93157ef51d20
 QUEUED   0.0s
 RUNNING  +1.6ms    (ab39a6152e9d-cf72)
 DONE     +69.5ms
-verdict   LIKELY_PHISHING (score 60)
+verdict   High risk (score 60)
+unchecked SPF, DKIM and DMARC results
 from      "Payment Alerts" <alerts@payment-alerts.example.org>
 subject   You sent a payment
 date      Tue, 01 Dec 2026 09:30:00 -0500
@@ -85,7 +86,7 @@ The client has three commands. `make build` puts it at `bin/phishcheck`, or use 
 **Forwarded as an attachment** works too: when the `.eml` holds one attached email, both are analyzed and the higher score counts. An `ATTACHED_EMAIL` note says which one that is. What was found in the other is listed too, marked and worth 0 points.
 
 <!-- Update these scores if weights or trust settings change -->
-**What to expect from the samples:** most sender domains are made up, so `SENDER_DOMAIN_NXDOMAIN` is common. Three attack samples come out `CLEAN`:
+**What to expect from the samples:** most sender domains are made up, so `SENDER_DOMAIN_NXDOMAIN` is common. Three attack samples score below 20:
 - `auth-fail.eml` scores 0 because no mail server is trusted. Trusting `mx.example.com` makes it 45.
 - `auth-forged.eml` (payroll fraud) and `replyto-mismatch.eml` (invoice fraud, 10 points) rely on wording that sounds like ordinary business mail.
 
@@ -138,9 +139,9 @@ Measured once, before v0.3.0, on emails held back from the start of that work: 3
 
 | Verdict | Phishing set | Legitimate |
 |---|---|---|
-| `CLEAN` | 11.8% (455) | 76.5% (62) |
-| `SUSPICIOUS` | 56.5% (2,185) | 22.2% (18) |
-| `LIKELY_PHISHING` | 31.7% (1,228) | 1.2% (1) |
+| `CLEAN` (0 to 19) | 11.8% (455) | 76.5% (62) |
+| `SUSPICIOUS` (20 to 49) | 56.5% (2,185) | 22.2% (18) |
+| `LIKELY_PHISHING` (50 and up) | 31.7% (1,228) | 1.2% (1) |
 
 - **Flagged phishing: 88.2%, up from 65.9% in v0.2.2.** About 40% of phishing_pot is ordinary spam, estimated from 300 emails that two AI agents labelled separately.
 - **False positives: 19 of 81 (23%), against 18 in v0.2.2.** The sample is small, so the true rate is roughly 16% to 34%. All 19 passed SPF, DKIM and DMARC. They are mostly small businesses and newsletters that send through a mailing service.
@@ -157,12 +158,16 @@ That run trusted `mx.microsoft.com` for the phishing set, which only some of tho
 <!-- One row per finding ID. Update these when a rule is added or changed. -->
 Each finding adds points by severity, and the total sets the verdict.
 
-| Severity | Points | | Total score | Verdict |
-|---|---|---|---|---|
-| High | 20, 25 or 30 | | 50 and up | `LIKELY_PHISHING` |
-| Medium | 10 or 15 | | 20 to 49 | `SUSPICIOUS` |
-| Low | 5 | | 0 to 19 | `CLEAN` |
-| Info | 0 | | | |
+| Severity | Points | | Total score | Text report | `--json` and API |
+|---|---|---|---|---|---|
+| High | 20, 25 or 30 | | 50 and up | High risk | `VERDICT_LIKELY_PHISHING` |
+| Medium | 10 or 15 | | 20 to 49 | Suspicious | `VERDICT_SUSPICIOUS` |
+| Low | 5 | | 1 to 19 | Low score | `VERDICT_CLEAN` |
+| Info | 0 | | 0 | Nothing found | `VERDICT_CLEAN` |
+
+**The higher the score, the more warning signs were found.** There is no upper limit, but the strongest cases come out around 100: about 2% of the phishing emails I tune on reach it, and the highest scores 145. It isn't a percentage.
+- **"Nothing found" doesn't mean safe.** 5% of those phishing emails score 0. An `unchecked` line under the verdict says what couldn't be checked, such as DNS or login results.
+- **"High risk" means don't trust the sender.** It doesn't prove phishing, because ordinary spam can score high too.
 
 High findings are worth 20 and Medium ones 10 unless marked below. One rule adds at most twice its weight, so many copies of one problem can't decide the verdict alone.
 
