@@ -832,6 +832,7 @@ type AuthSummary struct {
 	Trusted           bool                   `protobuf:"varint,5,opt,name=trusted,proto3" json:"trusted,omitempty"`                                                // the server is the configured one; if not, the results were ignored
 	DmarcProvesSender bool                   `protobuf:"varint,6,opt,name=dmarc_proves_sender,json=dmarcProvesSender,proto3" json:"dmarc_proves_sender,omitempty"` // DMARC passed for the From domain, and that pass could be believed
 	PassUnproven      bool                   `protobuf:"varint,7,opt,name=pass_unproven,json=passUnproven,proto3" json:"pass_unproven,omitempty"`                  // the sender may have written these, as in an attached email, so no pass here is proof
+	TrustedServer     string                 `protobuf:"bytes,8,opt,name=trusted_server,json=trustedServer,proto3" json:"trusted_server,omitempty"`                // the server the worker is set to trust, from its own setting; empty if none
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -913,6 +914,13 @@ func (x *AuthSummary) GetPassUnproven() bool {
 		return x.PassUnproven
 	}
 	return false
+}
+
+func (x *AuthSummary) GetTrustedServer() string {
+	if x != nil {
+		return x.TrustedServer
+	}
+	return ""
 }
 
 // Who the email says it is from, and what it says about itself. Everything
@@ -1187,7 +1195,7 @@ const file_phishcheck_v1_phishcheck_proto_rawDesc = "" +
 	"\x04with\x18\x04 \x01(\tR\x04with\x12\x0e\n" +
 	"\x02ip\x18\x05 \x01(\tR\x02ip\x12\x12\n" +
 	"\x04date\x18\x06 \x01(\tR\x04date\x12\x10\n" +
-	"\x03raw\x18\a \x01(\tR\x03raw\"\xd0\x01\n" +
+	"\x03raw\x18\a \x01(\tR\x03raw\"\xf7\x01\n" +
 	"\vAuthSummary\x12\x16\n" +
 	"\x06server\x18\x01 \x01(\tR\x06server\x12\x10\n" +
 	"\x03spf\x18\x02 \x01(\tR\x03spf\x12\x12\n" +
@@ -1195,7 +1203,8 @@ const file_phishcheck_v1_phishcheck_proto_rawDesc = "" +
 	"\x05dmarc\x18\x04 \x01(\tR\x05dmarc\x12\x18\n" +
 	"\atrusted\x18\x05 \x01(\bR\atrusted\x12.\n" +
 	"\x13dmarc_proves_sender\x18\x06 \x01(\bR\x11dmarcProvesSender\x12#\n" +
-	"\rpass_unproven\x18\a \x01(\bR\fpassUnproven\"\xc8\x01\n" +
+	"\rpass_unproven\x18\a \x01(\bR\fpassUnproven\x12%\n" +
+	"\x0etrusted_server\x18\b \x01(\tR\rtrustedServer\"\xc8\x01\n" +
 	"\fEmailSummary\x12\x1b\n" +
 	"\tfrom_name\x18\x01 \x01(\tR\bfromName\x12!\n" +
 	"\ffrom_address\x18\x02 \x01(\tR\vfromAddress\x12\x18\n" +

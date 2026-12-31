@@ -125,8 +125,8 @@ PHISHCHECK_TRUSTED_AUTHSERV=mx.google.com docker compose -f deploy/docker-compos
 PHISHCHECK_TRUSTED_AUTHSERV=mx.google.com go run ./cmd/worker                                                # go run
 ```
 
-- **Not sure of the name?** Submit an email you received. When its server isn't trusted, the report names it under `auth`. It is never trusted by itself, because a sender can write that header.
-- **Older Microsoft mail can't be trusted.** Before autumn 2026 its header named no server and began with a result such as `spf=pass`. A value like that is refused.
+- **Not sure of the name?** Submit an email you received. With no server set, the report names the one that wrote its header under `auth`. It is never trusted by itself, because a sender can write that header.
+- **Older Microsoft mail can't be trusted.** Before autumn 2026 its header named no server and began with a result such as `spf=pass`. A value like that is refused, and so is a list: only one server can be trusted.
 - **With nothing set,** the worker logs a warning when it starts.
 - **Check first** that your server strips incoming headers that claim its name. Otherwise an attacker can forge a pass.
 - **Set it every time you run `up`.** Running `up` again without it recreates the workers with no trusted server. A value left exported in your shell reaches them too.

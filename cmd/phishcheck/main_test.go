@@ -530,7 +530,7 @@ func TestPrintEmailSuggestsServer(t *testing.T) {
 	}{
 		{"untrusted", &pb.EmailSummary{Auth: &pb.AuthSummary{Server: "mx.google.com"}}, true},
 		{"one label", &pb.EmailSummary{Auth: &pb.AuthSummary{Server: "EXCH01"}}, true},
-		{"trusted", &pb.EmailSummary{Auth: &pb.AuthSummary{Server: "mx.google.com", Trusted: true}}, false},
+		{"trusted", &pb.EmailSummary{Auth: &pb.AuthSummary{Server: "mx.google.com", Trusted: true, TrustedServer: "mx.google.com"}}, false},
 		{"no name", &pb.EmailSummary{Auth: &pb.AuthSummary{Spf: "pass"}}, false},
 		{"no results", &pb.EmailSummary{}, false},
 		// Its header names the server of whoever forwarded it. The setting may be right already.
@@ -546,6 +546,18 @@ func TestPrintEmailSuggestsServer(t *testing.T) {
 		if got := strings.Contains(b.String(), "PHISHCHECK_TRUSTED_AUTHSERV"); got != tt.want {
 			t.Errorf("%s: suggested = %v, want %v:\n%s", tt.name, got, tt.want, b.String())
 		}
+	}
+}
+
+// With a server already set, the name in the email may be the sender's, so the
+// report never says to switch to it. It shows the setting, to spot a typo.
+func TestPrintEmailServerAlreadySet(t *testing.T) {
+	var b strings.Builder
+	printEmail(&b, &pb.EmailSummary{Auth: &pb.AuthSummary{Server: "mail.evil.example", Dmarc: "pass", TrustedServer: "mx.gogle.com\x1b"}})
+	want := "(from mail.evil.example, not trusted, so ignored)\n" +
+		`          the worker trusts only mx.gogle.com\x1b; if that is mistyped, correct PHISHCHECK_TRUSTED_AUTHSERV` + "\n"
+	if !strings.HasSuffix(b.String(), want) {
+		t.Errorf("got:\n%s\nwant it to end:\n%s", b.String(), want)
 	}
 }
 

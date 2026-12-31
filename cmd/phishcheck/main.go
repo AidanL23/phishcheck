@@ -548,8 +548,14 @@ func printEmail(w io.Writer, e *pb.EmailSummary) {
 	// Not for an attached email: its header names the server of whoever
 	// forwarded it, and the setting may already be right.
 	if a := e.GetAuth(); !a.GetTrusted() && !e.GetAttached() && serverName.MatchString(a.GetServer()) {
-		fmt.Fprintf(w, "          if %s is your own mail server, set PHISHCHECK_TRUSTED_AUTHSERV to it; check first, as a sender can write this name\n",
-			clean(a.GetServer(), 0))
+		if set := a.GetTrustedServer(); set != "" {
+			// Never suggest replacing a setting: the sender may have written
+			// the name, and switching to it would make a forged pass count.
+			fmt.Fprintf(w, "          the worker trusts only %s; if that is mistyped, correct PHISHCHECK_TRUSTED_AUTHSERV\n", clean(set, 60))
+		} else {
+			fmt.Fprintf(w, "          if %s is your own mail server, set PHISHCHECK_TRUSTED_AUTHSERV to it; check first, as a sender can write this name\n",
+				clean(a.GetServer(), 0))
+		}
 	}
 }
 

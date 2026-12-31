@@ -115,6 +115,7 @@ message AuthSummary {
   bool trusted = 5; // the server is the configured one; if not, the results were ignored
   bool dmarc_proves_sender = 6; // DMARC passed for the From domain, and that pass could be believed
   bool pass_unproven = 7; // the sender may have written these, as in an attached email, so no pass here is proof
+  string trusted_server = 8; // the server the worker is set to trust, from its own setting; empty if none
 }
 
 // Who the email says it is from, and what it says about itself. Everything

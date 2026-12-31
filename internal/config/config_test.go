@@ -103,6 +103,12 @@ func TestTrustedAuthserv(t *testing.T) {
 		{"mx.google.com; spf=pass", "", false},
 		{"mx.microsoft.com 1", "", false}, // with the version Microsoft adds: would match no header
 		{"mx.google.com;mx.microsoft.com", "", false},
+		{"mx.google.com,mx.microsoft.com", "", false},
+		{`"mx.google.com"`, "", false}, // docker run --env-file keeps the quotes
+		{"Authentication-Results:mx.google.com", "", false},
+		{"mx.google.com(comment)", "", false},
+		{"EXCH_01-a", "EXCH_01-a", true},
+		{"mx.m\u00fcller.example", "mx.m\u00fcller.example", true},
 	} {
 		cfg, err := load(env(map[string]string{"PHISHCHECK_TRUSTED_AUTHSERV": tt.value}))
 		if (err == nil) != tt.ok || cfg.TrustedAuthserv != tt.want {

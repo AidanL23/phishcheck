@@ -16,7 +16,7 @@ A sender can add a header claiming that SPF, DKIM and DMARC passed. I only belie
 
 The text report's `auth` line shows these results with a note on whether they were believed. It follows the rules: a failure in a lower trusted header shows, a pass there doesn't.
 
-A missing or mistyped server name used to trust nothing without a word. Now the worker warns when none is set, a value that can't be a name stops it at startup, and the report suggests the name in the topmost header. It is only a suggestion, because the sender may have written that header. For an attached email there is none, because its header names the server of whoever forwarded it.
+A missing or mistyped server name used to trust nothing without a word. Now the worker warns when none is set, a value that can't be a name stops it at startup, and the report suggests the name in the topmost header. It is only a suggestion, because the sender may have written that header. For the same reason, once a server is set the report never suggests another: switching to a name the sender chose would make a forged pass count. It shows the setting instead, so a typo stands out. For an attached email there is none, because its header names the server of whoever forwarded it.
 
 A trusted DMARC pass removes or lowers some findings, so it has a stricter rule than a failure: it counts only from the topmost trusted header. The receiving server adds its header above the ones the message came with, so a lower one may be the sender's. A failure counts from any trusted header, because forging one only hurts the sender. The cost is that a server that writes its DMARC result in a lower header gets no benefit from a pass.
 

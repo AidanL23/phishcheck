@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -79,13 +80,15 @@ func str(getenv func(string) string, key, def string) string {
 	return def
 }
 
+var serverName = regexp.MustCompile(`^[\p{L}\p{M}\p{N}._-]+$`)
+
 // authserv reads a server name copied from an Authentication-Results header.
-// The ";" after it is dropped. A value that could never match a header's name
+// The ";" after it is dropped. A value that isn't one name, such as a list,
 // is an error, not a setting that silently trusts nothing.
 func authserv(getenv func(string) string, key string, errs *[]error) string {
 	v := strings.Trim(getenv(key), "; \t\r\n")
-	if strings.ContainsAny(v, "=; \t\r\n") {
-		*errs = append(*errs, fmt.Errorf("%s=%q: want only the server's name, like mx.google.com", key, v))
+	if v != "" && !serverName.MatchString(v) {
+		*errs = append(*errs, fmt.Errorf("%s=%q: want one server's name and nothing else, like mx.google.com", key, v))
 		return ""
 	}
 	return v

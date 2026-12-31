@@ -11,12 +11,15 @@ import (
 
 // summarize gives the facts an analyst reads first, about the email the score
 // is from.
-func summarize(m *email.Message, attached bool) *pb.EmailSummary {
+func summarize(m *email.Message, attached bool, trustedServer string) *pb.EmailSummary {
 	s := &pb.EmailSummary{
 		Subject:  email.Clip(m.Subject, maxFieldBytes),
 		Date:     email.Clip(m.Date, maxFieldBytes),
 		Auth:     summarizeAuth(m),
 		Attached: attached,
+	}
+	if s.Auth != nil {
+		s.Auth.TrustedServer = email.Clip(trustedServer, maxFieldBytes)
 	}
 	if m.From != nil {
 		s.FromName = email.Clip(m.From.Name, maxFieldBytes)
