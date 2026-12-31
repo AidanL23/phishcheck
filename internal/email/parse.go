@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jhillyerd/enmime/v2"
+	"github.com/jhillyerd/enmime/v2/mediatype"
 )
 
 // parser is shared by all workers; ReadEnvelope never mutates it.
@@ -16,7 +17,19 @@ var parser = enmime.NewParser(
 	enmime.DisableTextConversion(true),
 	// Real mail has a few parts; thousands is a resource-exhaustion attempt.
 	enmime.MaxMIMEParts(500),
+	enmime.SetCustomParseMediaType(parseMediaType),
 )
+
+// parseMediaType is enmime's own, except that only a multipart has a boundary:
+// enmime looks for parts in anything with one, and drops an attachment's
+// content. A type with no slash, such as a cut "multipart", keeps it.
+func parseMediaType(ctype string) (string, map[string]string, []string, error) {
+	mtype, params, invalid, err := mediatype.Parse(ctype)
+	if strings.Contains(mtype, "/") && !strings.HasPrefix(mtype, "multipart/") {
+		delete(params, "boundary")
+	}
+	return mtype, params, invalid, err
+}
 
 // Options carries the config values Parse needs. The caller fills it from config,
 // so the email package never imports internal/config.
@@ -24,12 +37,25 @@ type Options struct {
 	TrustedAuthserv string // PHISHCHECK_TRUSTED_AUTHSERV; "" trusts no A-R header
 }
 
-// Parse turns raw .eml bytes into a Message. It errors only if the MIME
-// structure is unreadable; smaller problems go into ParseErrors.
+// Parse turns raw .eml bytes into a Message. It errors only if raw is not an
+// email or its MIME structure is unreadable; smaller problems go into ParseErrors.
 func Parse(raw []byte, opts Options) (*Message, error) {
+	return parse(raw, opts, false)
+}
+
+// parse is Parse; nested is true for an attached email, in which no login
+// result proves a pass and attached emails are not read.
+func parse(raw []byte, opts Options, nested bool) (*Message, error) {
 	// Hash before parsing so even a failed parse can be traced to its file.
 	sum := sha256.Sum256(raw)
 	m := &Message{RawSHA256: hex.EncodeToString(sum[:])}
+
+	// A blank line would end the headers before the first one, and a byte
+	// order mark would hide it.
+	raw = bytes.TrimLeft(raw, "\ufeff \t\r\n")
+	if err := checkFormat(raw); err != nil {
+		return nil, err
+	}
 
 	env, err := parser.ReadEnvelope(bytes.NewReader(raw))
 	if err != nil {
@@ -67,6 +93,7 @@ func Parse(raw []byte, opts Options) (*Message, error) {
 		// Same for A-R. Header order is kept for the report; trust is by authserv-id only.
 		for _, v := range env.Root.Header.Values("Authentication-Results") {
 			ar := ParseAuthResults(v, opts.TrustedAuthserv)
+			ar.PassUnproven = ar.PassUnproven || nested
 			if ar.AuthservID == "" {
 				m.addParseError("Authentication-Results: missing authserv-id: %s", clip(ar.Raw))
 			}
@@ -75,6 +102,7 @@ func Parse(raw []byte, opts Options) (*Message, error) {
 	}
 
 	parseAttachments(m, env)
+	parseAttached(m, env, opts, nested)
 	// Before the UTF-8 pass: link hrefs and text come straight from the HTML.
 	parseLinks(m)
 

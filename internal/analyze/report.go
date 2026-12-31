@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -18,7 +19,9 @@ import (
 // Caps for strings taken from the email. Without them, a few huge Received
 // headers or filenames push the report past gRPC's 4 MB limit.
 // Worst case on top of findings and URLs: 100 hops x ~2 KB, plus 500
-// attachments (the MIME part limit) x ~0.6 KB, about 0.6 MB.
+// attachments (the MIME part limit) x ~0.6 KB, about 0.6 MB. An attached email
+// adds its own 500 attachments and the other email's findings with evidence
+// cut to maxFieldBytes, about 0.5 MB more; the URLs share one limit.
 const (
 	maxHopRawBytes = 1024
 	maxFieldBytes  = 255
@@ -48,25 +51,102 @@ func Run(ctx context.Context, raw []byte, deps Deps) (*pb.Report, error) {
 		return nil, errors.New(email.Clip(msg, maxErrorBytes))
 	}
 
-	// Offline rules first, then DNS.
-	rs := slices.Concat(rules.All(), rules.DNS(deps.Resolver, deps.DNSTimeout))
-	fs, err := Findings(ctx, m, rs) // deduped and capped
+	sha := m.RawSHA256 // of the file submitted, whichever email the report is about
+	if m.Attached != nil {
+		deps.DNSTimeout /= 2 // twice the lookups in the same job timeout
+	}
+	fs, res, err := score(ctx, m, deps)
 	if err != nil {
 		return nil, err
 	}
-	// Score before sorting: Points[i] belongs to fs[i].
-	res := rules.Score(fs)
+	urls := m.URLs() // already unique and clipped
+	attachments := m.Attachments
+	if in := m.Attached; in != nil {
+		inFs, inRes, err := score(ctx, in, deps)
+		if err != nil {
+			return nil, err
+		}
+		// The higher score wins, so attaching a harmless email to a phishing
+		// one hides nothing. On a tie the attached one is the likelier sample.
+		about, other := "outer", "attached"
+		note := fmt.Sprintf("attached email %d, outer email %d; about the ", inRes.Total, res.Total)
+		otherFs, otherURLs, otherAttachments := inFs, in.URLs(), in.Attachments
+		if inRes.Total >= res.Total {
+			about, other = other, about
+			otherFs, otherURLs, otherAttachments = fs, urls, attachments
+			m, fs, res, urls, attachments = in, inFs, inRes, in.URLs(), in.Attachments
+		}
+		fs = append(fs, attachedNote(note+about+" one", m.From))
+		// The other email's evidence stays in the report, or a decoy that
+		// scores higher would hide the real link (review of PR #90).
+		fs = append(fs, otherFindings(other, otherFs)...)
+		res.Points = append(res.Points, make([]int32, len(fs)-len(res.Points))...)
+		urls = mergeURLs(urls, otherURLs)
+		attachments = slices.Concat(attachments, otherAttachments)
+	}
 
 	return &pb.Report{
 		Verdict:       res.Verdict,
 		Score:         res.Total,
 		Findings:      reportFindings(fs, res.Points),
-		Urls:          m.URLs(), // already unique and clipped
-		Attachments:   reportAttachments(m.Attachments),
+		Urls:          urls,
+		Attachments:   reportAttachments(attachments),
 		ReceivedChain: reportHops(m.Received),
-		Sha256:        m.RawSHA256,
+		Sha256:        sha,
 		AnalyzedAt:    timestamppb.Now(),
 	}, nil
+}
+
+// score runs every rule on one email: offline rules first, then DNS.
+// Points[i] of the result belongs to finding i, so score before sorting.
+func score(ctx context.Context, m *email.Message, deps Deps) ([]rules.Finding, rules.Result, error) {
+	rs := slices.Concat(rules.All(), rules.DNS(deps.Resolver, deps.DNSTimeout))
+	fs, err := Findings(ctx, m, rs) // deduped and capped
+	if err != nil {
+		return nil, rules.Result{}, err
+	}
+	return fs, rules.Score(fs), nil
+}
+
+// AttachedRuleID marks the note saying which of two emails the report is
+// about. Run makes it, not a rule, because it needs both scores.
+const AttachedRuleID = "ATTACHED_EMAIL"
+
+func attachedNote(evidence string, from *email.Address) rules.Finding {
+	sender := "an unreadable sender"
+	if from != nil && from.Address != "" {
+		sender = email.Clip(from.Address, maxFieldBytes)
+	}
+	return rules.Finding{
+		RuleID:   AttachedRuleID,
+		Severity: pb.Severity_SEVERITY_INFO,
+		Description: "Another email is attached to the submitted one. Both were analyzed, and the score is that of the higher one. " +
+			"In the attached email, a failed SPF, DKIM or DMARC check counts, but a DMARC pass excuses nothing",
+		Evidence: evidence + ", from " + sender,
+	}
+}
+
+// otherFindings returns the findings of the email the score isn't from, with
+// the evidence marked, also those the rule cap left at 0 points. The caller gives these 0 points: the score is one
+// email's. Notes are left out, except those that say something is missing.
+func otherFindings(which string, fs []rules.Finding) []rules.Finding {
+	var out []rules.Finding
+	for _, f := range fs {
+		if f.Severity != pb.Severity_SEVERITY_INFO || f.RuleID == "ATTACHED_EMAIL_SKIPPED" || f.RuleID == TruncatedRuleID {
+			f.Evidence = which + " email: " + email.Clip(f.Evidence, maxFieldBytes)
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// mergeURLs joins both emails' URLs under the limit for one. Each is sure of
+// half, so padding one can't push out the other's.
+func mergeURLs(a, b []string) []string {
+	const half = email.MaxLinks / 2
+	b = slices.DeleteFunc(b, func(u string) bool { return slices.Contains(a, u) })
+	a = a[:min(len(a), max(half, email.MaxLinks-len(b)))]
+	return slices.Concat(a, b[:min(len(b), email.MaxLinks-len(a))])
 }
 
 // reportFindings converts to proto and sorts by severity (HIGH first), then

@@ -587,28 +587,52 @@ type dirResult struct {
 	err    error      // upload or wait error
 }
 
-// emlFiles lists the .eml files directly inside dir, sorted by name.
+// emlFiles lists the .eml files directly inside dir, sorted by name, and the
+// names of everything else there.
 // It uses os.ReadDir instead of filepath.Glob for two reasons: Glob treats
 // [ ] * ? in the directory name as pattern syntax, and it ignores I/O
 // errors, so a missing directory looks the same as "no files".
-func emlFiles(dir string) ([]string, error) {
+func emlFiles(dir string) (files, skipped []string, err error) {
 	entries, err := os.ReadDir(dir) // already sorted by filename
 	if err != nil {
-		return nil, err // "no such file or directory" / "not a directory"
+		return nil, nil, err // "no such file or directory" / "not a directory"
 	}
-	var files []string
 	for _, e := range entries {
 		// Regular files only: skips subfolders, symlinks and sockets. It's not
 		// recursive on purpose: samples/ holds synthetic/ and real/, and you
 		// pick which one to run.
 		if e.Type().IsRegular() && strings.EqualFold(filepath.Ext(e.Name()), ".eml") {
 			files = append(files, filepath.Join(dir, e.Name()))
+		} else {
+			skipped = append(skipped, e.Name())
 		}
 	}
 	if len(files) == 0 {
-		return nil, fmt.Errorf("no .eml files in %s", dir)
+		return nil, skipped, fmt.Errorf("no .eml files in %s", dir)
 	}
-	return files, nil
+	return files, skipped, nil
+}
+
+// printSkipped names what submit-dir left out, .msg files first: those are
+// emails the user probably expects a verdict on. The rest is cut at 10 names.
+func printSkipped(w io.Writer, skipped []string) {
+	isMsg := func(name string) bool { return strings.EqualFold(filepath.Ext(name), ".msg") }
+	var other []string
+	for _, name := range skipped {
+		if isMsg(name) {
+			fmt.Fprintf(w, "skipped %s: an Outlook .msg file, save the email as .eml instead\n", clean(name, 80))
+		} else {
+			other = append(other, clean(name, 80))
+		}
+	}
+	if len(other) == 0 {
+		return
+	}
+	more := ""
+	if n := len(other) - 10; n > 0 {
+		other, more = other[:10], fmt.Sprintf(" and %d more", n)
+	}
+	fmt.Fprintf(w, "skipped, not .eml files: %s%s\n", strings.Join(other, ", "), more)
 }
 
 func runSubmitDir(ctx context.Context, args []string) error {
@@ -620,7 +644,8 @@ func runSubmitDir(ctx context.Context, args []string) error {
 	if len(pos) != 1 {
 		return errors.New("usage: phishcheck submit-dir <dir> [--wait]")
 	}
-	files, err := emlFiles(pos[0])
+	files, skipped, err := emlFiles(pos[0])
+	printSkipped(os.Stderr, skipped) // also when nothing is left to submit
 	if err != nil {
 		return err // fails before any RPC
 	}

@@ -1,0 +1,38 @@
+X-PhishCheck-Note: a colleague reports lookalike.eml by forwarding it as an
+ attachment. The report must be about the attached email.
+Received: from mail.example.com (mail.example.com [203.0.113.5])
+ by mx.example.com with ESMTPS id 7C2E1B90; Tue, 01 Dec 2026 10:05:00 -0500
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=example.com; dmarc=pass header.from=example.com
+From: "Sam Rivera" <sam.rivera@example.com>
+To: security@example.com
+Subject: Is this one real?
+Date: Tue, 01 Dec 2026 10:05:00 -0500
+Message-ID: <20261201100500.7C2E1B90@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="fwd-1"
+
+--fwd-1
+Content-Type: text/plain; charset=utf-8
+
+This looked odd, so I didn't click anything. Can you check it?
+
+--fwd-1
+Content-Type: message/rfc822; name="You sent a payment.eml"
+Content-Disposition: attachment; filename="You sent a payment.eml"
+
+Received: from mail.payment-alerts.example.org (mail.payment-alerts.example.org [203.0.113.34])
+ by mx.example.com with ESMTPS id 3A1F0C04; Tue, 01 Dec 2026 09:30:00 -0500
+Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=payment-alerts.example.org; dkim=pass header.d=payment-alerts.example.org; dmarc=pass header.from=payment-alerts.example.org
+From: "Payment Alerts" <alerts@payment-alerts.example.org>
+To: sam.rivera@example.com
+Subject: You sent a payment
+Date: Tue, 01 Dec 2026 09:30:00 -0500
+Message-ID: <20261201093000.3A1F0C04@payment-alerts.example.org>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+You sent a payment of $489.00. To dispute it, sign in:
+
+https://paypa1.com/disputes
+
+--fwd-1--

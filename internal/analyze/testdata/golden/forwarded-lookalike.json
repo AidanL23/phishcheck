@@ -1,0 +1,54 @@
+{
+  "job_id": "",
+  "verdict": "VERDICT_SUSPICIOUS",
+  "score": 30,
+  "findings": [
+    {
+      "rule_id": "URL_LOOKALIKE_DOMAIN",
+      "severity": "SEVERITY_HIGH",
+      "description": "Link domain is one character away from a well-known brand's domain",
+      "evidence": "paypa1.com ~ paypal.com",
+      "points": 25
+    },
+    {
+      "rule_id": "SENDER_DOMAIN_UNRELATED",
+      "severity": "SEVERITY_LOW",
+      "description": "The sender's domain has nothing to do with the mail: not the sender's name, the subject, the text or any link",
+      "evidence": "\"example.org\" is not mentioned; From: \"Payment Alerts\" <alerts@payment-alerts.example.org>",
+      "points": 5
+    },
+    {
+      "rule_id": "ATTACHED_EMAIL",
+      "severity": "SEVERITY_INFO",
+      "description": "Another email is attached to the submitted one. Both were analyzed, and the score is that of the higher one. In the attached email, a failed SPF, DKIM or DMARC check counts, but a DMARC pass excuses nothing",
+      "evidence": "attached email 30, outer email 0; about the attached one, from alerts@payment-alerts.example.org",
+      "points": 0
+    }
+  ],
+  "urls": [
+    "https://paypa1.com/disputes"
+  ],
+  "attachments": [
+    {
+      "filename": "You sent a payment.eml",
+      "content_type": "message/rfc822",
+      "sha256": "6adde5d4a0adc5b2ededbd841ae17c4b5a113674c4ab6bdc5318b98b58cbb801",
+      "size_bytes": "720"
+    }
+  ],
+  "received_chain": [
+    {
+      "index": 0,
+      "from": "mail.payment-alerts.example.org",
+      "by": "mx.example.com",
+      "with": "ESMTPS",
+      "ip": "203.0.113.34",
+      "date": "Tue, 01 Dec 2026 09:30:00 -0500",
+      "raw": "from mail.payment-alerts.example.org (mail.payment-alerts.example.org [203.0.113.34]) by mx.example.com with ESMTPS id 3A1F0C04; Tue, 01 Dec 2026 09:30:00 -0500"
+    }
+  ],
+  "filename": "",
+  "sha256": "c4a32b0fa9ffc55271dee629db3774950fe9bbf9b7ab0b07ac380f1e431434ee",
+  "worker_id": "",
+  "analyzed_at": null
+}

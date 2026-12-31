@@ -9,7 +9,7 @@ PhishCheck automates the first five minutes of a phishing ticket in a security o
 - **a score**, where every point traces to a finding
 - **a verdict**: clean, suspicious or likely phishing
 
-It never fetches a link or opens an attachment. It is a triage aid, not a mail filter: on emails held back while its newest rules were built, it flagged 88% of 3,868 from a phishing collection, but also 19 of 81 legitimate ones (see [Results](#results)).
+It never fetches a link or opens an attached file. It is a triage aid, not a mail filter: on emails held back while its newest rules were built, it flagged 88% of 3,868 from a phishing collection, but also 19 of 81 legitimate ones (see [Results](#results)).
 
 It's written in Go: a command-line client, a gRPC API, and workers fed by a Redis queue. The current release is [v0.3.0](https://github.com/AidanL23/phishcheck/releases/tag/v0.3.0).
 
@@ -62,6 +62,13 @@ The client has three commands. `make build` puts it at `bin/phishcheck`, or use 
 | `phishcheck submit-dir <dir> --wait` | Analyzes a folder and prints a table of verdicts |
 | `phishcheck report <job-id> --json` | Prints a stored report again, here as JSON |
 
+**Getting an `.eml` file:**
+- **Gmail:** open the message, then ⋮ > "Download message".
+- **Outlook on the web and new Outlook:** open the message, then ⋯ > save or download it as EML.
+- **An Outlook that saves only `.msg`:** `.msg` files can't be read. Attach the message to a new email to yourself, then save that email as `.eml` in Outlook on the web.
+
+**Forwarded as an attachment** works too: when the `.eml` holds one attached email, both are analyzed and the higher score counts. An `ATTACHED_EMAIL` note says which one that is. What was found in the other is listed too, marked and worth 0 points.
+
 <!-- Update these scores if weights or trust settings change -->
 **What to expect from the samples:** most sender domains are made up, so `SENDER_DOMAIN_NXDOMAIN` is common. Three attack samples come out `CLEAN`:
 - `auth-fail.eml` scores 0 because no mail server is trusted. Trusting `mx.example.com` makes it 45.
@@ -84,7 +91,7 @@ Settings are environment variables. The defaults work for a local run.
 | Variable | Default | Meaning |
 |---|---|---|
 | `PHISHCHECK_TRUSTED_AUTHSERV` | none | The mail server whose SPF, DKIM and DMARC results to believe (see below) |
-| `PHISHCHECK_DNS_TIMEOUT` | `3s` | Limit for each DNS lookup. Must be below 5s, because an email can need 10 and a job gets 50 s |
+| `PHISHCHECK_DNS_TIMEOUT` | `3s` | Limit for each DNS lookup. Must be below 5s, because an email can need 10 and a job gets 50 s. Halved when another email is attached |
 | `PHISHCHECK_MAX_EMAIL_BYTES` | 25 MB | Largest email accepted, in bytes |
 | `PHISHCHECK_TTL` | `168h` | How long emails and reports are kept |
 | `PHISHCHECK_GRPC_ADDR` | `:50051` | Address the API listens on |
@@ -198,7 +205,7 @@ The subject and text are read in English, German, Portuguese and French, past hi
 
 ### Attachments
 
-Only the file name and first bytes are read.
+Only the file name and first bytes are read, except for an attached email, which is analyzed like the one around it.
 
 | Rule | Severity | Fires when |
 |---|---|---|
@@ -211,6 +218,8 @@ Only the file name and first bytes are read.
 | ID | Severity | Means |
 |---|---|---|
 | `PARSE_ERROR` | Info | Part of the email didn't parse cleanly or was cut, so rules may have missed something |
+| `ATTACHED_EMAIL` | Info | Another email is attached. Gives both scores, and says which of the two counts. Findings from the other one start with `outer email:` or `attached email:` and have 0 points |
+| `ATTACHED_EMAIL_SKIPPED` | Info | An attached email was not analyzed: there were several, it was inside another attached one, it is an Outlook `.msg`, or it couldn't be read |
 | `FINDINGS_TRUNCATED` | Info | One rule had more than 20 findings, and the rest were left out |
 
 **The 42 listed brands:** PayPal, Microsoft, Apple, Amazon, Google, Netflix, DocuSign, DHL, FedEx, UPS, Chase, Bank of America, Wells Fargo, LinkedIn, Dropbox, Crypto.com, Correios, Bradesco, Ledger, Trust Wallet, MetaMask, Mercado Pago, Detran, Receita Federal, Coinbase, Binance, OpenSea, Trezor, Ripple, Nubank, Banco do Brasil, Itaú, Lidl, ADAC, AOK, McAfee, Costco, Walmart, Home Depot, Harbor Freight, Temu and AARP. "Ledger", "Ripple" and "McAfee" are also ordinary words or names, so on their own they count only when the mail is about the brand.
@@ -275,6 +284,7 @@ The ones most likely to matter. [Known limitations in detail](docs/known-limitat
 **Phishing it misses**
 - Wording adds only 5 or 10 points, so a text-only scam such as invoice fraud can still score `CLEAN`.
 - Brands outside the list of 42 are not recognized.
+- Several emails attached to one, or an email inside an attached one, are not analyzed. The report says so in an Info note, but the verdict can still be `CLEAN`.
 - An attacker whose own domain passes DMARC can show an unlisted brand, such as Spotify, in a link's text and get 5 points instead of 25.
 
 **Legitimate mail it flags**

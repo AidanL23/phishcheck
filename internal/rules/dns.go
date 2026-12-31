@@ -26,7 +26,8 @@ const maxDNSDomains = 3
 // MaxDNSLookups is the most queries one email can cause: MX, TXT and an
 // address lookup for each domain, plus the registered domain's MX when From
 // is a subdomain. The worker checks that this many lookups at the configured
-// timeout fit inside the job timeout.
+// timeout fit inside the job timeout. With an attached email there are two to
+// check, and analyze.Run halves the timeout of each lookup.
 const MaxDNSLookups = maxDNSDomains*3 + 1
 
 // DNS returns the rules that need the network. They are kept out of All() so
@@ -149,7 +150,8 @@ func (r senderDomain) checkDomain(ctx context.Context, s sender, dmarcPass bool)
 // Received field tells them apart (review of PR #53). A server that writes
 // DMARC in a lower header of its own (OpenDMARC under OpenDKIM) gets no pass:
 // its findings stay, as on main. A lower fail still counts: forging one only
-// hurts the sender. An encoded pass is no proof (see email.ParseAuthResults).
+// hurts the sender. A pass in an encoded header or an attached email is
+// no proof (see email.AuthResult.PassUnproven).
 func trustedDMARCPass(m *email.Message) bool {
 	if m.From == nil || m.From.RegisteredDomain == "" {
 		return false
@@ -159,7 +161,7 @@ func trustedDMARCPass(m *email.Message) bool {
 		if !ar.Trusted {
 			continue
 		}
-		if top && (ar.DMARC != "pass" || ar.Encoded) {
+		if top && (ar.DMARC != "pass" || ar.PassUnproven) {
 			return false
 		}
 		top = false

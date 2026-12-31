@@ -59,7 +59,21 @@ Simulated mail (written by AI, not real) showed that a small club often has both
 
 On the last 61 simulated honest emails, sealed until the rules were final, 3 are flagged, against none in v0.2.2. All 3 have `AUTH_SENDER_UNVERIFIED` and a Reply-To on another domain.
 
-## 8. What would I build next, and in what order?
+## 8. What happens to an email attached to another one?
+Staff often report phishing by forwarding it as an attachment. Up to v0.3.0 only the outer email was read, so such a sample scored 0, `CLEAN`. Now both are analyzed, and the verdict is that of the one with the higher score. On a tie that is the attached one.
+
+- **Why not always the attached one?** Then attaching any harmless email to a phishing one would hide it.
+- **Why does the report list the other one's findings too?** A phisher could attach a decoy that scores higher, and the real link would be missing from the report. They are marked and worth 0 points. Each email is sure of half the 1000 links a report can hold, so padding one can't push out the other's.
+- **Why not add the scores?** Two harmless emails with a weak finding each would become suspicious together.
+- **In its login results, a failure counts, but a DMARC pass excuses nothing.** They sit in the body of the outer email, so whoever sent that could have written them, even in my own server's name. A forged DMARC pass would lower the score, while a forged failure can't. An SPF or DKIM pass still keeps `AUTH_SENDER_UNVERIFIED` quiet, as leaving the header out would. The cost: an honest forwarded email loses what a DMARC pass excuses, and someone could edit a copy to make an honest email look bad.
+- **Only a single one, one level deep.** That keeps the work at most double. The DNS timeout is halved, so the lookups still fit the job's 50 s. Anything skipped gets an Info note.
+- **It is parsed as text, never opened or run**, like the outer email, with the same limit of 500 parts.
+
+I could test this only on made-up emails: none of the 9,160 real ones I tune on holds an attached email. Their results are all unchanged.
+
+A file that isn't an email, such as a saved web page or an Outlook `.msg`, now fails with a clear message. The parser reads almost anything as an email with no headers, and 0, `CLEAN` is the wrong answer for a file nobody analyzed.
+
+## 9. What would I build next, and in what order?
 First I worked through the GitHub issues, because new features don't help if the verdicts can't be trusted. I fixed detection gaps such as unusual IP addresses, wrapped links and disguised names, then the queue losing jobs. Last, I collected legitimate mail, measured the false positives and fixed the main causes I could see.
 
 The Docker setup can now be given a trusted server too, so it flags less honest mail. It still trusts none by default, because only the user knows which server received their mail.

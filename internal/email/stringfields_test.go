@@ -14,6 +14,9 @@ func fillAll(v reflect.Value, n *int) {
 		v.SetString(fmt.Sprintf("f%d", *n))
 		*n++
 	case reflect.Ptr:
+		if v.Type() == reflect.TypeFor[*Message]() {
+			return // Attached: cleaned by its own Parse, and it would recurse forever
+		}
 		if v.IsNil() {
 			v.Set(reflect.New(v.Type().Elem()))
 		}

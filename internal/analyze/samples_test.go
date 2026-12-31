@@ -112,6 +112,9 @@ func TestRulesOnSamples(t *testing.T) {
 		{"html-attachment", "attachment-html.eml", "", trusted, []string{"ATTACHMENT_RISKY_TYPE"}},
 		{"macro-attachment", "attachment-macro.eml", "", trusted, []string{"ATTACHMENT_RISKY_TYPE"}},
 
+		// Only the outer email: Run, not Findings, goes on to the attached one (#75).
+		{"forwarded", "forwarded-lookalike.eml", "", trusted, nil},
+
 		// Rules none of the seven samples trigger.
 		{"credentials-in-url", "", htmlMail + `<a href="http://user@example.net/">Read more</a>`, trusted,
 			[]string{"URL_CREDENTIALS_IN_URL", "AUTH_RESULTS_MISSING"}},

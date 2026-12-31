@@ -42,5 +42,6 @@ func All() []Rule {
 		attachmentContentMismatch{},
 		// Parser problems, so the analyst knows what the rules above couldn't see.
 		parseError{},
+		attachedEmailSkipped{},
 	}
 }

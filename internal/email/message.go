@@ -19,6 +19,9 @@ type Message struct {
 	ParseErrors []string      // non-fatal problems, surfaced as INFO findings
 	RawSHA256   string        // hex SHA-256 of the exact bytes submitted
 
+	Attached        *Message // the one email attached to this one, in which a DMARC pass proves nothing; nil if there is none or it wasn't read
+	AttachedSkipped string   // why attached emails weren't read; "" if none was skipped
+
 	unwrapped map[string]unwrapped // Unwrap's answers, by href
 }
 
@@ -95,10 +98,11 @@ const (
 // stringFields returns a pointer to every string in m, including nested
 // structs and slice elements. Parse runs strings.ToValidUTF8 over all of them,
 // so this list is the single place that guarantees valid UTF-8 for the report.
+// Attached is not covered: its own Parse has cleaned it.
 // TestStringFieldsCoversEveryString fails if a string field is added to
 // Message (or a nested struct) without being listed here.
 func (m *Message) stringFields() []*string {
-	ps := []*string{&m.Subject, &m.RawSHA256}
+	ps := []*string{&m.Subject, &m.RawSHA256, &m.AttachedSkipped}
 	if m.From != nil {
 		ps = append(ps, m.From.stringFields()...)
 	}
