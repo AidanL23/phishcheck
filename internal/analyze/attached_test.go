@@ -79,6 +79,33 @@ func TestForwardedSampleGetsItsOwnFindings(t *testing.T) {
 	}
 }
 
+// In an attached email, a failure from the trusted server counts and a pass
+// doesn't: forging a failure gains a sender nothing.
+func TestAttachedLoginResults(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(samplesDir, "auth-fail.eml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := run(t, forward(colleague, string(raw))); r.GetScore() != 45 {
+		t.Errorf("auth-fail.eml forwarded scores %d, want 45 as on its own: %q", r.GetScore(), scored(r))
+	}
+	other := strings.ReplaceAll(string(raw), "Authentication-Results: mx.example.com", "Authentication-Results: mx.evil.example")
+	if r := run(t, forward(colleague, other)); r.GetScore() != 0 {
+		t.Errorf("another server's failures score %d, want 0: %q", r.GetScore(), scored(r))
+	}
+
+	// With a proven sender, this link to its own site is only Low.
+	const link = "Authentication-Results: mx.example.com; dmarc=pass header.from=example.org\n" +
+		"From: Example News <news@example.org>\nTo: user@example.com\nSubject: x\nContent-Type: text/html\n\n" +
+		`<a href="https://example.org/a">www.example.net</a>`
+	if r := run(t, link); r.GetScore() != 5 {
+		t.Fatalf("alone: %d %q, want 5", r.GetScore(), scored(r))
+	}
+	if r := run(t, forward(colleague, link)); r.GetScore() != 25 {
+		t.Errorf("a pass in the attached email was believed: %d %q, want 25", r.GetScore(), scored(r))
+	}
+}
+
 // Attaching a harmless email must not hide a phishing one around it.
 func TestHarmlessAttachedEmailHidesNothing(t *testing.T) {
 	outer := "From: Bonus <bonus@win4892.onmicrosoft.com>\nTo: soc@example.com\nSubject: x\n"

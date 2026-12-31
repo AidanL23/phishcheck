@@ -83,9 +83,9 @@ func checkSkipped(t *testing.T, got, want string) {
 	}
 }
 
-// The sender chose the attached email's headers, so its dmarc=pass is no
-// proof, even in the name of the trusted server.
-func TestParseAttachedEmailTrustsNothing(t *testing.T) {
+// The sender may have written the attached email's headers, so its dmarc=pass
+// is no proof, even in the name of the trusted server.
+func TestParseAttachedEmailProvesNoPass(t *testing.T) {
 	m, err := Parse([]byte(wrap("b", rfc822(innerMail))), Options{TrustedAuthserv: "mx.example.com"})
 	if err != nil {
 		t.Fatal(err)
@@ -94,8 +94,8 @@ func TestParseAttachedEmailTrustsNothing(t *testing.T) {
 	if in == nil || in.Subject != "inner" || in.From.Address != "a@evil.example.net" || len(in.Links) != 1 {
 		t.Fatalf("Attached = %+v", in)
 	}
-	if len(in.AuthResults) != 1 || in.AuthResults[0].Trusted {
-		t.Errorf("AuthResults = %+v, want one, untrusted", in.AuthResults)
+	if len(in.AuthResults) != 1 || !in.AuthResults[0].Trusted || !in.AuthResults[0].PassUnproven {
+		t.Errorf("AuthResults = %+v, want one from the trusted server, its pass unproven", in.AuthResults)
 	}
 }
 

@@ -19,7 +19,7 @@ type Message struct {
 	ParseErrors []string      // non-fatal problems, surfaced as INFO findings
 	RawSHA256   string        // hex SHA-256 of the exact bytes submitted
 
-	Attached        *Message // the one email attached to this one, with nothing in it trusted; nil if there is none or it wasn't read
+	Attached        *Message // the one email attached to this one, in which no login result proves a pass; nil if there is none or it wasn't read
 	AttachedSkipped string   // why attached emails weren't read; "" if none was skipped
 
 	unwrapped map[string]unwrapped // Unwrap's answers, by href

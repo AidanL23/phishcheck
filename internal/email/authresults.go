@@ -19,13 +19,13 @@ type AuthResult struct {
 	SPFPassed    []string // domains SPF passed for (smtp.mailfrom), lowercased; "" is one the header doesn't name
 	DKIMPassed   []string // domains with a DKIM signature that passed (header.d or header.i), lowercased; "" as in SPFPassed
 	Unchecked    []string // domains whose SPF or DKIM check gave temperror, lowercased; "" as in SPFPassed
-	Encoded      bool     // the whole header was encoded-words, so a pass in it is no proof (see ParseAuthResults)
+	PassUnproven bool     // a pass here is no proof: the header was encoded (see ParseAuthResults), or is in an attached email (see parseAttached)
 	Trusted      bool
 	Raw          string // the value, decoded if it was encoded; used as evidence
 }
 
 // stringFields lists every string in a, for Message.stringFields.
-// The bools (DMARCNotPass, DMARCFailed, Encoded and Trusted) hold no text, so they are not listed.
+// The bools (DMARCNotPass, DMARCFailed, PassUnproven and Trusted) hold no text, so they are not listed.
 func (a *AuthResult) stringFields() []*string {
 	out := []*string{&a.AuthservID, &a.SPF, &a.DKIM, &a.DMARC, &a.DMARCFrom, &a.Raw}
 	for i := range a.SPFPassed {
@@ -61,7 +61,7 @@ func ParseAuthResults(value, trustedAuthserv string) AuthResult {
 	if encoded {
 		value = decodeName(value)
 	}
-	ar := AuthResult{Raw: strings.TrimSpace(value), Encoded: encoded}
+	ar := AuthResult{Raw: strings.TrimSpace(value), PassUnproven: encoded}
 
 	clauses := splitClauses(value)
 	if len(clauses) == 0 {

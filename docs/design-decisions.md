@@ -64,7 +64,7 @@ Staff often report phishing by forwarding it as an attachment. Up to v0.3.0 only
 
 - **Why not always the attached one?** Then attaching any harmless email to a phishing one would hide it.
 - **Why not add the scores?** Two harmless emails with a weak finding each would become suspicious together.
-- **Its login results are never trusted**, even in the name of my own server. They sit in the body of the outer email, so whoever sent that could have written them. The cost: a forwarded sample gets no `AUTH_*_FAIL` or `AUTH_SENDER_UNVERIFIED` finding, and an honest one loses what a DMARC pass excuses.
+- **In its login results, a failure counts and a pass doesn't.** They sit in the body of the outer email, so whoever sent that could have written them, even in my own server's name. A forged pass would lower the score, while a forged failure gains a phisher nothing. The cost: an honest forwarded email loses what a DMARC pass excuses, and someone could edit a copy to make an honest email look bad.
 - **Only a single one, one level deep.** That keeps the work at most double. The DNS timeout is halved, so the lookups still fit the job's 50 s. Anything skipped gets an Info note.
 - **It is parsed as text, never opened or run**, like the outer email, with the same limit of 500 parts.
 

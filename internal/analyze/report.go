@@ -111,7 +111,7 @@ func attachedNote(about string, from *email.Address, attached, outer int32) rule
 		RuleID:   AttachedRuleID,
 		Severity: pb.Severity_SEVERITY_INFO,
 		Description: "Another email is attached to the submitted one. Both were analyzed, and the report is about the one " +
-			"with the higher score. The attached email's own SPF, DKIM and DMARC results are never trusted",
+			"with the higher score. In the attached email, an SPF, DKIM or DMARC failure counts, but a pass proves nothing",
 		Evidence: fmt.Sprintf("attached email %d, outer email %d; about the %s one, from %s", attached, outer, about, sender),
 	}
 }

@@ -8,7 +8,7 @@ Changes to scores or verdicts are always listed.
 
 ### Added
 
-- A phishing email forwarded as an attachment is analyzed. When an email holds one attached email, both are scored, and the report is about the one with the higher score. Such mail scored `CLEAN` before, so scores can rise. The attached email's own SPF, DKIM and DMARC results are never trusted. (#75)
+- A phishing email forwarded as an attachment is analyzed. When an email holds one attached email, both are scored, and the report is about the one with the higher score. Such mail scored `CLEAN` before, so scores can rise. In the attached email, an SPF, DKIM or DMARC failure from your trusted server counts, but a pass is never believed. (#75)
 - `ATTACHED_EMAIL` (Info) says which of the two emails the report is about, and `ATTACHED_EMAIL_SKIPPED` (Info) that an attached email was not analyzed. (#75)
 - `submit-dir` names the files it skipped. (#75)
 

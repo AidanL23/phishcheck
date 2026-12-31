@@ -20,15 +20,8 @@
     {
       "rule_id": "ATTACHED_EMAIL",
       "severity": "SEVERITY_INFO",
-      "description": "Another email is attached to the submitted one. Both were analyzed, and the report is about the one with the higher score. The attached email's own SPF, DKIM and DMARC results are never trusted",
+      "description": "Another email is attached to the submitted one. Both were analyzed, and the report is about the one with the higher score. In the attached email, an SPF, DKIM or DMARC failure counts, but a pass proves nothing",
       "evidence": "attached email 30, outer email 0; about the attached one, from alerts@payment-alerts.example.org",
-      "points": 0
-    },
-    {
-      "rule_id": "AUTH_RESULTS_UNTRUSTED",
-      "severity": "SEVERITY_INFO",
-      "description": "Authentication-Results header not from the trusted server; its SPF/DKIM/DMARC claims were ignored",
-      "evidence": "mx.example.com; spf=pass smtp.mailfrom=payment-alerts.example.org; dkim=pass header.d=payment-alerts.example.org; dmarc=pass header.from=payment-alerts.example.org",
       "points": 0
     }
   ],

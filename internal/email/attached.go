@@ -52,9 +52,10 @@ func checkFormat(raw []byte) error {
 
 // parseAttached reads the email attached to m, the way staff report phishing.
 // Only a single one, one level deep, so the work stays at most double;
-// otherwise it records why none was read. Nothing is trusted in it: whoever
-// attached it could have written its Authentication-Results.
-func parseAttached(m *Message, env *enmime.Envelope, nested bool) {
+// otherwise it records why none was read. Whoever attached it could have
+// written its Authentication-Results, so a pass there proves nothing. A
+// failure from the trusted server counts: forging one gains a sender nothing.
+func parseAttached(m *Message, env *enmime.Envelope, opts Options, nested bool) {
 	if env.Root == nil {
 		return
 	}
@@ -66,7 +67,7 @@ func parseAttached(m *Message, env *enmime.Envelope, nested bool) {
 	case len(parts) > 1:
 		m.AttachedSkipped = fmt.Sprintf("%s, and only a single one is analyzed", countEmails(len(parts)))
 	default:
-		in, err := parse(parts[0].Content, Options{}, true)
+		in, err := parse(parts[0].Content, opts, true)
 		if err != nil {
 			m.AttachedSkipped = "1 attached email could not be read: " + Clip(err.Error(), maxAttachedErrorBytes)
 			return

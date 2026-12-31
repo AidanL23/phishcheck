@@ -30,8 +30,8 @@ func Parse(raw []byte, opts Options) (*Message, error) {
 	return parse(raw, opts, false)
 }
 
-// parse is Parse; nested is true for an attached email, whose own attached
-// emails are not read.
+// parse is Parse; nested is true for an attached email, in which no login
+// result proves a pass and attached emails are not read.
 func parse(raw []byte, opts Options, nested bool) (*Message, error) {
 	if err := checkFormat(raw); err != nil {
 		return nil, err
@@ -76,6 +76,7 @@ func parse(raw []byte, opts Options, nested bool) (*Message, error) {
 		// Same for A-R. Header order is kept for the report; trust is by authserv-id only.
 		for _, v := range env.Root.Header.Values("Authentication-Results") {
 			ar := ParseAuthResults(v, opts.TrustedAuthserv)
+			ar.PassUnproven = ar.PassUnproven || nested
 			if ar.AuthservID == "" {
 				m.addParseError("Authentication-Results: missing authserv-id: %s", clip(ar.Raw))
 			}
@@ -84,7 +85,7 @@ func parse(raw []byte, opts Options, nested bool) (*Message, error) {
 	}
 
 	parseAttachments(m, env)
-	parseAttached(m, env, nested)
+	parseAttached(m, env, opts, nested)
 	// Before the UTF-8 pass: link hrefs and text come straight from the HTML.
 	parseLinks(m)
 
