@@ -14,6 +14,8 @@ The entry stays in the consumer group's pending list because it was never acknow
 ## 4. Why not trust every Authentication-Results header?
 A sender can add a header claiming that SPF, DKIM and DMARC passed. I only believe one whose authserv-id matches the configured receiving server. With nothing configured, nothing is trusted. Other headers are shown as information and add no points. The limit: this is only safe if that server strips incoming headers that claim its own ID. Otherwise an attacker can forge a trusted one.
 
+The text report's `auth` line shows these results with a note on whether they were believed. It follows the rules: a failure in a lower trusted header shows, a pass there doesn't.
+
 A trusted DMARC pass removes or lowers some findings, so it has a stricter rule than a failure: it counts only from the topmost trusted header. The receiving server adds its header above the ones the message came with, so a lower one may be the sender's. A failure counts from any trusted header, because forging one only hurts the sender. The cost is that a server that writes its DMARC result in a lower header gets no benefit from a pass.
 
 ## 5. Why never fetch URLs or resolve link hostnames?

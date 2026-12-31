@@ -23,24 +23,38 @@ It's written in Go: a command-line client, a gRPC API, and workers fed by a Redi
 ```console
 $ phishcheck submit samples/synthetic/lookalike.eml --wait
 submitted lookalike.eml: 834 bytes, sha256 b92e389aac58…
-96ea19af-58c1-4a87-81b7-aa27159e8bd4
+d6e690e7-b918-4b73-a941-93157ef51d20
 QUEUED   0.0s
-RUNNING  +1.4ms    (ceb57f08074f-1951)
-DONE     +36.4ms
+RUNNING  +1.6ms    (ab39a6152e9d-cf72)
+DONE     +69.5ms
 verdict   LIKELY_PHISHING (score 60)
+from      Payment Alerts <alerts@payment-alerts.example.org>
+subject   You sent a payment
+date      Tue, 01 Dec 2026 09:30:00 -0500
+auth      spf=pass dkim=pass dmarc=pass (from mx.example.com, not trusted, so ignored)
 file      lookalike.eml
 sha256    b92e389aac5839c9caffb85a50e9b89aebafaab171bbc72e569a68f6629ac821
-job       96ea19af-58c1-4a87-81b7-aa27159e8bd4
-worker    ceb57f08074f-1951 at 2026-12-18 01:37:29
+job       d6e690e7-b918-4b73-a941-93157ef51d20
+worker    ab39a6152e9d-cf72 at 2026-12-31 00:48:29
 
 findings (4)
-  HIGH  SENDER_DOMAIN_NXDOMAIN   +30  From domain "payment-alerts.example.org": no MX, address or TXT records
-  HIGH  URL_LOOKALIKE_DOMAIN     +25  paypa1.com ~ paypal.com
-  LOW   SENDER_DOMAIN_UNRELATED  +5   "example.org" is not mentioned; From: "Payment Alerts" <alerts@payment-alerts.example.org>
-  INFO  AUTH_RESULTS_UNTRUSTED   +0   mx.example.com; spf=pass smtp.mailfrom=payment-alerts.example.org; dkim=pass header.d=payment-alerts…
+  HIGH    +30   SENDER_DOMAIN_NXDOMAIN
+    Sender domain has no MX, address or TXT records, so it may not exist
+    > From domain "payment-alerts.example.org": no MX, address or TXT records
+  HIGH    +25   URL_LOOKALIKE_DOMAIN
+    Link domain is one character away from a well-known brand's domain
+    > paypa1.com ~ paypal.com
+  LOW     +5    SENDER_DOMAIN_UNRELATED
+    The sender's domain has nothing to do with the mail: not the sender's name, the subject, the text or any link
+    > "example.org" is not mentioned; From: "Payment Alerts" <alerts@payment-alerts.example.org>
+  INFO    +0    AUTH_RESULTS_UNTRUSTED
+    Authentication-Results header not from the trusted server; its SPF/DKIM/DMARC claims were ignored
+    > mx.example.com; spf=pass smtp.mailfrom=payment-alerts.example.org; dkim=pass header.d=payment-alerts.example.org; dmarc=pass header.from=payment-alerts.example.org
 ```
 
 <!-- Heads off a question: how a missing domain "passed" auth -->
+Each finding shows its points, what it means and the evidence after `>`. `auth` is what the email's own headers claim about SPF, DKIM and DMARC, and whether to believe it.
+
 The sample is made up, and so is its sender domain, which is why `SENDER_DOMAIN_NXDOMAIN` fires. Its `pass` results are made up too: no mail server is trusted here, so they are shown but ignored.
 
 ## Run it
@@ -58,7 +72,7 @@ The client has three commands. `make build` puts it at `bin/phishcheck`, or use 
 
 | Command | What it does |
 |---|---|
-| `phishcheck submit <file.eml> --wait` | Analyzes one email and prints the report |
+| `phishcheck submit <file.eml> --wait` | Analyzes one email and prints the report. Long evidence and lists are cut; `--json` has everything |
 | `phishcheck submit-dir <dir> --wait` | Analyzes a folder and prints a table of verdicts |
 | `phishcheck report <job-id> --json` | Prints a stored report again, here as JSON |
 

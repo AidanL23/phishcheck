@@ -2,6 +2,7 @@ package rules
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 // method. The three fail rules differ only in data, so they share this type.
 type authFail struct {
 	id     string
+	method string // as the header spells it, for the evidence
 	sev    pb.Severity
 	desc   string
 	result func(email.AuthResult) string // picks this rule's method from the parsed header
@@ -36,7 +38,7 @@ func (r authFail) Check(_ context.Context, m *email.Message) []Finding {
 			RuleID:      r.id,
 			Severity:    r.sev,
 			Description: r.desc,
-			Evidence:    arEvidence(ar),
+			Evidence:    r.method + "=" + r.result(ar) + "; header: " + arEvidence(ar),
 		})
 	}
 	return out
@@ -47,9 +49,10 @@ func (r authFail) Check(_ context.Context, m *email.Message) []Finding {
 // A fail counts beside a pass in the same header: with two From headers, a
 // pass for one doesn't excuse a fail for the other (review of PR #53).
 var authDMARCFail = authFail{
-	id:   "AUTH_DMARC_FAIL",
-	sev:  pb.Severity_SEVERITY_HIGH,
-	desc: "Trusted Authentication-Results reports DMARC fail: the From domain did not authorize this mail",
+	id:     "AUTH_DMARC_FAIL",
+	method: "dmarc",
+	sev:    pb.Severity_SEVERITY_HIGH,
+	desc:   "Trusted Authentication-Results reports DMARC fail: the From domain did not authorize this mail",
 	result: func(ar email.AuthResult) string {
 		if ar.DMARCFailed {
 			return "fail"
@@ -62,6 +65,7 @@ var authDMARCFail = authFail{
 // softfail counts: it's the domain owner saying "probably not us".
 var authSPFFail = authFail{
 	id:     "AUTH_SPF_FAIL",
+	method: "spf",
 	sev:    pb.Severity_SEVERITY_MEDIUM,
 	desc:   "Trusted Authentication-Results reports SPF fail or softfail: the sending server is not allowed to send for this domain",
 	result: func(ar email.AuthResult) string { return ar.SPF },
@@ -72,6 +76,7 @@ var authSPFFail = authFail{
 // means no DKIM signature on the mail verified.
 var authDKIMFail = authFail{
 	id:     "AUTH_DKIM_FAIL",
+	method: "dkim",
 	sev:    pb.Severity_SEVERITY_MEDIUM,
 	desc:   "Trusted Authentication-Results reports DKIM fail: the signature did not verify, so the mail may have been altered or forged",
 	result: func(ar email.AuthResult) string { return ar.DKIM },
@@ -95,7 +100,7 @@ func (r authSenderUnverified) Check(_ context.Context, m *email.Message) []Findi
 	if m.From == nil || m.From.RegisteredDomain == "" {
 		return nil
 	}
-	// The topmost trusted header only, as in trustedDMARCPass.
+	// The topmost trusted header only, as in TrustedDMARCPass.
 	i := slices.IndexFunc(m.AuthResults, func(ar email.AuthResult) bool { return ar.Trusted })
 	if i < 0 {
 		return nil
@@ -119,7 +124,7 @@ func (r authSenderUnverified) Check(_ context.Context, m *email.Message) []Findi
 		RuleID:      r.ID(),
 		Severity:    pb.Severity_SEVERITY_MEDIUM,
 		Description: "Nothing shows this mail is from the From domain: SPF and DKIM didn't pass for it, and it has no DMARC policy",
-		Evidence:    arEvidence(ar),
+		Evidence:    fmt.Sprintf("spf=%s, dkim=%s, dmarc=%s; header: %s", clipAddress(ar.SPF), clipAddress(ar.DKIM), ar.DMARC, arEvidence(ar)),
 	}
 	if len(ar.DKIMPassed) > 0 {
 		f.Severity = pb.Severity_SEVERITY_LOW

@@ -36,5 +36,20 @@
   "filename": "",
   "sha256": "91973e749aa250a9ae8cd47da1cc0d9267431c6751063dac8a83e78018a9224d",
   "worker_id": "",
-  "analyzed_at": null
+  "analyzed_at": null,
+  "email": {
+    "from_name": "Help Desk",
+    "from_address": "helpdesk@helpdesk.example.org",
+    "subject": "Your password expires today",
+    "date": "Tue, 01 Dec 2026 09:10:00 -0500",
+    "auth": {
+      "server": "mx.example.com",
+      "spf": "pass",
+      "dkim": "pass",
+      "dmarc": "pass",
+      "trusted": true,
+      "dmarc_proves_sender": true
+    },
+    "attached": false
+  }
 }

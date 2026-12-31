@@ -452,15 +452,21 @@ func (t *timeline) line(state string, base, at *timestamppb.Timestamp, detail st
 	fmt.Fprintln(t.w, strings.TrimRight(fmt.Sprintf("%-8s %-9s %s", state, offset, detail), " "))
 }
 
-// printReport writes the human-readable report: a short header, then one
-// line per finding, highest severity first. Text that came from the email
-// goes through clean() first.
+// maxListed is how many attachments, or findings of one rule, the text report
+// prints. --json has them all.
+const maxListed = 10
+
+// printReport writes the human-readable report: who the email says it is from,
+// then each finding with what it means and its evidence, highest severity
+// first, then the attachments. Text that came from the email goes through
+// clean() first.
 func printReport(w io.Writer, r *pb.Report) error {
 	analyzed := "-"
 	if ts := r.GetAnalyzedAt(); ts != nil { // AsTime on nil gives 1970, which looks like real data
 		analyzed = ts.AsTime().Local().Format(time.DateTime)
 	}
 	fmt.Fprintf(w, "verdict   %s (score %d)\n", enumName(r.GetVerdict(), "VERDICT_"), r.GetScore())
+	printEmail(w, r.GetEmail())
 	fmt.Fprintf(w, "file      %s\n", clean(r.GetFilename(), 80))
 	fmt.Fprintf(w, "sha256    %s\n", r.GetSha256())
 	fmt.Fprintf(w, "job       %s\n", r.GetJobId())
@@ -475,21 +481,30 @@ func printReport(w io.Writer, r *pb.Report) error {
 	})
 
 	fmt.Fprintf(w, "\nfindings (%d)\n", len(findings))
-	var sum int32
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0) // aligns columns, 2-space gap
-	for _, f := range findings {
-		sum += f.GetPoints()
-		fmt.Fprintf(tw, "  %s\t%s\t+%d\t%s\n",
-			enumName(f.GetSeverity(), "SEVERITY_"),
-			clean(f.GetRuleId(), 40),
-			f.GetPoints(),
-			clean(f.GetEvidence(), 100)) // truncated here; --json has the full evidence
-	}
 	if len(findings) == 0 {
-		fmt.Fprintln(tw, "  none")
+		fmt.Fprintln(w, "  none")
 	}
-	if err := tw.Flush(); err != nil { // tabwriter buffers: nothing prints until Flush
-		return err
+	var sum int32
+	for len(findings) > 0 {
+		// Repeats of one rule share its heading and explanation.
+		n := 1
+		for n < len(findings) && sameHeading(findings[n], findings[0]) {
+			n++
+		}
+		sum += printFindings(w, findings[:n])
+		findings = findings[n:]
+	}
+
+	if as := r.GetAttachments(); len(as) > 0 {
+		fmt.Fprintf(w, "\nattachments (%d)\n", len(as))
+		for _, a := range as[:min(len(as), maxListed)] {
+			name := clean(a.GetFilename(), 80)
+			if name == "" {
+				name = "(no name)"
+			}
+			fmt.Fprintf(w, "  %s  (%s)\n", name, clean(a.GetContentType(), 60))
+		}
+		printMore(w, "  ", len(as))
 	}
 
 	// Same idea as submit's sha256 check. The contract says the score is
@@ -499,6 +514,72 @@ func printReport(w io.Writer, r *pb.Report) error {
 		fmt.Fprintf(os.Stderr, "warning: findings add up to %d but score is %d\n", sum, r.GetScore())
 	}
 	return nil
+}
+
+// printEmail prints the summary of the email the score is from. Reports
+// stored by an older worker have none.
+func printEmail(w io.Writer, e *pb.EmailSummary) {
+	if e == nil {
+		return
+	}
+	if e.GetAttached() {
+		fmt.Fprintln(w, "email     the one attached to the submitted file, as it scored at least as high")
+	}
+	addr := "(no readable address)"
+	if a := e.GetFromAddress(); a != "" {
+		addr = "<" + clean(a, 120) + ">"
+	}
+	// The name is cut on its own, so a long one can't push the address out.
+	fmt.Fprintf(w, "from      %s\n", strings.TrimLeft(clean(e.GetFromName(), 80)+" "+addr, " "))
+	fmt.Fprintf(w, "subject   %s\n", cmp.Or(clean(e.GetSubject(), 120), "(none)"))
+	fmt.Fprintf(w, "date      %s\n", cmp.Or(clean(e.GetDate(), 60), "(none)"))
+	fmt.Fprintf(w, "auth      %s\n", authLine(e.GetAuth()))
+}
+
+// authLine gives the SPF, DKIM and DMARC results and how far to believe them.
+func authLine(a *pb.AuthSummary) string {
+	if a == nil {
+		return "no SPF, DKIM or DMARC results in the email"
+	}
+	result := func(s string) string { return cmp.Or(clean(s, 20), "-") }
+	server := cmp.Or(clean(a.GetServer(), 60), "an unnamed server")
+	trust := "not trusted, so ignored"
+	switch {
+	case a.GetTrusted() && a.GetDmarc() == "pass" && !a.GetDmarcProvesSender():
+		trust = "trusted, but this DMARC pass doesn't prove the sender"
+	case a.GetTrusted():
+		trust = "trusted"
+	}
+	return fmt.Sprintf("spf=%s dkim=%s dmarc=%s (from %s, %s)",
+		result(a.GetSpf()), result(a.GetDkim()), result(a.GetDmarc()), server, trust)
+}
+
+func sameHeading(a, b *pb.Finding) bool {
+	return a.GetRuleId() == b.GetRuleId() && a.GetSeverity() == b.GetSeverity() && a.GetDescription() == b.GetDescription()
+}
+
+// printFindings prints findings that share a heading, and returns their points.
+func printFindings(w io.Writer, fs []*pb.Finding) int32 {
+	var points int32
+	for _, f := range fs {
+		points += f.GetPoints()
+	}
+	fmt.Fprintf(w, "  %-6s  +%-3d  %s\n", enumName(fs[0].GetSeverity(), "SEVERITY_"), points, clean(fs[0].GetRuleId(), 40))
+	if d := fs[0].GetDescription(); d != "" {
+		fmt.Fprintf(w, "    %s\n", clean(d, 0))
+	}
+	for _, f := range fs[:min(len(fs), maxListed)] {
+		fmt.Fprintf(w, "    > %s\n", clean(f.GetEvidence(), 200)) // truncated here; --json has the full evidence
+	}
+	printMore(w, "    ", len(fs))
+	return points
+}
+
+// printMore says how many of n were left out.
+func printMore(w io.Writer, indent string, n int) {
+	if n > maxListed {
+		fmt.Fprintf(w, "%sand %d more (see report --json)\n", indent, n-maxListed)
+	}
 }
 
 // jsonOpts controls --json output.

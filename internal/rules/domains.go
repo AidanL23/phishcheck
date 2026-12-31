@@ -31,7 +31,7 @@ func (r urlPunycode) Check(_ context.Context, m *email.Message) []Finding {
 	// A sender proven to own an international domain links to it honestly, so
 	// that is only LOW (#73), unless the link imitates a brand.
 	ownSite := ""
-	if trustedDMARCPass(m) {
+	if TrustedDMARCPass(m) {
 		ownSite = m.From.RegisteredDomain
 	}
 	var out []Finding

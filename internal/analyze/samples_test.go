@@ -203,7 +203,7 @@ func TestSampleEvidence(t *testing.T) {
 	}
 	const cyrillic = "xn--pypal-4ve.com (decodes to p\u0430ypal.com, spelled \"p\\u0430ypal.com\")"
 	want := map[string][]string{
-		"link-mismatch.eml": {"LINK_TEXT_MISMATCH " + high + ` text="https://www.paypal.com/" href=http://account-check.example.net/x`},
+		"link-mismatch.eml": {"LINK_TEXT_MISMATCH " + high + ` goes to account-check.example.net; text="https://www.paypal.com/" href=http://account-check.example.net/x`},
 		"ip-url.eml":        {unrelated(`"Help Desk" <helpdesk@helpdesk.example.org>`), "URL_IP_HOST " + high + " http://203.0.113.50/login"},
 		"punycode.eml": {
 			unrelated(`"Account Security" <security@secure-notices.example.org>`),

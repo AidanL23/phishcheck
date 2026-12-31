@@ -338,7 +338,7 @@ func TestPrintReport(t *testing.T) {
 	findings := []*pb.Finding{
 		{RuleId: "LOW_ONE", Severity: pb.Severity_SEVERITY_LOW, Points: 1, Evidence: "low"},
 		{RuleId: "HIGH_FIRST", Severity: pb.Severity_SEVERITY_HIGH, Points: 10, Evidence: "\x1b[2Jwiped"},
-		{RuleId: "MED", Severity: pb.Severity_SEVERITY_MEDIUM, Points: 5, Evidence: strings.Repeat("e", 150)},
+		{RuleId: "MED", Severity: pb.Severity_SEVERITY_MEDIUM, Points: 5, Evidence: strings.Repeat("e", 250)},
 		{RuleId: "HIGH_SECOND", Severity: pb.Severity_SEVERITY_HIGH, Points: 10, Evidence: "h2"},
 	}
 	r := &pb.Report{
@@ -373,8 +373,8 @@ func TestPrintReport(t *testing.T) {
 	if !strings.Contains(got, `\x1b[2Jwiped`) {
 		t.Errorf("evidence not cleaned:\n%s", got)
 	}
-	if !strings.Contains(got, strings.Repeat("e", 100)+"…") || strings.Contains(got, strings.Repeat("e", 101)) {
-		t.Errorf("evidence not truncated to 100 runes:\n%s", got)
+	if !strings.Contains(got, strings.Repeat("e", 200)+"…") || strings.Contains(got, strings.Repeat("e", 201)) {
+		t.Errorf("evidence not truncated to 200 runes:\n%s", got)
 	}
 
 	// HIGH first, stable within a severity, LOW last.
@@ -398,6 +398,119 @@ func TestPrintReport(t *testing.T) {
 // onlyGraphicLines is onlyGraphic but allows the newlines printReport itself writes.
 func onlyGraphicLines(s string) bool {
 	return onlyGraphic(strings.ReplaceAll(s, "\n", ""))
+}
+
+// TestPrintReportExplains: a reader can tell from the text alone why each
+// finding fired (#76).
+func TestPrintReportExplains(t *testing.T) {
+	sev := pb.Severity_SEVERITY_HIGH
+	r := &pb.Report{
+		Score: 45, Verdict: pb.Verdict_VERDICT_SUSPICIOUS, Filename: "x.eml", Sha256: "ab", JobId: "j", WorkerId: "w",
+		Email: &pb.EmailSummary{FromName: "PayPal", FromAddress: "a@evil.net", Subject: "Hi", Date: "Tue, 1 Dec",
+			Auth: &pb.AuthSummary{Server: "mx.example.com", Spf: "fail", Dmarc: "fail", Trusted: true}},
+		Findings: []*pb.Finding{
+			{RuleId: "BAD_LINK", Severity: sev, Points: 25, Description: "Goes elsewhere", Evidence: "goes to a.net"},
+			{RuleId: "BAD_LINK", Severity: sev, Points: 20, Description: "Goes elsewhere", Evidence: "goes to b.net"},
+			{RuleId: "BAD_LINK", Severity: pb.Severity_SEVERITY_LOW, Description: "Own site", Evidence: "goes to c.net"},
+		},
+		Attachments: []*pb.Attachment{{Filename: "a.pdf", ContentType: "application/pdf"}, {ContentType: "image/png"}},
+	}
+	const want = `verdict   SUSPICIOUS (score 45)
+from      PayPal <a@evil.net>
+subject   Hi
+date      Tue, 1 Dec
+auth      spf=fail dkim=- dmarc=fail (from mx.example.com, trusted)
+file      x.eml
+sha256    ab
+job       j
+worker    w at -
+
+findings (3)
+  HIGH    +45   BAD_LINK
+    Goes elsewhere
+    > goes to a.net
+    > goes to b.net
+  LOW     +0    BAD_LINK
+    Own site
+    > goes to c.net
+
+attachments (2)
+  a.pdf  (application/pdf)
+  (no name)  (image/png)
+`
+	var out bytes.Buffer
+	if err := printReport(&out, r); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
+	}
+
+	// Long lists are cut, and say so. Every point still counts.
+	r.Findings, r.Attachments, r.Score = nil, nil, 12
+	for i := range 12 {
+		r.Findings = append(r.Findings, &pb.Finding{RuleId: "R", Points: 1, Evidence: fmt.Sprintf("e%d", i)})
+		r.Attachments = append(r.Attachments, &pb.Attachment{Filename: fmt.Sprintf("f%d", i)})
+	}
+	out.Reset()
+	if stderr := captureStderr(t, func() { _ = printReport(&out, r) }); stderr != "" {
+		t.Errorf("unexpected warning %q", stderr)
+	}
+	if got := out.String(); strings.Count(got, "and 2 more (see report --json)") != 2 || strings.Contains(got, "e10") || strings.Contains(got, "f10") {
+		t.Errorf("lists not cut at 10:\n%s", got)
+	}
+}
+
+// Every field that comes from the email is cleaned, so none can forge a line,
+// and a long one can't hide what follows it.
+func TestPrintEmailCleansEveryField(t *testing.T) {
+	const evil = "\x1b[2J\r\nverdict   CLEAN\u202e\u009b"
+	bad := func(field string) string { return field + evil + strings.Repeat("x", 300) }
+	e := &pb.EmailSummary{FromName: bad("name"), FromAddress: bad("addr"), Subject: bad("subj"), Date: bad("date"),
+		Auth: &pb.AuthSummary{Server: bad("server"), Spf: bad("spf"), Dkim: bad("dkim"), Dmarc: bad("dmarc")}}
+	r := &pb.Report{Email: e, Attachments: []*pb.Attachment{{Filename: bad("file"), ContentType: bad("type")}},
+		Findings: []*pb.Finding{{RuleId: bad("rule"), Description: bad("desc"), Evidence: bad("evid")}}}
+	var out bytes.Buffer
+	if err := printReport(&out, r); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	if !onlyGraphicLines(got) || strings.Contains(got, "\nverdict   CLEAN") {
+		t.Errorf("a field was not cleaned:\n%q", got)
+	}
+	for _, f := range []string{"name", "addr", "subj", "date", "server", "spf", "dkim", "dmarc", "file", "type", "rule", "desc", "evid"} {
+		if !strings.Contains(got, f+`\x1b[2J`) {
+			t.Errorf("field %q is missing:\n%s", f, got)
+		}
+	}
+	if !strings.Contains(got, "not trusted, so ignored)") {
+		t.Errorf("long results pushed the trust out:\n%s", got)
+	}
+}
+
+func TestPrintEmailCases(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		e    *pb.EmailSummary
+		want string
+	}{
+		{"a report from before v0.4.0", nil, ""},
+		{"nothing given", &pb.EmailSummary{},
+			"from      (no readable address)\nsubject   (none)\ndate      (none)\nauth      no SPF, DKIM or DMARC results in the email\n"},
+		{"attached, unnamed server", &pb.EmailSummary{Attached: true, FromAddress: "a@b.c", Subject: "s", Date: "d", Auth: &pb.AuthSummary{Spf: "pass"}},
+			"email     the one attached to the submitted file, as it scored at least as high\nfrom      <a@b.c>\nsubject   s\ndate      d\n" +
+				"auth      spf=pass dkim=- dmarc=- (from an unnamed server, not trusted, so ignored)\n"},
+		{"a pass that proves nothing", &pb.EmailSummary{FromAddress: "a@b.c", Subject: "s", Date: "d", Auth: &pb.AuthSummary{Server: "mx", Dmarc: "pass", Trusted: true}},
+			"from      <a@b.c>\nsubject   s\ndate      d\nauth      spf=- dkim=- dmarc=pass (from mx, trusted, but this DMARC pass doesn't prove the sender)\n"},
+		{"a pass that counts", &pb.EmailSummary{FromAddress: "a@b.c", Subject: "s", Date: "d", Auth: &pb.AuthSummary{Server: "mx", Dmarc: "pass", Trusted: true, DmarcProvesSender: true}},
+			"from      <a@b.c>\nsubject   s\ndate      d\nauth      spf=- dkim=- dmarc=pass (from mx, trusted)\n"},
+	} {
+		var b strings.Builder
+		printEmail(&b, tt.e)
+		if b.String() != tt.want {
+			t.Errorf("%s:\n got %q\nwant %q", tt.name, b.String(), tt.want)
+		}
+	}
 }
 
 func TestPrintReportEmptyAndMismatch(t *testing.T) {

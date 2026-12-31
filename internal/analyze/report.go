@@ -61,6 +61,7 @@ func Run(ctx context.Context, raw []byte, deps Deps) (*pb.Report, error) {
 	}
 	urls := m.URLs() // already unique and clipped
 	attachments := m.Attachments
+	attached := false // the score is from the attached email
 	if in := m.Attached; in != nil {
 		inFs, inRes, err := score(ctx, in, deps)
 		if err != nil {
@@ -72,7 +73,7 @@ func Run(ctx context.Context, raw []byte, deps Deps) (*pb.Report, error) {
 		note := fmt.Sprintf("attached email %d, outer email %d; about the ", inRes.Total, res.Total)
 		otherFs, otherURLs, otherAttachments := inFs, in.URLs(), in.Attachments
 		if inRes.Total >= res.Total {
-			about, other = other, about
+			about, other, attached = other, about, true
 			otherFs, otherURLs, otherAttachments = fs, urls, attachments
 			m, fs, res, urls, attachments = in, inFs, inRes, in.URLs(), in.Attachments
 		}
@@ -94,6 +95,7 @@ func Run(ctx context.Context, raw []byte, deps Deps) (*pb.Report, error) {
 		ReceivedChain: reportHops(m.Received),
 		Sha256:        sha,
 		AnalyzedAt:    timestamppb.Now(),
+		Email:         summarize(m, attached),
 	}, nil
 }
 

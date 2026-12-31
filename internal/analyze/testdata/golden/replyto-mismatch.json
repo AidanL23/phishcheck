@@ -27,5 +27,20 @@
   "filename": "",
   "sha256": "4cb367a73b4a38d6eb292ce1c2fb32133e2445b7736d48b44069eff1edcd838d",
   "worker_id": "",
-  "analyzed_at": null
+  "analyzed_at": null,
+  "email": {
+    "from_name": "Dana Whitfield",
+    "from_address": "dana.whitfield@northwind-supply.com",
+    "subject": "Updated remittance details for INV-20931",
+    "date": "Tue, 24 Nov 2026 14:02:05 -0500",
+    "auth": {
+      "server": "mx.example.com",
+      "spf": "pass",
+      "dkim": "pass",
+      "dmarc": "pass",
+      "trusted": true,
+      "dmarc_proves_sender": true
+    },
+    "attached": false
+  }
 }
