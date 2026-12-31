@@ -64,6 +64,7 @@ func parse(raw []byte, opts Options, nested bool) (*Message, error) {
 
 	// GetHeader decodes encoded-words (=?UTF-8?B?...?=).
 	m.Subject = env.GetHeader("Subject")
+	m.Date = env.GetHeader("Date")
 
 	// Bodies arrive decoded. Skip empties so len()==0 means "no body".
 	if env.Text != "" {

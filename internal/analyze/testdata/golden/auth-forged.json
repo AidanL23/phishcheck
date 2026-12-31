@@ -41,5 +41,21 @@
   "filename": "",
   "sha256": "44a23329d5454cdc9ffd00b4e810564e6af0b862d8cfcc0553268eeffd1afb91",
   "worker_id": "",
-  "analyzed_at": null
+  "analyzed_at": null,
+  "email": {
+    "from_name": "Example HR",
+    "from_address": "hr@example.com",
+    "subject": "Confirm your direct deposit before Friday's payroll run",
+    "date": "Fri, 27 Nov 2026 16:30:02 -0500",
+    "auth": {
+      "server": "mx.google.com",
+      "spf": "pass",
+      "dkim": "pass",
+      "dmarc": "pass",
+      "trusted": false,
+      "dmarc_proves_sender": false,
+      "pass_unproven": false
+    },
+    "attached": false
+  }
 }

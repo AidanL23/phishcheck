@@ -49,7 +49,7 @@ func (senderDomain) ID() string { return "SENDER_DOMAIN" }
 func (r senderDomain) Check(ctx context.Context, m *email.Message) []Finding {
 	var out []Finding
 	domains, dropped := senderDomains(m)
-	dmarcPass := trustedDMARCPass(m)
+	dmarcPass := TrustedDMARCPass(m)
 	for _, d := range domains {
 		out = append(out, r.checkDomain(ctx, d, dmarcPass)...)
 	}
@@ -111,7 +111,7 @@ func senderDomains(m *email.Message) (out []sender, dropped bool) {
 // itself and never had these findings. So for a From subdomain with a DMARC
 // pass, the registered domain's MX is asked too, and if it has one, NO_MX
 // and NXDOMAIN are dropped. The pass must be for this From domain, as
-// trustedDMARCPass checks. This only removes findings: checkName runs
+// TrustedDMARCPass checks. This only removes findings: checkName runs
 // unchanged.
 //
 // A subdomain with no records at all then has no finding, while one with an
@@ -139,7 +139,7 @@ func (r senderDomain) checkDomain(ctx context.Context, s sender, dmarcPass bool)
 	return slices.DeleteFunc(out, noMailServer)
 }
 
-// trustedDMARCPass reports whether the topmost trusted Authentication-Results
+// TrustedDMARCPass reports whether the topmost trusted Authentication-Results
 // header says dmarc=pass for the From address's registered domain, and no
 // trusted one gives another DMARC result. A pass checked against another From
 // header (a message can carry two) proves nothing about this one, nor does a
@@ -152,7 +152,7 @@ func (r senderDomain) checkDomain(ctx context.Context, s sender, dmarcPass bool)
 // its findings stay, as on main. A lower fail still counts: forging one only
 // hurts the sender. A pass in an encoded header or an attached email is
 // no proof (see email.AuthResult.PassUnproven).
-func trustedDMARCPass(m *email.Message) bool {
+func TrustedDMARCPass(m *email.Message) bool {
 	if m.From == nil || m.From.RegisteredDomain == "" {
 		return false
 	}

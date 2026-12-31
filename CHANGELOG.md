@@ -11,9 +11,12 @@ Changes to scores or verdicts are always listed.
 - A phishing email forwarded as an attachment is analyzed. When an email holds one attached email, both are scored and the higher score counts. Links, attachments and findings of the other one are listed too, for 0 points. Such mail scored `CLEAN` before, so scores can rise. In the attached email, an SPF, DKIM or DMARC failure from your trusted server counts, but a DMARC pass excuses nothing. (#75)
 - `ATTACHED_EMAIL` (Info) says which of the two emails the score is from, and `ATTACHED_EMAIL_SKIPPED` (Info) that an attached email was not analyzed. (#75)
 - `submit-dir` names the files it skipped. (#75)
+- The text report explains each finding, starts with the email's From, Subject, Date and SPF, DKIM and DMARC results (marked trusted or not), and lists attachments. Repeats of one rule are grouped. (#76)
+- `email` in the `--json` report and the API: the same summary. It is missing from reports made before this version. (#76)
 
 ### Changed
 
+- Evidence starts with the part that matters: `dmarc=fail` for the `AUTH_*` rules, the link's real host for `LINK_TEXT_MISMATCH` and `URL_CREDENTIALS_IN_URL`. A script that reads their `evidence` in `--json` may need a change. Scores are the same. (#76)
 - A file that isn't an email, such as a saved web page, fails with a clear message instead of scoring `CLEAN`. An Outlook `.msg` file fails with advice to save it as `.eml`. (#75)
 - An attachment whose type has a stray `boundary` setting is checked. Before, its content was ignored, so a program named `invoice.pdf` gave no `ATTACHMENT_CONTENT_MISMATCH`. (#75)
 - An email whose file starts with a blank line or a byte order mark has its headers read. Before, its sender and subject were missed, so its score can change. (#75)

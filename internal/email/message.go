@@ -10,6 +10,7 @@ type Message struct {
 	ReturnPath  *Address      // the topmost Return-Path; nil if there is none or it is the null <>
 	Recipients  []string      // addresses in To and Cc, lowercased, each once, the first 50; empty if none is shown
 	Subject     string        // encoded-words decoded
+	Date        string        // as written; not parsed
 	Received    []ReceivedHop // header order: index 0 is the most recent hop
 	AuthResults []AuthResult  // one per Authentication-Results header, header order
 	TextParts   []string      // decoded text/plain bodies
@@ -102,7 +103,7 @@ const (
 // TestStringFieldsCoversEveryString fails if a string field is added to
 // Message (or a nested struct) without being listed here.
 func (m *Message) stringFields() []*string {
-	ps := []*string{&m.Subject, &m.RawSHA256, &m.AttachedSkipped}
+	ps := []*string{&m.Subject, &m.Date, &m.RawSHA256, &m.AttachedSkipped}
 	if m.From != nil {
 		ps = append(ps, m.From.stringFields()...)
 	}

@@ -34,5 +34,21 @@
   "filename": "",
   "sha256": "c418668a3e250493d26b77eac9259b3b0ba7d6e9ffc0e81ee9752da16f1e6efb",
   "worker_id": "",
-  "analyzed_at": null
+  "analyzed_at": null,
+  "email": {
+    "from_name": "HR Forms",
+    "from_address": "forms@hr-forms.example.org",
+    "subject": "Updated benefits form",
+    "date": "Tue, 01 Dec 2026 10:00:00 -0500",
+    "auth": {
+      "server": "mx.example.com",
+      "spf": "pass",
+      "dkim": "pass",
+      "dmarc": "pass",
+      "trusted": true,
+      "dmarc_proves_sender": true,
+      "pass_unproven": false
+    },
+    "attached": false
+  }
 }

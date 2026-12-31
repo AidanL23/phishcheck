@@ -34,5 +34,21 @@
   "filename": "",
   "sha256": "f07ae53215ec011832fee072479b661d336ea2f5a287739381c8414ab6dd1792",
   "worker_id": "",
-  "analyzed_at": null
+  "analyzed_at": null,
+  "email": {
+    "from_name": "service@paypal.com",
+    "from_address": "noreply@account-alerts-center.net",
+    "subject": "Your account access has been limited",
+    "date": "Wed, 25 Nov 2026 08:41:30 -0500",
+    "auth": {
+      "server": "mx.example.com",
+      "spf": "pass",
+      "dkim": "pass",
+      "dmarc": "pass",
+      "trusted": true,
+      "dmarc_proves_sender": true,
+      "pass_unproven": false
+    },
+    "attached": false
+  }
 }

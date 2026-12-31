@@ -589,7 +589,7 @@ type Finding struct {
 	RuleId        string                 `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"` // "REPLY_TO_MISMATCH"
 	Severity      Severity               `protobuf:"varint,2,opt,name=severity,proto3,enum=phishcheck.v1.Severity" json:"severity,omitempty"`
 	Description   string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	Evidence      string                 `protobuf:"bytes,4,opt,name=evidence,proto3" json:"evidence,omitempty"` // the exact header, URL or filename that triggered it
+	Evidence      string                 `protobuf:"bytes,4,opt,name=evidence,proto3" json:"evidence,omitempty"` // the header, URL or filename that triggered it, with the part that matters first
 	Points        int32                  `protobuf:"varint,5,opt,name=points,proto3" json:"points,omitempty"`    // what this finding added to the score, after the cap
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -822,6 +822,185 @@ func (x *ReceivedHop) GetRaw() string {
 	return ""
 }
 
+// What the email's sender check results say, from its Authentication-Results.
+type AuthSummary struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Server            string                 `protobuf:"bytes,1,opt,name=server,proto3" json:"server,omitempty"` // the server that wrote them; empty if it gave no name
+	Spf               string                 `protobuf:"bytes,2,opt,name=spf,proto3" json:"spf,omitempty"`       // "pass", "fail", "softfail", ...; empty if absent
+	Dkim              string                 `protobuf:"bytes,3,opt,name=dkim,proto3" json:"dkim,omitempty"`
+	Dmarc             string                 `protobuf:"bytes,4,opt,name=dmarc,proto3" json:"dmarc,omitempty"`
+	Trusted           bool                   `protobuf:"varint,5,opt,name=trusted,proto3" json:"trusted,omitempty"`                                                // the server is the configured one; if not, the results were ignored
+	DmarcProvesSender bool                   `protobuf:"varint,6,opt,name=dmarc_proves_sender,json=dmarcProvesSender,proto3" json:"dmarc_proves_sender,omitempty"` // DMARC passed for the From domain, and that pass could be believed
+	PassUnproven      bool                   `protobuf:"varint,7,opt,name=pass_unproven,json=passUnproven,proto3" json:"pass_unproven,omitempty"`                  // the sender may have written these, as in an attached email, so no pass here is proof
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *AuthSummary) Reset() {
+	*x = AuthSummary{}
+	mi := &file_phishcheck_v1_phishcheck_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AuthSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AuthSummary) ProtoMessage() {}
+
+func (x *AuthSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_phishcheck_v1_phishcheck_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AuthSummary.ProtoReflect.Descriptor instead.
+func (*AuthSummary) Descriptor() ([]byte, []int) {
+	return file_phishcheck_v1_phishcheck_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *AuthSummary) GetServer() string {
+	if x != nil {
+		return x.Server
+	}
+	return ""
+}
+
+func (x *AuthSummary) GetSpf() string {
+	if x != nil {
+		return x.Spf
+	}
+	return ""
+}
+
+func (x *AuthSummary) GetDkim() string {
+	if x != nil {
+		return x.Dkim
+	}
+	return ""
+}
+
+func (x *AuthSummary) GetDmarc() string {
+	if x != nil {
+		return x.Dmarc
+	}
+	return ""
+}
+
+func (x *AuthSummary) GetTrusted() bool {
+	if x != nil {
+		return x.Trusted
+	}
+	return false
+}
+
+func (x *AuthSummary) GetDmarcProvesSender() bool {
+	if x != nil {
+		return x.DmarcProvesSender
+	}
+	return false
+}
+
+func (x *AuthSummary) GetPassUnproven() bool {
+	if x != nil {
+		return x.PassUnproven
+	}
+	return false
+}
+
+// Who the email says it is from, and what it says about itself. Everything
+// but the bools is attacker-controlled.
+type EmailSummary struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	FromName      string                 `protobuf:"bytes,1,opt,name=from_name,json=fromName,proto3" json:"from_name,omitempty"`
+	FromAddress   string                 `protobuf:"bytes,2,opt,name=from_address,json=fromAddress,proto3" json:"from_address,omitempty"` // empty if there is none that can be read
+	Subject       string                 `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
+	Date          string                 `protobuf:"bytes,4,opt,name=date,proto3" json:"date,omitempty"`          // as written in the header, not parsed
+	Auth          *AuthSummary           `protobuf:"bytes,5,opt,name=auth,proto3" json:"auth,omitempty"`          // unset if the email has no Authentication-Results
+	Attached      bool                   `protobuf:"varint,6,opt,name=attached,proto3" json:"attached,omitempty"` // this is the email attached to the submitted one
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmailSummary) Reset() {
+	*x = EmailSummary{}
+	mi := &file_phishcheck_v1_phishcheck_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmailSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmailSummary) ProtoMessage() {}
+
+func (x *EmailSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_phishcheck_v1_phishcheck_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmailSummary.ProtoReflect.Descriptor instead.
+func (*EmailSummary) Descriptor() ([]byte, []int) {
+	return file_phishcheck_v1_phishcheck_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *EmailSummary) GetFromName() string {
+	if x != nil {
+		return x.FromName
+	}
+	return ""
+}
+
+func (x *EmailSummary) GetFromAddress() string {
+	if x != nil {
+		return x.FromAddress
+	}
+	return ""
+}
+
+func (x *EmailSummary) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *EmailSummary) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *EmailSummary) GetAuth() *AuthSummary {
+	if x != nil {
+		return x.Auth
+	}
+	return nil
+}
+
+func (x *EmailSummary) GetAttached() bool {
+	if x != nil {
+		return x.Attached
+	}
+	return false
+}
+
 // The full analysis of one email. score is the sum of findings[].points.
 type Report struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -836,13 +1015,14 @@ type Report struct {
 	Sha256        string                 `protobuf:"bytes,9,opt,name=sha256,proto3" json:"sha256,omitempty"` // of the raw .eml
 	WorkerId      string                 `protobuf:"bytes,10,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
 	AnalyzedAt    *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=analyzed_at,json=analyzedAt,proto3" json:"analyzed_at,omitempty"`
+	Email         *EmailSummary          `protobuf:"bytes,12,opt,name=email,proto3" json:"email,omitempty"` // the email the score is from; unset in reports from before v0.4.0
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Report) Reset() {
 	*x = Report{}
-	mi := &file_phishcheck_v1_phishcheck_proto_msgTypes[10]
+	mi := &file_phishcheck_v1_phishcheck_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -854,7 +1034,7 @@ func (x *Report) String() string {
 func (*Report) ProtoMessage() {}
 
 func (x *Report) ProtoReflect() protoreflect.Message {
-	mi := &file_phishcheck_v1_phishcheck_proto_msgTypes[10]
+	mi := &file_phishcheck_v1_phishcheck_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -867,7 +1047,7 @@ func (x *Report) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Report.ProtoReflect.Descriptor instead.
 func (*Report) Descriptor() ([]byte, []int) {
-	return file_phishcheck_v1_phishcheck_proto_rawDescGZIP(), []int{10}
+	return file_phishcheck_v1_phishcheck_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Report) GetJobId() string {
@@ -947,6 +1127,13 @@ func (x *Report) GetAnalyzedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Report) GetEmail() *EmailSummary {
+	if x != nil {
+		return x.Email
+	}
+	return nil
+}
+
 var File_phishcheck_v1_phishcheck_proto protoreflect.FileDescriptor
 
 const file_phishcheck_v1_phishcheck_proto_rawDesc = "" +
@@ -1000,7 +1187,22 @@ const file_phishcheck_v1_phishcheck_proto_rawDesc = "" +
 	"\x04with\x18\x04 \x01(\tR\x04with\x12\x0e\n" +
 	"\x02ip\x18\x05 \x01(\tR\x02ip\x12\x12\n" +
 	"\x04date\x18\x06 \x01(\tR\x04date\x12\x10\n" +
-	"\x03raw\x18\a \x01(\tR\x03raw\"\xbd\x03\n" +
+	"\x03raw\x18\a \x01(\tR\x03raw\"\xd0\x01\n" +
+	"\vAuthSummary\x12\x16\n" +
+	"\x06server\x18\x01 \x01(\tR\x06server\x12\x10\n" +
+	"\x03spf\x18\x02 \x01(\tR\x03spf\x12\x12\n" +
+	"\x04dkim\x18\x03 \x01(\tR\x04dkim\x12\x14\n" +
+	"\x05dmarc\x18\x04 \x01(\tR\x05dmarc\x12\x18\n" +
+	"\atrusted\x18\x05 \x01(\bR\atrusted\x12.\n" +
+	"\x13dmarc_proves_sender\x18\x06 \x01(\bR\x11dmarcProvesSender\x12#\n" +
+	"\rpass_unproven\x18\a \x01(\bR\fpassUnproven\"\xc8\x01\n" +
+	"\fEmailSummary\x12\x1b\n" +
+	"\tfrom_name\x18\x01 \x01(\tR\bfromName\x12!\n" +
+	"\ffrom_address\x18\x02 \x01(\tR\vfromAddress\x12\x18\n" +
+	"\asubject\x18\x03 \x01(\tR\asubject\x12\x12\n" +
+	"\x04date\x18\x04 \x01(\tR\x04date\x12.\n" +
+	"\x04auth\x18\x05 \x01(\v2\x1a.phishcheck.v1.AuthSummaryR\x04auth\x12\x1a\n" +
+	"\battached\x18\x06 \x01(\bR\battached\"\xf0\x03\n" +
 	"\x06Report\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x120\n" +
 	"\averdict\x18\x02 \x01(\x0e2\x16.phishcheck.v1.VerdictR\averdict\x12\x14\n" +
@@ -1014,7 +1216,8 @@ const file_phishcheck_v1_phishcheck_proto_rawDesc = "" +
 	"\tworker_id\x18\n" +
 	" \x01(\tR\bworkerId\x12;\n" +
 	"\vanalyzed_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"analyzedAt*q\n" +
+	"analyzedAt\x121\n" +
+	"\x05email\x18\f \x01(\v2\x1b.phishcheck.v1.EmailSummaryR\x05email*q\n" +
 	"\bSeverity\x12\x18\n" +
 	"\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSEVERITY_INFO\x10\x01\x12\x10\n" +
@@ -1050,7 +1253,7 @@ func file_phishcheck_v1_phishcheck_proto_rawDescGZIP() []byte {
 }
 
 var file_phishcheck_v1_phishcheck_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_phishcheck_v1_phishcheck_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_phishcheck_v1_phishcheck_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_phishcheck_v1_phishcheck_proto_goTypes = []any{
 	(Severity)(0),                 // 0: phishcheck.v1.Severity
 	(Verdict)(0),                  // 1: phishcheck.v1.Verdict
@@ -1065,34 +1268,38 @@ var file_phishcheck_v1_phishcheck_proto_goTypes = []any{
 	(*Finding)(nil),               // 10: phishcheck.v1.Finding
 	(*Attachment)(nil),            // 11: phishcheck.v1.Attachment
 	(*ReceivedHop)(nil),           // 12: phishcheck.v1.ReceivedHop
-	(*Report)(nil),                // 13: phishcheck.v1.Report
-	(*timestamppb.Timestamp)(nil), // 14: google.protobuf.Timestamp
+	(*AuthSummary)(nil),           // 13: phishcheck.v1.AuthSummary
+	(*EmailSummary)(nil),          // 14: phishcheck.v1.EmailSummary
+	(*Report)(nil),                // 15: phishcheck.v1.Report
+	(*timestamppb.Timestamp)(nil), // 16: google.protobuf.Timestamp
 }
 var file_phishcheck_v1_phishcheck_proto_depIdxs = []int32{
 	9,  // 0: phishcheck.v1.GetReportResponse.status:type_name -> phishcheck.v1.JobStatus
-	13, // 1: phishcheck.v1.GetReportResponse.report:type_name -> phishcheck.v1.Report
+	15, // 1: phishcheck.v1.GetReportResponse.report:type_name -> phishcheck.v1.Report
 	9,  // 2: phishcheck.v1.WatchReportResponse.status:type_name -> phishcheck.v1.JobStatus
 	2,  // 3: phishcheck.v1.JobStatus.state:type_name -> phishcheck.v1.JobState
-	14, // 4: phishcheck.v1.JobStatus.submitted_at:type_name -> google.protobuf.Timestamp
-	14, // 5: phishcheck.v1.JobStatus.started_at:type_name -> google.protobuf.Timestamp
-	14, // 6: phishcheck.v1.JobStatus.finished_at:type_name -> google.protobuf.Timestamp
+	16, // 4: phishcheck.v1.JobStatus.submitted_at:type_name -> google.protobuf.Timestamp
+	16, // 5: phishcheck.v1.JobStatus.started_at:type_name -> google.protobuf.Timestamp
+	16, // 6: phishcheck.v1.JobStatus.finished_at:type_name -> google.protobuf.Timestamp
 	0,  // 7: phishcheck.v1.Finding.severity:type_name -> phishcheck.v1.Severity
-	1,  // 8: phishcheck.v1.Report.verdict:type_name -> phishcheck.v1.Verdict
-	10, // 9: phishcheck.v1.Report.findings:type_name -> phishcheck.v1.Finding
-	11, // 10: phishcheck.v1.Report.attachments:type_name -> phishcheck.v1.Attachment
-	12, // 11: phishcheck.v1.Report.received_chain:type_name -> phishcheck.v1.ReceivedHop
-	14, // 12: phishcheck.v1.Report.analyzed_at:type_name -> google.protobuf.Timestamp
-	3,  // 13: phishcheck.v1.PhishCheckService.SubmitEmail:input_type -> phishcheck.v1.SubmitEmailRequest
-	5,  // 14: phishcheck.v1.PhishCheckService.GetReport:input_type -> phishcheck.v1.GetReportRequest
-	7,  // 15: phishcheck.v1.PhishCheckService.WatchReport:input_type -> phishcheck.v1.WatchReportRequest
-	4,  // 16: phishcheck.v1.PhishCheckService.SubmitEmail:output_type -> phishcheck.v1.SubmitEmailResponse
-	6,  // 17: phishcheck.v1.PhishCheckService.GetReport:output_type -> phishcheck.v1.GetReportResponse
-	8,  // 18: phishcheck.v1.PhishCheckService.WatchReport:output_type -> phishcheck.v1.WatchReportResponse
-	16, // [16:19] is the sub-list for method output_type
-	13, // [13:16] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	13, // 8: phishcheck.v1.EmailSummary.auth:type_name -> phishcheck.v1.AuthSummary
+	1,  // 9: phishcheck.v1.Report.verdict:type_name -> phishcheck.v1.Verdict
+	10, // 10: phishcheck.v1.Report.findings:type_name -> phishcheck.v1.Finding
+	11, // 11: phishcheck.v1.Report.attachments:type_name -> phishcheck.v1.Attachment
+	12, // 12: phishcheck.v1.Report.received_chain:type_name -> phishcheck.v1.ReceivedHop
+	16, // 13: phishcheck.v1.Report.analyzed_at:type_name -> google.protobuf.Timestamp
+	14, // 14: phishcheck.v1.Report.email:type_name -> phishcheck.v1.EmailSummary
+	3,  // 15: phishcheck.v1.PhishCheckService.SubmitEmail:input_type -> phishcheck.v1.SubmitEmailRequest
+	5,  // 16: phishcheck.v1.PhishCheckService.GetReport:input_type -> phishcheck.v1.GetReportRequest
+	7,  // 17: phishcheck.v1.PhishCheckService.WatchReport:input_type -> phishcheck.v1.WatchReportRequest
+	4,  // 18: phishcheck.v1.PhishCheckService.SubmitEmail:output_type -> phishcheck.v1.SubmitEmailResponse
+	6,  // 19: phishcheck.v1.PhishCheckService.GetReport:output_type -> phishcheck.v1.GetReportResponse
+	8,  // 20: phishcheck.v1.PhishCheckService.WatchReport:output_type -> phishcheck.v1.WatchReportResponse
+	18, // [18:21] is the sub-list for method output_type
+	15, // [15:18] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_phishcheck_v1_phishcheck_proto_init() }
@@ -1106,7 +1313,7 @@ func file_phishcheck_v1_phishcheck_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_phishcheck_v1_phishcheck_proto_rawDesc), len(file_phishcheck_v1_phishcheck_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   11,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

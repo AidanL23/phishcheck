@@ -41,5 +41,21 @@
   "filename": "",
   "sha256": "4988622d43d8d611b3c8c34a356c7d7bd82952a23c5c85ed4112f150e884e334",
   "worker_id": "",
-  "analyzed_at": null
+  "analyzed_at": null,
+  "email": {
+    "from_name": "Vendor Invoices",
+    "from_address": "billing@vendor-invoices.example.org",
+    "subject": "Invoice 40817",
+    "date": "Tue, 01 Dec 2026 09:40:00 -0500",
+    "auth": {
+      "server": "mx.example.com",
+      "spf": "pass",
+      "dkim": "pass",
+      "dmarc": "pass",
+      "trusted": true,
+      "dmarc_proves_sender": true,
+      "pass_unproven": false
+    },
+    "attached": false
+  }
 }

@@ -32,7 +32,7 @@ func (r noRecipient) Check(_ context.Context, m *email.Message) []Finding {
 // sender could add a made-up colleague to any mail. Mail to the sender's own
 // address doesn't count: phishing sent in Bcc is often addressed that way.
 func internalMail(m *email.Message) bool {
-	if !trustedDMARCPass(m) {
+	if !TrustedDMARCPass(m) {
 		return false
 	}
 	colleague := false

@@ -126,7 +126,7 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 	// brand. Attackers pass DMARC for their own domains too, so a brand
 	// lure stays HIGH, and LOW still adds to other findings (#52).
 	senderSite := ""
-	if m.From != nil && trustedDMARCPass(m) {
+	if m.From != nil && TrustedDMARCPass(m) {
 		senderSite = m.From.RegisteredDomain // "" when unknown, so it never matches
 	}
 	for _, l := range m.Links {
@@ -160,7 +160,13 @@ func (r linkTextMismatch) Check(_ context.Context, m *email.Message) []Finding {
 		}
 		// %q, as in fromEvidence, so a hidden character in the text shows
 		// as \u200b instead of hiding the trick. Clipped: text can be long.
-		evidence := fmt.Sprintf("text=%s href=%s", quoteClip(shown), email.Clip(l.Href, maxTargetBytes))
+		// The host comes first: a long text or gateway link would push it out
+		// of the line the text report prints.
+		landingHost := l.Host
+		if wrapped {
+			landingHost = targetHost
+		}
+		evidence := fmt.Sprintf("goes to %s; text=%s href=%s", clipAddress(landingHost), quoteClip(shown), email.Clip(l.Href, maxTargetBytes))
 		if wrapped {
 			// Show both: the gateway link as sent and where it really goes.
 			evidence += fmt.Sprintf(" (unwrapped: %s)", email.Clip(target, email.MaxURLBytes))
@@ -505,7 +511,7 @@ func (r urlCredentialsInURL) appendFinding(out []Finding, d destination) []Findi
 		// Username() is decoded, so user%40paypal.com shows as user@paypal.com.
 		// %q escapes anything hidden in it. The password, if any, stays in the
 		// URL rather than being repeated.
-		Evidence: fmt.Sprintf("%s (before @: %s, real host: %s)", d.shown(), quoteClip(u.User.Username()), d.host) + d.via(),
+		Evidence: fmt.Sprintf("real host: %s, before @: %s; %s", clipAddress(d.host), quoteClip(u.User.Username()), d.shown()) + d.via(),
 	})
 }
 
