@@ -549,19 +549,43 @@ func verdictText(r *pb.Report) string {
 func notChecked(r *pb.Report) []string {
 	var out []string
 	// Reports from before v0.4.0 have no summary to tell this by.
-	if r.GetEmail() != nil && !r.GetEmail().GetAuth().GetTrusted() {
-		out = append(out, "SPF, DKIM and DMARC results")
+	if r.GetEmail() != nil {
+		if methods := loginNotChecked(r.GetEmail().GetAuth()); len(methods) > 0 {
+			out = append(out, strings.Join(methods, " and ")+" results")
+		}
 	}
 	for _, note := range []struct{ rule, text string }{
 		{"DNS_LOOKUP_FAILED", "some DNS lookups"},
 		{"ATTACHED_EMAIL_SKIPPED", "an attached email"},
-		{"PARSE_ERROR", "parts that could not be read"},
+		{"PARSE_ERROR", "parts that did not parse cleanly"},
 	} {
 		if slices.ContainsFunc(r.GetFindings(), func(f *pb.Finding) bool { return f.GetRuleId() == note.rule }) {
 			out = append(out, note.text)
 		}
 	}
 	return out
+}
+
+// loginNotChecked names the login checks with no result to go by: from a
+// server that isn't trusted, ended in an error, or a pass that proves nothing.
+// A missing result alone is normal, as Gmail leaves out checks that found
+// nothing to test, but with no usable result at all it names all three.
+func loginNotChecked(a *pb.AuthSummary) []string {
+	var failed []string
+	usable := false
+	for _, m := range []struct{ name, result string }{{"SPF", a.GetSpf()}, {"DKIM", a.GetDkim()}, {"DMARC", a.GetDmarc()}} {
+		switch {
+		case m.result == "":
+		case m.result == "temperror", m.result == "permerror", m.result == "pass" && a.GetPassUnproven():
+			failed = append(failed, m.name)
+		default:
+			usable = true
+		}
+	}
+	if !a.GetTrusted() || !usable {
+		return []string{"SPF, DKIM", "DMARC"}
+	}
+	return failed
 }
 
 // printEmail prints the summary of the email the score is from. Reports

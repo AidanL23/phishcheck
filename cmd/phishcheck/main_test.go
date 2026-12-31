@@ -695,14 +695,17 @@ func TestVerdictText(t *testing.T) {
 
 // A low score means less when checks were missing, so the report names them (#78).
 func TestNotChecked(t *testing.T) {
-	trusted := &pb.EmailSummary{Auth: &pb.AuthSummary{Trusted: true}}
+	summary := func(spf, dkim, dmarc string, unproven bool) *pb.EmailSummary {
+		return &pb.EmailSummary{Auth: &pb.AuthSummary{Trusted: true, Spf: spf, Dkim: dkim, Dmarc: dmarc, PassUnproven: unproven}}
+	}
+	trusted := summary("pass", "fail", "none", false)
 	f := func(ids ...string) (fs []*pb.Finding) {
 		for _, id := range ids {
 			fs = append(fs, &pb.Finding{RuleId: id})
 		}
 		return fs
 	}
-	const login, dns, attached, parse = "SPF, DKIM and DMARC results", "some DNS lookups", "an attached email", "parts that could not be read"
+	const login, dns, attached, parse = "SPF, DKIM and DMARC results", "some DNS lookups", "an attached email", "parts that did not parse cleanly"
 	for _, tt := range []struct {
 		name string
 		r    *pb.Report
@@ -712,6 +715,16 @@ func TestNotChecked(t *testing.T) {
 		// A forged header beside the trusted one takes nothing away.
 		{"an untrusted header too", &pb.Report{Email: trusted, Findings: f("AUTH_RESULTS_UNTRUSTED")}, nil},
 		{"no trusted server", &pb.Report{Email: &pb.EmailSummary{Auth: &pb.AuthSummary{Dmarc: "pass"}}}, []string{login}},
+		{"trusted, but no checks ran", &pb.Report{Email: summary("", "", "", false)}, []string{login}},
+		// Gmail leaves out DKIM for unsigned mail, and DMARC for a domain with no policy.
+		{"trusted, one result", &pb.Report{Email: summary("pass", "", "", false)}, nil},
+		{"every check failed to run", &pb.Report{Email: summary("temperror", "temperror", "permerror", false)}, []string{login}},
+		{"one check failed to run", &pb.Report{Email: summary("pass", "temperror", "pass", false)}, []string{"DKIM results"}},
+		{"two failed to run", &pb.Report{Email: summary("permerror", "pass", "temperror", false)}, []string{"SPF and DMARC results"}},
+		{"only an error", &pb.Report{Email: summary("temperror", "", "", false)}, []string{login}},
+		// In an attached email a failure counts, and a pass may be the sender's own.
+		{"passes that prove nothing", &pb.Report{Email: summary("pass", "pass", "pass", true)}, []string{login}},
+		{"a failure beside such a pass", &pb.Report{Email: summary("pass", "fail", "fail", true)}, []string{"SPF results"}},
 		{"no login results", &pb.Report{Email: &pb.EmailSummary{}}, []string{login}},
 		{"a report from before v0.4.0", &pb.Report{}, nil},
 		{"all, with repeats", &pb.Report{Email: &pb.EmailSummary{}, Findings: f("PARSE_ERROR", "PARSE_ERROR", "DNS_LOOKUP_FAILED", "ATTACHED_EMAIL_SKIPPED", "DNS_LOOKUP_FAILED")},

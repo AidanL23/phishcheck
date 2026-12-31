@@ -15,7 +15,7 @@ Changes to scores or verdicts are always listed.
 - The worker logs a warning when it starts with no trusted mail server. With none set, the text report suggests the server that wrote an email's login results as the value for `PHISHCHECK_TRUSTED_AUTHSERV`. It is never trusted by itself, and scores don't change. With one set that didn't match, the report shows the setting, so a typo stands out. `email.auth.trusted_server` in `--json` has it too. (#77)
 - `email` in the `--json` report and the API: the same summary. It is missing from reports made before this version. (#76)
 
-- The text report has an `unchecked` line under the verdict when something couldn't be checked: login results, DNS lookups, an attached email or unreadable parts. `submit-dir --wait` counts such emails. (#78)
+- The text report has an `unchecked` line under the verdict when something couldn't be checked: login results, DNS lookups, an attached email or parts that did not parse cleanly. With an attached email, failed lookups and parse problems of both emails are listed. `submit-dir --wait` counts such emails. (#78)
 
 ### Changed
 

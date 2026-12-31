@@ -25,7 +25,6 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - For the email that scored lower, the report leaves out the Info notes and the Received chain. Together the two can list 1000 links, and the rest are dropped without a note.
 - A failed SPF, DKIM or DMARC check in the attached email counts only when your trusted server wrote it. If someone at another company forwards the sample, its header names their server and is ignored.
 - Two emails that each score 15 stay `CLEAN`, because the scores aren't added.
-- The report's `unchecked` line is about the email the score is from. A failed DNS lookup in the other one isn't mentioned.
 - An email inside a `.zip`, a `.msg` or a `winmail.dat` isn't read. Only the `.msg` gives a note. An `.eml` beside a `.msg` is still analyzed.
 - A web page saved as `.mhtml` has email headers, so it is analyzed as an email.
 

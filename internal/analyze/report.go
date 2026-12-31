@@ -132,9 +132,10 @@ func attachedNote(evidence string, from *email.Address) rules.Finding {
 // the evidence marked, also those the rule cap left at 0 points. The caller gives these 0 points: the score is one
 // email's. Notes are left out, except those that say something is missing.
 func otherFindings(which string, fs []rules.Finding) []rules.Finding {
+	missing := []string{"ATTACHED_EMAIL_SKIPPED", "DNS_LOOKUP_FAILED", "PARSE_ERROR", TruncatedRuleID}
 	var out []rules.Finding
 	for _, f := range fs {
-		if f.Severity != pb.Severity_SEVERITY_INFO || f.RuleID == "ATTACHED_EMAIL_SKIPPED" || f.RuleID == TruncatedRuleID {
+		if f.Severity != pb.Severity_SEVERITY_INFO || slices.Contains(missing, f.RuleID) {
 			f.Evidence = which + " email: " + email.Clip(f.Evidence, maxFieldBytes)
 			out = append(out, f)
 		}
