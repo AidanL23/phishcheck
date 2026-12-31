@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -219,7 +220,7 @@ func TestEmlFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := emlFiles(dir)
+	got, skipped, err := emlFiles(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,14 +228,17 @@ func TestEmlFiles(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q (regular .eml files only, sorted)", got, want)
 	}
+	if want := []string{"c.eml.bak", "folder.eml", "link.eml", "notes.txt"}; !slices.Equal(skipped, want) {
+		t.Errorf("skipped %q, want %q", skipped, want)
+	}
 
 	t.Run("no eml files", func(t *testing.T) {
-		if _, err := emlFiles(t.TempDir()); err == nil || !strings.Contains(err.Error(), "no .eml files") {
+		if _, _, err := emlFiles(t.TempDir()); err == nil || !strings.Contains(err.Error(), "no .eml files") {
 			t.Errorf("got %v", err)
 		}
 	})
 	t.Run("missing dir is an error, not an empty list", func(t *testing.T) {
-		if _, err := emlFiles(filepath.Join(dir, "nope")); !errors.Is(err, os.ErrNotExist) {
+		if _, _, err := emlFiles(filepath.Join(dir, "nope")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("got %v", err)
 		}
 	})
@@ -246,10 +250,33 @@ func TestEmlFiles(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(odd, "x.eml"), []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := emlFiles(odd); err != nil || len(got) != 1 {
+		if got, _, err := emlFiles(odd); err != nil || len(got) != 1 {
 			t.Errorf("got %q, %v", got, err)
 		}
 	})
+}
+
+func TestPrintSkipped(t *testing.T) {
+	var many []string
+	for i := range 12 {
+		many = append(many, fmt.Sprintf("f%02d", i))
+	}
+	for _, tt := range []struct {
+		skipped []string
+		want    string
+	}{
+		{nil, ""},
+		{[]string{"a.txt", "In\x1b[31mvoice.MSG", "b\r"},
+			"skipped In\\x1b[31mvoice.MSG: an Outlook .msg file, save the email as .eml instead\n" +
+				"skipped, not .eml files: a.txt, b\\r\n"},
+		{many, "skipped, not .eml files: f00, f01, f02, f03, f04, f05, f06, f07, f08, f09 and 2 more\n"},
+	} {
+		var b strings.Builder
+		printSkipped(&b, tt.skipped)
+		if b.String() != tt.want {
+			t.Errorf("printSkipped(%q)\n got %q\nwant %q", tt.skipped, b.String(), tt.want)
+		}
+	}
 }
 
 // A file name is attacker-influenced (mail clients name a saved .eml after
