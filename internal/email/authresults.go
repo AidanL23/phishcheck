@@ -19,7 +19,7 @@ type AuthResult struct {
 	SPFPassed    []string // domains SPF passed for (smtp.mailfrom), lowercased; "" is one the header doesn't name
 	DKIMPassed   []string // domains with a DKIM signature that passed (header.d or header.i), lowercased; "" as in SPFPassed
 	Unchecked    []string // domains whose SPF or DKIM check gave temperror, lowercased; "" as in SPFPassed
-	PassUnproven bool     // a DMARC pass here is no proof: the header was encoded (see ParseAuthResults), or is in an attached email (see parseAttached)
+	PassUnproven bool     // a pass here is no proof, and a DMARC one excuses nothing: the header was encoded (see ParseAuthResults), or is in an attached email (see parseAttached)
 	Trusted      bool
 	Raw          string // the value, decoded if it was encoded; used as evidence
 }

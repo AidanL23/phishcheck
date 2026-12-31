@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -452,15 +453,17 @@ func (t *timeline) line(state string, base, at *timestamppb.Timestamp, detail st
 	fmt.Fprintln(t.w, strings.TrimRight(fmt.Sprintf("%-8s %-9s %s", state, offset, detail), " "))
 }
 
-// maxListed is how many attachments, or findings of one rule, the text report
-// prints. --json has them all.
+// maxListed is how many attachments the text report prints. --json has them
+// all. Findings are never cut here: decoys placed first would hide the one
+// that matters, and the worker already caps them.
 const maxListed = 10
 
 // printReport writes the human-readable report: who the email says it is from,
 // then each finding with what it means and its evidence, highest severity
 // first, then the attachments. Text that came from the email goes through
 // clean() first.
-func printReport(w io.Writer, r *pb.Report) error {
+func printReport(out io.Writer, r *pb.Report) error {
+	w := &bytes.Buffer{} // so one write at the end can report a full disk
 	analyzed := "-"
 	if ts := r.GetAnalyzedAt(); ts != nil { // AsTime on nil gives 1970, which looks like real data
 		analyzed = ts.AsTime().Local().Format(time.DateTime)
@@ -504,7 +507,9 @@ func printReport(w io.Writer, r *pb.Report) error {
 			}
 			fmt.Fprintf(w, "  %s  (%s)\n", name, clean(a.GetContentType(), 60))
 		}
-		printMore(w, "  ", len(as))
+		if n := len(as) - maxListed; n > 0 {
+			fmt.Fprintf(w, "  and %d more (see report --json)\n", n)
+		}
 	}
 
 	// Same idea as submit's sha256 check. The contract says the score is
@@ -513,7 +518,8 @@ func printReport(w io.Writer, r *pb.Report) error {
 	if sum != r.GetScore() {
 		fmt.Fprintf(os.Stderr, "warning: findings add up to %d but score is %d\n", sum, r.GetScore())
 	}
-	return nil
+	_, err := out.Write(w.Bytes())
+	return err
 }
 
 // printEmail prints the summary of the email the score is from. Reports
@@ -529,8 +535,12 @@ func printEmail(w io.Writer, e *pb.EmailSummary) {
 	if a := e.GetFromAddress(); a != "" {
 		addr = "<" + clean(a, 120) + ">"
 	}
-	// The name is cut on its own, so a long one can't push the address out.
-	fmt.Fprintf(w, "from      %s\n", strings.TrimLeft(clean(e.GetFromName(), 80)+" "+addr, " "))
+	// Quoted, or a name like "PayPal <service@paypal.com>" reads as the
+	// address. Cut on its own, so a long one can't push the address out.
+	if name := clean(e.GetFromName(), 80); name != "" {
+		addr = `"` + strings.ReplaceAll(name, `"`, `\"`) + `" ` + addr
+	}
+	fmt.Fprintf(w, "from      %s\n", addr)
 	fmt.Fprintf(w, "subject   %s\n", cmp.Or(clean(e.GetSubject(), 120), "(none)"))
 	fmt.Fprintf(w, "date      %s\n", cmp.Or(clean(e.GetDate(), 60), "(none)"))
 	fmt.Fprintf(w, "auth      %s\n", authLine(e.GetAuth()))
@@ -544,7 +554,10 @@ func authLine(a *pb.AuthSummary) string {
 	result := func(s string) string { return cmp.Or(clean(s, 20), "-") }
 	server := cmp.Or(clean(a.GetServer(), 60), "an unnamed server")
 	trust := "not trusted, so ignored"
+	passed := a.GetSpf() == "pass" || a.GetDkim() == "pass" || a.GetDmarc() == "pass"
 	switch {
+	case a.GetTrusted() && a.GetPassUnproven() && passed:
+		trust = "trusted, but a pass here proves nothing, as the sender may have written it"
 	case a.GetTrusted() && a.GetDmarc() == "pass" && !a.GetDmarcProvesSender():
 		trust = "trusted, but this DMARC pass doesn't prove the sender"
 	case a.GetTrusted():
@@ -568,18 +581,10 @@ func printFindings(w io.Writer, fs []*pb.Finding) int32 {
 	if d := fs[0].GetDescription(); d != "" {
 		fmt.Fprintf(w, "    %s\n", clean(d, 0))
 	}
-	for _, f := range fs[:min(len(fs), maxListed)] {
+	for _, f := range fs {
 		fmt.Fprintf(w, "    > %s\n", clean(f.GetEvidence(), 200)) // truncated here; --json has the full evidence
 	}
-	printMore(w, "    ", len(fs))
 	return points
-}
-
-// printMore says how many of n were left out.
-func printMore(w io.Writer, indent string, n int) {
-	if n > maxListed {
-		fmt.Fprintf(w, "%sand %d more (see report --json)\n", indent, n-maxListed)
-	}
 }
 
 // jsonOpts controls --json output.

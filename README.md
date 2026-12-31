@@ -28,7 +28,7 @@ QUEUED   0.0s
 RUNNING  +1.6ms    (ab39a6152e9d-cf72)
 DONE     +69.5ms
 verdict   LIKELY_PHISHING (score 60)
-from      Payment Alerts <alerts@payment-alerts.example.org>
+from      "Payment Alerts" <alerts@payment-alerts.example.org>
 subject   You sent a payment
 date      Tue, 01 Dec 2026 09:30:00 -0500
 auth      spf=pass dkim=pass dmarc=pass (from mx.example.com, not trusted, so ignored)
@@ -72,7 +72,7 @@ The client has three commands. `make build` puts it at `bin/phishcheck`, or use 
 
 | Command | What it does |
 |---|---|
-| `phishcheck submit <file.eml> --wait` | Analyzes one email and prints the report. Long evidence and lists are cut; `--json` has everything |
+| `phishcheck submit <file.eml> --wait` | Analyzes one email and prints the report. Long evidence and attachment lists are cut; `--json` has everything |
 | `phishcheck submit-dir <dir> --wait` | Analyzes a folder and prints a table of verdicts |
 | `phishcheck report <job-id> --json` | Prints a stored report again, here as JSON |
 

@@ -416,7 +416,7 @@ func TestPrintReportExplains(t *testing.T) {
 		Attachments: []*pb.Attachment{{Filename: "a.pdf", ContentType: "application/pdf"}, {ContentType: "image/png"}},
 	}
 	const want = `verdict   SUSPICIOUS (score 45)
-from      PayPal <a@evil.net>
+from      "PayPal" <a@evil.net>
 subject   Hi
 date      Tue, 1 Dec
 auth      spf=fail dkim=- dmarc=fail (from mx.example.com, trusted)
@@ -446,7 +446,8 @@ attachments (2)
 		t.Errorf("got:\n%s\nwant:\n%s", out.String(), want)
 	}
 
-	// Long lists are cut, and say so. Every point still counts.
+	// A long attachment list is cut, and says so. Findings never are, or
+	// decoys placed first would hide the one that matters.
 	r.Findings, r.Attachments, r.Score = nil, nil, 12
 	for i := range 12 {
 		r.Findings = append(r.Findings, &pb.Finding{RuleId: "R", Points: 1, Evidence: fmt.Sprintf("e%d", i)})
@@ -456,8 +457,8 @@ attachments (2)
 	if stderr := captureStderr(t, func() { _ = printReport(&out, r) }); stderr != "" {
 		t.Errorf("unexpected warning %q", stderr)
 	}
-	if got := out.String(); strings.Count(got, "and 2 more (see report --json)") != 2 || strings.Contains(got, "e10") || strings.Contains(got, "f10") {
-		t.Errorf("lists not cut at 10:\n%s", got)
+	if got := out.String(); strings.Count(got, "and 2 more (see report --json)") != 1 || strings.Contains(got, "f10") || !strings.Contains(got, "> e11\n") {
+		t.Errorf("want every finding, and attachments cut at 10:\n%s", got)
 	}
 }
 
@@ -502,6 +503,12 @@ func TestPrintEmailCases(t *testing.T) {
 				"auth      spf=pass dkim=- dmarc=- (from an unnamed server, not trusted, so ignored)\n"},
 		{"a pass that proves nothing", &pb.EmailSummary{FromAddress: "a@b.c", Subject: "s", Date: "d", Auth: &pb.AuthSummary{Server: "mx", Dmarc: "pass", Trusted: true}},
 			"from      <a@b.c>\nsubject   s\ndate      d\nauth      spf=- dkim=- dmarc=pass (from mx, trusted, but this DMARC pass doesn't prove the sender)\n"},
+		{"a name that imitates an address", &pb.EmailSummary{FromName: `X" <service@paypal.com> "`, FromAddress: "a@evil.net", Subject: "s", Date: "d"},
+			`from      "X\" <service@paypal.com> \"" <a@evil.net>` + "\nsubject   s\ndate      d\nauth      no SPF, DKIM or DMARC results in the email\n"},
+		{"SPF pass in an attached email", &pb.EmailSummary{FromAddress: "a@b.c", Subject: "s", Date: "d", Auth: &pb.AuthSummary{Server: "mx", Spf: "pass", Dmarc: "none", Trusted: true, PassUnproven: true}},
+			"from      <a@b.c>\nsubject   s\ndate      d\nauth      spf=pass dkim=- dmarc=none (from mx, trusted, but a pass here proves nothing, as the sender may have written it)\n"},
+		{"failures in an attached email", &pb.EmailSummary{FromAddress: "a@b.c", Subject: "s", Date: "d", Auth: &pb.AuthSummary{Server: "mx", Dmarc: "fail", Trusted: true, PassUnproven: true}},
+			"from      <a@b.c>\nsubject   s\ndate      d\nauth      spf=- dkim=- dmarc=fail (from mx, trusted)\n"},
 		{"a pass that counts", &pb.EmailSummary{FromAddress: "a@b.c", Subject: "s", Date: "d", Auth: &pb.AuthSummary{Server: "mx", Dmarc: "pass", Trusted: true, DmarcProvesSender: true}},
 			"from      <a@b.c>\nsubject   s\ndate      d\nauth      spf=- dkim=- dmarc=pass (from mx, trusted)\n"},
 	} {
@@ -512,6 +519,18 @@ func TestPrintEmailCases(t *testing.T) {
 		}
 	}
 }
+
+// A report that could not be written, as on a full disk, must not exit 0.
+func TestPrintReportWriteError(t *testing.T) {
+	full := errors.New("disk full")
+	if err := printReport(failWriter{full}, &pb.Report{}); !errors.Is(err, full) {
+		t.Errorf("err = %v, want %v", err, full)
+	}
+}
+
+type failWriter struct{ err error }
+
+func (w failWriter) Write([]byte) (int, error) { return 0, w.err }
 
 func TestPrintReportEmptyAndMismatch(t *testing.T) {
 	r := &pb.Report{Verdict: pb.Verdict_VERDICT_CLEAN, Score: 7} // no findings, no timestamp

@@ -32,6 +32,8 @@ func TestSummary(t *testing.T) {
 		{"failures in a lower trusted header", "Authentication-Results: mx.example.com; spf=pass; dkim=pass; " + pass +
 			"\nAuthentication-Results: mx.example.com; spf=fail; dkim=fail; dmarc=fail\n",
 			&pb.AuthSummary{Server: "mx.example.com", Spf: "fail", Dkim: "fail", Dmarc: "fail", Trusted: true}},
+		{"a softfail below a fail", "Authentication-Results: mx.example.com; spf=fail\nAuthentication-Results: mx.example.com; spf=softfail\n",
+			&pb.AuthSummary{Server: "mx.example.com", Spf: "fail", Trusted: true}},
 		{"a pass in a lower trusted header", "Authentication-Results: mx.example.com; spf=none\nAuthentication-Results: mx.example.com; " + pass + "\n",
 			&pb.AuthSummary{Server: "mx.example.com", Spf: "none", Trusted: true}},
 		{"pass and fail in one header", "Authentication-Results: mx.example.com; " + pass + "; dmarc=fail header.from=evil.net\n",
@@ -59,7 +61,7 @@ func TestSummaryOfForwardedEmail(t *testing.T) {
 	}
 	e := run(t, forward(colleague, string(raw))).GetEmail()
 	if !e.GetAttached() || e.GetFromAddress() != "alerts@payment-alerts.example.org" ||
-		e.GetAuth().GetDmarc() != "pass" || !e.GetAuth().GetTrusted() || e.GetAuth().GetDmarcProvesSender() {
+		e.GetAuth().GetDmarc() != "pass" || !e.GetAuth().GetTrusted() || e.GetAuth().GetDmarcProvesSender() || !e.GetAuth().GetPassUnproven() {
 		t.Errorf("attached email's summary: %v", e)
 	}
 	e = run(t, forward("From: Bonus <bonus@win4892.onmicrosoft.com>\nTo: soc@example.com\nSubject: x\n", noAuthResults)).GetEmail()

@@ -62,7 +62,8 @@
       "dkim": "pass",
       "dmarc": "pass",
       "trusted": true,
-      "dmarc_proves_sender": false
+      "dmarc_proves_sender": false,
+      "pass_unproven": true
     },
     "attached": true
   }

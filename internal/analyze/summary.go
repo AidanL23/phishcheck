@@ -50,7 +50,7 @@ func summarizeAuth(m *email.Message) *pb.AuthSummary {
 			continue
 		}
 		low := authSummary(ar)
-		if low.Spf == "fail" || low.Spf == "softfail" {
+		if low.Spf == "fail" || low.Spf == "softfail" && out.Spf != "fail" {
 			out.Spf = low.Spf
 		}
 		if low.Dkim == "fail" {
@@ -69,6 +69,8 @@ func authSummary(ar email.AuthResult) *pb.AuthSummary {
 		Spf:    email.Clip(ar.SPF, maxFieldBytes),
 		Dkim:   email.Clip(ar.DKIM, maxFieldBytes),
 		Dmarc:  email.Clip(ar.DMARC, maxFieldBytes),
+
+		PassUnproven: ar.PassUnproven,
 	}
 	if ar.DMARCFailed { // beside a pass for another From
 		out.Dmarc = "fail"
