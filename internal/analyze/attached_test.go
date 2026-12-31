@@ -221,3 +221,25 @@ func (r *deadlines) LookupMX(ctx context.Context, name string) ([]*net.MX, error
 	}
 	return r.Resolver.LookupMX(ctx, name)
 }
+
+// Checks that failed on the email the score isn't from are still reported: it
+// might have scored higher with them (#78).
+func TestOtherEmailsFailedChecksAreReported(t *testing.T) {
+	dns := healthyDNS("example.com", "example.org")
+	dns.Err = map[string]error{"slow.example.net": dnstest.Timeout("slow.example.net")}
+	outer := "From: Bad <a@slow.example.net>\nReply-To: <<>\nTo: soc@example.com\nSubject: Fwd\n"
+	r, err := analyze.Run(context.Background(), []byte(forward(outer, noAuthResults)), analyze.Deps{
+		TrustedAuthserv: trusted, Resolver: dns, DNSTimeout: time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.GetEmail().GetAttached() {
+		t.Fatal("want the score from the attached email")
+	}
+	for _, id := range []string{"DNS_LOOKUP_FAILED", "PARSE_ERROR"} {
+		if n := note(r, id); !strings.HasPrefix(n, "outer email: ") {
+			t.Errorf("%s of the outer email = %q, want it reported", id, n)
+		}
+	}
+}

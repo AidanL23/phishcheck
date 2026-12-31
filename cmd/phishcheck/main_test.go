@@ -361,7 +361,7 @@ func TestPrintReport(t *testing.T) {
 	})
 	got := out.String()
 
-	if !strings.HasPrefix(got, "verdict   LIKELY_PHISHING (score 26)\n") {
+	if !strings.HasPrefix(got, "verdict   High risk (score 26)\n") {
 		t.Errorf("header wrong:\n%s", got)
 	}
 	if !onlyGraphicLines(got) {
@@ -415,7 +415,7 @@ func TestPrintReportExplains(t *testing.T) {
 		},
 		Attachments: []*pb.Attachment{{Filename: "a.pdf", ContentType: "application/pdf"}, {ContentType: "image/png"}},
 	}
-	const want = `verdict   SUSPICIOUS (score 45)
+	const want = `verdict   Suspicious (score 45)
 from      "PayPal" <a@evil.net>
 subject   Hi
 date      Tue, 1 Dec
@@ -633,7 +633,8 @@ func TestPrintDirTable(t *testing.T) {
 		{file: "a.eml", jobID: "j1", report: &pb.Report{Verdict: pb.Verdict_VERDICT_CLEAN, WorkerId: "w1"}},
 		{file: "b\x1b.eml", err: errors.New("is empty")}, // upload failed: no job
 		{file: "c.eml", jobID: "j3", err: errors.New("job j3 failed: boom")},
-		{file: "d.eml", jobID: "j4", report: &pb.Report{Verdict: pb.Verdict_VERDICT_SUSPICIOUS, Score: 40, WorkerId: "w2"}},
+		{file: "d.eml", jobID: "j4", report: &pb.Report{Verdict: pb.Verdict_VERDICT_SUSPICIOUS, Score: 40, WorkerId: "w2",
+			Findings: []*pb.Finding{{RuleId: "DNS_LOOKUP_FAILED"}}}},
 	}
 	var out bytes.Buffer
 	stderr := captureStderr(t, func() {
@@ -647,10 +648,10 @@ func TestPrintDirTable(t *testing.T) {
 	}
 	checks := [][]string{
 		{"FILE", "VERDICT", "SCORE", "WORKER", "JOB"},
-		{"a.eml", "CLEAN", "0", "w1", "j1"},
+		{"a.eml", "Nothing", "found", "0", "w1", "j1"},
 		{`b\x1b.eml`, "ERROR", "-", "-", "-"},
 		{"c.eml", "ERROR", "-", "-", "j3"},
-		{"d.eml", "SUSPICIOUS", "40", "w2", "j4"},
+		{"d.eml", "Suspicious", "40", "w2", "j4"},
 	}
 	for i, want := range checks {
 		if got := strings.Fields(lines[i]); !slices.Equal(got, want) {
@@ -664,6 +665,82 @@ func TestPrintDirTable(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "4 files, 2 workers: w1=1 w2=1") {
 		t.Errorf("worker summary wrong: %q", stderr)
+	}
+	if !strings.Contains(stderr, "not fully checked: 1 of 2 emails") {
+		t.Errorf("the unchecked email isn't counted: %q", stderr)
+	}
+}
+
+// The text says "nothing found", never "clean", which sounds like a promise (#78).
+func TestVerdictText(t *testing.T) {
+	for _, tt := range []struct {
+		verdict pb.Verdict
+		score   int32
+		want    string
+	}{
+		{pb.Verdict_VERDICT_CLEAN, 0, "Nothing found"},
+		{pb.Verdict_VERDICT_CLEAN, 5, "Low score"},
+		{pb.Verdict_VERDICT_CLEAN, 19, "Low score"},
+		{pb.Verdict_VERDICT_SUSPICIOUS, 20, "Suspicious"},
+		{pb.Verdict_VERDICT_LIKELY_PHISHING, 50, "High risk"},
+		{pb.Verdict_VERDICT_LIKELY_PHISHING, 145, "High risk"}, // no upper limit
+		{pb.Verdict_VERDICT_UNSPECIFIED, 0, "UNSPECIFIED"},     // a failed analysis must not look like nothing found
+		{pb.Verdict(99), 0, "99"},
+	} {
+		if got := verdictText(&pb.Report{Verdict: tt.verdict, Score: tt.score}); got != tt.want {
+			t.Errorf("%v, %d: got %q, want %q", tt.verdict, tt.score, got, tt.want)
+		}
+	}
+}
+
+// A low score means less when checks were missing, so the report names them (#78).
+func TestNotChecked(t *testing.T) {
+	summary := func(spf, dkim, dmarc string, unproven bool) *pb.EmailSummary {
+		return &pb.EmailSummary{Auth: &pb.AuthSummary{Trusted: true, Spf: spf, Dkim: dkim, Dmarc: dmarc, PassUnproven: unproven}}
+	}
+	trusted := summary("pass", "fail", "none", false)
+	f := func(ids ...string) (fs []*pb.Finding) {
+		for _, id := range ids {
+			fs = append(fs, &pb.Finding{RuleId: id})
+		}
+		return fs
+	}
+	const login, dns, attached, parse = "SPF, DKIM and DMARC results", "some DNS lookups", "an attached email", "parts that did not parse cleanly"
+	for _, tt := range []struct {
+		name string
+		r    *pb.Report
+		want []string
+	}{
+		{"everything checked", &pb.Report{Email: trusted, Findings: f("URL_IP_HOST", "FINDINGS_TRUNCATED")}, nil},
+		// A forged header beside the trusted one takes nothing away.
+		{"an untrusted header too", &pb.Report{Email: trusted, Findings: f("AUTH_RESULTS_UNTRUSTED")}, nil},
+		{"no trusted server", &pb.Report{Email: &pb.EmailSummary{Auth: &pb.AuthSummary{Dmarc: "pass"}}}, []string{login}},
+		{"trusted, but no checks ran", &pb.Report{Email: summary("", "", "", false)}, []string{login}},
+		// Gmail leaves out DKIM for unsigned mail, and DMARC for a domain with no policy.
+		{"trusted, one result", &pb.Report{Email: summary("pass", "", "", false)}, nil},
+		{"every check failed to run", &pb.Report{Email: summary("temperror", "temperror", "permerror", false)}, []string{login}},
+		{"one check failed to run", &pb.Report{Email: summary("pass", "temperror", "pass", false)}, []string{"DKIM results"}},
+		{"two failed to run", &pb.Report{Email: summary("permerror", "pass", "temperror", false)}, []string{"SPF and DMARC results"}},
+		{"only an error", &pb.Report{Email: summary("temperror", "", "", false)}, []string{login}},
+		// In an attached email a failure counts, and a pass may be the sender's own.
+		{"passes that prove nothing", &pb.Report{Email: summary("pass", "pass", "pass", true)}, []string{login}},
+		{"a failure beside such a pass", &pb.Report{Email: summary("pass", "fail", "fail", true)}, []string{"SPF results"}},
+		{"no login results", &pb.Report{Email: &pb.EmailSummary{}}, []string{login}},
+		{"a report from before v0.4.0", &pb.Report{}, nil},
+		{"all, with repeats", &pb.Report{Email: &pb.EmailSummary{}, Findings: f("PARSE_ERROR", "PARSE_ERROR", "DNS_LOOKUP_FAILED", "ATTACHED_EMAIL_SKIPPED", "DNS_LOOKUP_FAILED")},
+			[]string{login, dns, attached, parse}},
+	} {
+		if got := notChecked(tt.r); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: got %q, want %q", tt.name, got, tt.want)
+		}
+	}
+
+	var out bytes.Buffer
+	if err := printReport(&out, &pb.Report{Verdict: pb.Verdict_VERDICT_CLEAN, Findings: f("DNS_LOOKUP_FAILED", "PARSE_ERROR")}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "verdict   Nothing found (score 0)\nunchecked " + dns + "; " + parse + "\n"; !strings.HasPrefix(out.String(), want) {
+		t.Errorf("got:\n%s\nwant it to start:\n%s", out.String(), want)
 	}
 }
 

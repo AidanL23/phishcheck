@@ -77,7 +77,16 @@ I could test this only on made-up emails: none of the 9,160 real ones I tune on 
 
 A file that isn't an email, such as a saved web page or an Outlook `.msg`, now fails with a clear message. The parser reads almost anything as an email with no headers, and 0, `CLEAN` is the wrong answer for a file nobody analyzed.
 
-## 9. What would I build next, and in what order?
+## 9. Why does the report never say "clean"?
+"Clean" sounds like a promise that the email is safe. It only ever meant that the rules added up to less than 20 points, and 5% of the phishing emails I tune on score 0. So the text report says "Nothing found" for 0 and "Low score" for 1 to 19, and a line under the verdict names what couldn't be checked.
+
+"Likely phishing" claimed too much the other way. The rules find forged senders and misleading links, and ordinary spam has those too. "High risk" says what the score supports: don't trust this sender. There is no separate spam verdict, because the two look alike to the rules, and phishing wrongly marked as spam would be ignored.
+
+The score has no upper limit: more warning signs always mean a higher score, and the strongest cases come out around 100. I didn't cap or stretch it to 100, because it would then look like a percentage, and it isn't a probability.
+
+`--json` and the API keep the old names, such as `VERDICT_CLEAN`, so scripts don't break.
+
+## 10. What would I build next, and in what order?
 First I worked through the GitHub issues, because new features don't help if the verdicts can't be trusted. I fixed detection gaps such as unusual IP addresses, wrapped links and disguised names, then the queue losing jobs. Last, I collected legitimate mail, measured the false positives and fixed the main causes I could see.
 
 The Docker setup can now be given a trusted server too, so it flags less honest mail. It still trusts none by default, because only the user knows which server received their mail.

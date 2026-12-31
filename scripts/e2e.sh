@@ -147,7 +147,7 @@ cli submit "$SAMPLE" --wait
 JOB=$(printf '%s\n' "$OUT" | head -1)
 check "exit 0" [ "$RC" -eq 0 ]
 check "first stdout line is the job ID (a UUID)" is_uuid "$JOB"
-check "report says CLEAN, score 0" grep -q '^verdict   CLEAN (score 0)$' <<<"$OUT"
+check "report says nothing found, score 0" grep -q '^verdict   Nothing found (score 0)$' <<<"$OUT"
 check "report names the file" grep -q '^file      clean.eml$' <<<"$OUT"
 # §2.6 moved the worker ID onto the RUNNING line and gave each phase an offset:
 #   QUEUED   0.0s
@@ -267,7 +267,7 @@ for i in 1 2 3 4 5; do cp "$SAMPLE" "$WORK/batch/sample-$i.eml"; done
 cli submit-dir "$WORK/batch" --wait
 check "exit is non-zero because one file failed" [ "$RC" -ne 0 ]
 check "says 1 of 6 failed" grep -q "1 of 6 files failed" <<<"$ERR"
-check "5 CLEAN rows in the table" [ "$(grep -c '^sample-[1-5]\.eml  *CLEAN' <<<"$OUT")" = 5 ]
+check "5 'Nothing found' rows in the table" [ "$(grep -c '^sample-[1-5]\.eml  *Nothing found' <<<"$OUT")" = 5 ]
 check "the empty file is an ERROR row" grep -Eq '^zz-empty\.eml +ERROR' <<<"$OUT"
 check "nothing left pending" no_pending
 check "stream is empty" empty_stream

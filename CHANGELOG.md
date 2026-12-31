@@ -15,8 +15,11 @@ Changes to scores or verdicts are always listed.
 - The worker logs a warning when it starts with no trusted mail server. With none set, the text report suggests the server that wrote an email's login results as the value for `PHISHCHECK_TRUSTED_AUTHSERV`. It is never trusted by itself, and scores don't change. With one set that didn't match, the report shows the setting, so a typo stands out. `email.auth.trusted_server` in `--json` has it too. (#77)
 - `email` in the `--json` report and the API: the same summary. It is missing from reports made before this version. (#76)
 
+- The text report has an `unchecked` line under the verdict when something couldn't be checked: login results, DNS lookups, an attached email or parts that did not parse cleanly. With an attached email, failed lookups and parse problems of both emails are listed. `submit-dir --wait` counts such emails. (#78)
+
 ### Changed
 
+- The text report and the `submit-dir` table use clearer verdicts: "Nothing found" (score 0) and "Low score" (1 to 19) instead of `CLEAN`, "Suspicious", and "High risk" instead of `LIKELY_PHISHING`. A script that reads the text needs a change. `--json`, the API and scores are the same. (#78)
 - `PHISHCHECK_TRUSTED_AUTHSERV` works with the `;` that follows the name in the header. Before, `mx.google.com;` trusted nothing, so scores can change if yours was set that way. A value that can't be a server's name, such as `spf=pass` or a list of names, stops the worker and the API at startup. (#77)
 - Evidence starts with the part that matters: `dmarc=fail` for the `AUTH_*` rules, the link's real host for `LINK_TEXT_MISMATCH` and `URL_CREDENTIALS_IN_URL`. A script that reads their `evidence` in `--json` may need a change. Scores are the same. (#76)
 - A file that isn't an email, such as a saved web page, fails with a clear message instead of scoring `CLEAN`. An Outlook `.msg` file fails with advice to save it as `.eml`. (#75)
