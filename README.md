@@ -67,7 +67,7 @@ The client has three commands. `make build` puts it at `bin/phishcheck`, or use 
 - **Outlook on the web and new Outlook:** open the message, then ⋯ > save or download it as EML.
 - **An Outlook that saves only `.msg`:** `.msg` files can't be read. Attach the message to a new email to yourself, then save that email as `.eml` in Outlook on the web.
 
-**Forwarded as an attachment** works too: when the `.eml` holds one attached email, both are analyzed, and the report is about the one with the higher score. An `ATTACHED_EMAIL` note says which.
+**Forwarded as an attachment** works too: when the `.eml` holds one attached email, both are analyzed and the higher score counts. An `ATTACHED_EMAIL` note says which one that is. What was found in the other is listed too, marked and worth 0 points.
 
 <!-- Update these scores if weights or trust settings change -->
 **What to expect from the samples:** most sender domains are made up, so `SENDER_DOMAIN_NXDOMAIN` is common. Three attack samples come out `CLEAN`:
@@ -218,8 +218,8 @@ Only the file name and first bytes are read, except for an attached email, which
 | ID | Severity | Means |
 |---|---|---|
 | `PARSE_ERROR` | Info | Part of the email didn't parse cleanly or was cut, so rules may have missed something |
-| `ATTACHED_EMAIL` | Info | Another email is attached. Gives both scores, and says which of the two the report is about |
-| `ATTACHED_EMAIL_SKIPPED` | Info | An attached email was not analyzed: there were several, it was inside another attached one, or it couldn't be read |
+| `ATTACHED_EMAIL` | Info | Another email is attached. Gives both scores, and says which of the two counts. Findings from the other one start with `outer email:` or `attached email:` and have 0 points |
+| `ATTACHED_EMAIL_SKIPPED` | Info | An attached email was not analyzed: there were several, it was inside another attached one, it is an Outlook `.msg`, or it couldn't be read |
 | `FINDINGS_TRUNCATED` | Info | One rule had more than 20 findings, and the rest were left out |
 
 **The 42 listed brands:** PayPal, Microsoft, Apple, Amazon, Google, Netflix, DocuSign, DHL, FedEx, UPS, Chase, Bank of America, Wells Fargo, LinkedIn, Dropbox, Crypto.com, Correios, Bradesco, Ledger, Trust Wallet, MetaMask, Mercado Pago, Detran, Receita Federal, Coinbase, Binance, OpenSea, Trezor, Ripple, Nubank, Banco do Brasil, Itaú, Lidl, ADAC, AOK, McAfee, Costco, Walmart, Home Depot, Harbor Freight, Temu and AARP. "Ledger", "Ripple" and "McAfee" are also ordinary words or names, so on their own they count only when the mail is about the brand.

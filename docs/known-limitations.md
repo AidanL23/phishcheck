@@ -22,10 +22,10 @@ The README lists the limitations most likely to matter. This page has the rest: 
 ### Attached emails
 
 - Only a single attached email is analyzed, and only one level deep. Several, or one inside another, give an Info note and add no points.
-- The report shows the findings, links and attachments of one of the two emails, the one with the higher score. For the other it gives only the score. To see its findings, save it as its own `.eml`.
+- For the email that scored lower, the report leaves out the Info notes and the Received chain. Together the two can list 1000 links, and the rest are dropped without a note.
 - A failed SPF, DKIM or DMARC check in the attached email counts only when your trusted server wrote it. If someone at another company forwards the sample, its header names their server and is ignored.
 - Two emails that each score 15 stay `CLEAN`, because the scores aren't added.
-- An email inside a `.zip`, a `.msg` or a `winmail.dat` isn't read. Only the `.msg` gives a note.
+- An email inside a `.zip`, a `.msg` or a `winmail.dat` isn't read. Only the `.msg` gives a note. An `.eml` beside a `.msg` is still analyzed.
 - A web page saved as `.mhtml` has email headers, so it is analyzed as an email.
 
 ### Sender names

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jhillyerd/enmime/v2"
+	"github.com/jhillyerd/enmime/v2/mediatype"
 )
 
 // parser is shared by all workers; ReadEnvelope never mutates it.
@@ -16,7 +17,18 @@ var parser = enmime.NewParser(
 	enmime.DisableTextConversion(true),
 	// Real mail has a few parts; thousands is a resource-exhaustion attempt.
 	enmime.MaxMIMEParts(500),
+	enmime.SetCustomParseMediaType(parseMediaType),
 )
+
+// parseMediaType is enmime's own, except that an attached email never has a
+// boundary: with one, enmime looks for parts in it and drops its content.
+func parseMediaType(ctype string) (string, map[string]string, []string, error) {
+	mtype, params, invalid, err := mediatype.Parse(ctype)
+	if isEmailType(mtype) {
+		delete(params, "boundary")
+	}
+	return mtype, params, invalid, err
+}
 
 // Options carries the config values Parse needs. The caller fills it from config,
 // so the email package never imports internal/config.
@@ -33,12 +45,16 @@ func Parse(raw []byte, opts Options) (*Message, error) {
 // parse is Parse; nested is true for an attached email, in which no login
 // result proves a pass and attached emails are not read.
 func parse(raw []byte, opts Options, nested bool) (*Message, error) {
-	if err := checkFormat(raw); err != nil {
-		return nil, err
-	}
 	// Hash before parsing so even a failed parse can be traced to its file.
 	sum := sha256.Sum256(raw)
 	m := &Message{RawSHA256: hex.EncodeToString(sum[:])}
+
+	// A blank line would end the headers before the first one, and a byte
+	// order mark would hide it.
+	raw = bytes.TrimLeft(raw, "\ufeff \t\r\n")
+	if err := checkFormat(raw); err != nil {
+		return nil, err
+	}
 
 	env, err := parser.ReadEnvelope(bytes.NewReader(raw))
 	if err != nil {

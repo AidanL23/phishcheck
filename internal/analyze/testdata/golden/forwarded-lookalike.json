@@ -20,7 +20,7 @@
     {
       "rule_id": "ATTACHED_EMAIL",
       "severity": "SEVERITY_INFO",
-      "description": "Another email is attached to the submitted one. Both were analyzed, and the report is about the one with the higher score. In the attached email, an SPF, DKIM or DMARC failure counts, but a pass proves nothing",
+      "description": "Another email is attached to the submitted one. Both were analyzed, and the score is that of the higher one. In the attached email, a failed SPF, DKIM or DMARC check counts, but a DMARC pass excuses nothing",
       "evidence": "attached email 30, outer email 0; about the attached one, from alerts@payment-alerts.example.org",
       "points": 0
     }
@@ -28,7 +28,14 @@
   "urls": [
     "https://paypa1.com/disputes"
   ],
-  "attachments": [],
+  "attachments": [
+    {
+      "filename": "You sent a payment.eml",
+      "content_type": "message/rfc822",
+      "sha256": "6adde5d4a0adc5b2ededbd841ae17c4b5a113674c4ab6bdc5318b98b58cbb801",
+      "size_bytes": "720"
+    }
+  ],
   "received_chain": [
     {
       "index": 0,

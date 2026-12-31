@@ -16,7 +16,8 @@ import (
 // limit is 4 MB, and a 25 MB email can hold enough links to go past it.
 // Worst case: even 25 rules x 20 findings x ~2 KB evidence is about 1 MB,
 // and Report.urls is at most 1000 links x ~2 KB (email.MaxURLBytes), about
-// 2 MB, so a report stays under 3 MB. If you change a number, redo this sum.
+// 2 MB, so a report stays under 3 MB without the parts in report.go, and under gRPC's
+// 4 MB with them. If you change a number, redo this sum.
 const (
 	MaxFindingsPerRule = 20
 	MaxEvidenceBytes   = 2048

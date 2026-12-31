@@ -8,13 +8,14 @@ Changes to scores or verdicts are always listed.
 
 ### Added
 
-- A phishing email forwarded as an attachment is analyzed. When an email holds one attached email, both are scored, and the report is about the one with the higher score. Such mail scored `CLEAN` before, so scores can rise. In the attached email, an SPF, DKIM or DMARC failure from your trusted server counts, but a pass is never believed. (#75)
-- `ATTACHED_EMAIL` (Info) says which of the two emails the report is about, and `ATTACHED_EMAIL_SKIPPED` (Info) that an attached email was not analyzed. (#75)
+- A phishing email forwarded as an attachment is analyzed. When an email holds one attached email, both are scored and the higher score counts. Links, attachments and findings of the other one are listed too, for 0 points. Such mail scored `CLEAN` before, so scores can rise. In the attached email, an SPF, DKIM or DMARC failure from your trusted server counts, but a DMARC pass excuses nothing. (#75)
+- `ATTACHED_EMAIL` (Info) says which of the two emails the score is from, and `ATTACHED_EMAIL_SKIPPED` (Info) that an attached email was not analyzed. (#75)
 - `submit-dir` names the files it skipped. (#75)
 
 ### Changed
 
 - A file that isn't an email, such as a saved web page, fails with a clear message instead of scoring `CLEAN`. An Outlook `.msg` file fails with advice to save it as `.eml`. (#75)
+- An email whose file starts with a blank line or a byte order mark has its headers read. Before, its sender and subject were missed, so its score can change. (#75)
 
 ## [0.3.0] - 2026-12-27
 

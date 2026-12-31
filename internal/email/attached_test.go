@@ -7,7 +7,9 @@ import (
 	"testing"
 )
 
-const innerMail = "Authentication-Results: mx.example.com; dmarc=pass header.from=evil.example.net\r\n" +
+const authLine = "Authentication-Results: mx.example.com; dmarc=pass header.from=evil.example.net\r\n"
+
+const innerMail = authLine +
 	"From: Bank <a@evil.example.net>\r\nTo: v@example.com\r\nSubject: inner\r\n\r\nhttps://evil.example.net/x\r\n"
 
 // wrap builds an email with one part per entry of parts, each given with its
@@ -48,6 +50,12 @@ func TestParseAttachedEmail(t *testing.T) {
 		{"an .eml sent as a plain file", wrap("b", file("application/octet-stream", "Invoice.EML", innerMail)), true, "", ""},
 		{"the whole body", strings.Replace(innerMail, "Subject: inner\r\n", "Subject: outer\r\nContent-Type: message/rfc822\r\n", 1) + innerMail, true, "", ""},
 		{"nested", wrap("b", rfc822(wrap("c", rfc822(innerMail)))), true, "", "inside the attached one"},
+		{"blank lines first", wrap("b", rfc822("\r\n \r\n"+innerMail)), true, "", ""},
+		{"a byte order mark first", wrap("b", rfc822("\ufeff"+strings.TrimPrefix(innerMail, authLine))), true, "", ""},
+		{"a digest", strings.Replace(wrap("b", "\r\n"+innerMail), "multipart/mixed", "multipart/digest", 1), true, "", ""},
+		{"a container named .eml", strings.Replace(wrap("b", rfc822(innerMail)), "boundary=b", "boundary=b; name=x.eml", 1), true, "", ""},
+		{"a boundary on the attached email", wrap("b", strings.Replace(rfc822(innerMail), "rfc822", "rfc822; boundary=zz", 1)), true, "", ""},
+		{"an .msg beside it", wrap("b", rfc822(innerMail), file("application/octet-stream", "x.msg", oleHeader), file("application/vnd.ms-outlook", "y", oleHeader)), true, "2 Outlook .msg files", ""},
 		{"several", wrap("b", rfc822(innerMail), rfc822(innerMail)), false, "2 attached emails", ""},
 		{"an Outlook .msg", wrap("b", file("application/vnd.ms-outlook", "x.msg", oleHeader+"rest")), false, ".msg", ""},
 		{"not an email", wrap("b", file("message/rfc822", "x.eml", "<html>hi</html>")), false, "not an email", ""},
@@ -67,6 +75,9 @@ func TestParseAttachedEmail(t *testing.T) {
 			}
 			checkSkipped(t, m.AttachedSkipped, tt.skipped)
 			if m.Attached != nil {
+				if m.Attached.From == nil {
+					t.Error("the attached email's From was not read")
+				}
 				checkSkipped(t, m.Attached.AttachedSkipped, tt.nested)
 				if m.Attached.Attached != nil {
 					t.Error("a second level was parsed")
@@ -114,6 +125,10 @@ func TestParseRejectsOtherFiles(t *testing.T) {
 				t.Errorf("err = %v, want %q in it", err, tt.want)
 			}
 		})
+	}
+	m, err := Parse([]byte("\r\n\nFrom: a@b.com\nSubject: x\n\nbody"), Options{})
+	if err != nil || m.From == nil || m.Subject != "x" {
+		t.Errorf("headers after blank lines: %+v, %v", m, err)
 	}
 	// Odd but real: one usual header is enough, however it is written.
 	for _, raw := range []string{"subject : x\n\nbody", "X-A: b\r\n folded\r\nFROM: a@b.com\r\n\r\nbody", "\ufeffX: y\nTo: a@b.com"} {

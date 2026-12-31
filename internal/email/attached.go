@@ -53,43 +53,77 @@ func checkFormat(raw []byte) error {
 // parseAttached reads the email attached to m, the way staff report phishing.
 // Only a single one, one level deep, so the work stays at most double;
 // otherwise it records why none was read. Whoever attached it could have
-// written its Authentication-Results, so a pass there proves nothing. A
-// failure from the trusted server counts: forging one gains a sender nothing.
+// written its Authentication-Results, so a DMARC pass there excuses nothing.
+// A failure from the trusted server counts: forging one can't lower the score.
 func parseAttached(m *Message, env *enmime.Envelope, opts Options, nested bool) {
 	if env.Root == nil {
 		return
 	}
 	parts := env.Root.DepthMatchAll(isAttachedEmail)
+	msgs := env.Root.DepthMatchAll(isOutlookMsg)
+	if len(msgs) > 0 {
+		m.skipAttached(fmt.Sprintf("%d Outlook .msg %s, which can't be read", len(msgs), plural(len(msgs), "file")))
+	}
+	attached := fmt.Sprintf("%d attached %s", len(parts), plural(len(parts), "email"))
 	switch {
 	case len(parts) == 0:
 	case nested:
-		m.AttachedSkipped = fmt.Sprintf("%s inside the attached one", countEmails(len(parts)))
+		m.skipAttached(attached + " inside the attached one")
 	case len(parts) > 1:
-		m.AttachedSkipped = fmt.Sprintf("%s, and only a single one is analyzed", countEmails(len(parts)))
+		m.skipAttached(attached + ", and only a single one is analyzed")
 	default:
 		in, err := parse(parts[0].Content, opts, true)
 		if err != nil {
-			m.AttachedSkipped = "1 attached email could not be read: " + Clip(err.Error(), maxAttachedErrorBytes)
+			m.skipAttached(attached + " could not be read: " + Clip(err.Error(), maxAttachedErrorBytes))
 			return
 		}
 		m.Attached = in
 	}
 }
 
-func countEmails(n int) string {
-	if n == 1 {
-		return "1 attached email"
+func (m *Message) skipAttached(why string) {
+	if m.AttachedSkipped != "" {
+		m.AttachedSkipped += "; "
 	}
-	return fmt.Sprintf("%d attached emails", n)
+	m.AttachedSkipped += why
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return word
+	}
+	return word + "s"
+}
+
+// isEmailType reports whether a part of this type is an email.
+func isEmailType(mtype string) bool {
+	return strings.EqualFold(mtype, "message/rfc822") || strings.EqualFold(mtype, "message/global")
 }
 
 // isAttachedEmail goes by type or by name: some programs attach an .eml as a
-// plain file. A .msg counts, so the report says that it wasn't read.
+// plain file. In a digest, a part with no type is an email (RFC 2046, 5.1.5).
 func isAttachedEmail(p *enmime.Part) bool {
-	switch strings.ToLower(p.ContentType) {
-	case "message/rfc822", "message/global", "application/vnd.ms-outlook":
+	switch {
+	case isEmailType(p.ContentType):
+		return true
+	case p.ContentType == "" && p.Parent != nil && p.Parent.ContentType == "multipart/digest":
 		return true
 	}
-	ext := strings.ToLower(path.Ext(strings.TrimRight(p.FileName, ". ")))
-	return ext == ".eml" || ext == ".msg"
+	return attachedExt(p) == ".eml"
+}
+
+// isOutlookMsg finds the .msg files, which can't be read. They are counted
+// apart, so one doesn't stop a readable email beside it from being analyzed.
+func isOutlookMsg(p *enmime.Part) bool {
+	return !isEmailType(p.ContentType) &&
+		(strings.EqualFold(p.ContentType, "application/vnd.ms-outlook") || attachedExt(p) == ".msg")
+}
+
+// attachedExt is the extension of a part's file name, lowercased. A multipart
+// only holds other parts, so its name means nothing.
+func attachedExt(p *enmime.Part) string {
+	if strings.HasPrefix(p.ContentType, "multipart/") {
+		return ""
+	}
+	return strings.ToLower(path.Ext(strings.TrimRight(p.FileName, ". ")))
 }

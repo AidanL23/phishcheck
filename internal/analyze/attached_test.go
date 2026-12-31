@@ -2,6 +2,7 @@ package analyze_test
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/AidanL23/phishcheck/gen/go/phishcheck/v1"
 	"github.com/AidanL23/phishcheck/internal/analyze"
@@ -120,6 +123,46 @@ func TestHarmlessAttachedEmailHidesNothing(t *testing.T) {
 	r = run(t, forward(outer, strings.NewReplacer("boundary=b", "boundary=c", "--b", "--c").Replace(forward(colleague, noAuthResults))))
 	if n := note(r, "ATTACHED_EMAIL_SKIPPED"); n == "" {
 		t.Error("no note for the nested email")
+	}
+}
+
+// A decoy that scores higher must not push what the other email holds out of
+// the report, and its padding must not either (review of PR #90).
+func TestDecoyKeepsOuterEvidence(t *testing.T) {
+	const auth = "Authentication-Results: mx.example.com; spf=fail; dkim=fail; dmarc=fail\n"
+	var pad strings.Builder
+	for i := range 1100 {
+		fmt.Fprintf(&pad, "https://pad%d.example.org/%s\n", i, strings.Repeat("x", 1900))
+	}
+	decoy := auth + "From: X <x@example.org>\nTo: soc@example.com\nSubject: x\n\n" + pad.String()
+	raw := strings.Replace(forward(colleague, decoy), "Please check this.\n",
+		"See https://paypa1.com/real\n--b\nContent-Disposition: attachment; filename=pay.exe\nContent-Type: application/octet-stream\n\nMZ\n", 1)
+
+	r := run(t, raw)
+	if n := note(r, analyze.AttachedRuleID); !strings.Contains(n, "about the attached one") {
+		t.Fatalf("the decoy should win here, note = %q", n)
+	}
+	if !slices.Contains(r.GetUrls(), "https://paypa1.com/real") {
+		t.Error("the outer email's link is not in urls")
+	}
+	if !slices.ContainsFunc(r.GetAttachments(), func(a *pb.Attachment) bool { return a.GetFilename() == "pay.exe" }) {
+		t.Error("the outer email's attachment is missing")
+	}
+	var sum int32
+	found := false
+	for _, f := range r.GetFindings() {
+		sum += f.GetPoints()
+		found = found || f.GetRuleId() == "URL_LOOKALIKE_DOMAIN" && f.GetPoints() == 0 &&
+			f.GetEvidence() == "outer email: paypa1.com ~ paypal.com"
+	}
+	if !found {
+		t.Error("the outer email's finding is missing")
+	}
+	if sum != r.GetScore() {
+		t.Errorf("points add up to %d, score is %d", sum, r.GetScore())
+	}
+	if len(r.GetUrls()) > 1000 || proto.Size(r) > 3<<20 {
+		t.Errorf("%d urls, %d bytes", len(r.GetUrls()), proto.Size(r))
 	}
 }
 

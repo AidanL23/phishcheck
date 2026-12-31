@@ -15,9 +15,9 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// maxLinks caps the links kept per email. Real mail has tens; tens of
+// MaxLinks caps the links kept per email. Real mail has tens; tens of
 // thousands is an attempt to bloat the report or tie up the rules.
-const maxLinks = 1000
+const MaxLinks = 1000
 
 // bareURL finds http(s) URLs in plain text. (?i) because kits write HTTPS://
 // and clients still link it. The class stops at whitespace, \p{Z} (Unicode
@@ -46,8 +46,8 @@ func parseLinks(m *Message) {
 		m.Links = append(m.Links, extractTextLinks(body)...)
 	}
 
-	if len(m.Links) > maxLinks {
-		m.addParseError("links: found %d, kept at most %d", len(m.Links), maxLinks)
+	if len(m.Links) > MaxLinks {
+		m.addParseError("links: found %d, kept at most %d", len(m.Links), MaxLinks)
 		m.Links = capLinks(m.Links)
 	}
 
@@ -64,7 +64,7 @@ func parseLinks(m *Message) {
 	}
 }
 
-// capLinks cuts links to maxLinks so padding can't choose what is dropped:
+// capLinks cuts links to MaxLinks so padding can't choose what is dropped:
 // exact repeats go first, then anchors and forms (what the reader acts on) are
 // kept ahead of the rest, and images and image-map areas last.
 func capLinks(links []Link) []Link {
@@ -84,7 +84,7 @@ func capLinks(links []Link) []Link {
 		return 1
 	}
 	slices.SortStableFunc(links, func(a, b Link) int { return rank(a) - rank(b) })
-	return links[:min(len(links), maxLinks)]
+	return links[:min(len(links), MaxLinks)]
 }
 
 // cleanHref is the first part of ParseURL: href without the characters a
@@ -264,7 +264,7 @@ func extractTextLinks(s string) []Link {
 	var links []Link
 	var marker v3Marker
 	seen := make(map[string]bool)
-	for pos := 0; len(links) <= maxLinks; {
+	for pos := 0; len(links) <= MaxLinks; {
 		loc := bareURL.FindStringIndex(s[pos:])
 		if loc == nil {
 			break
