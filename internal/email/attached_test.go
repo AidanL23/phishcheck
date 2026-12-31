@@ -55,6 +55,7 @@ func TestParseAttachedEmail(t *testing.T) {
 		{"a digest", strings.Replace(wrap("b", "\r\n"+innerMail), "multipart/mixed", "multipart/digest", 1), true, "", ""},
 		{"a container named .eml", strings.Replace(wrap("b", rfc822(innerMail)), "boundary=b", "boundary=b; name=x.eml", 1), true, "", ""},
 		{"a boundary on the attached email", wrap("b", strings.Replace(rfc822(innerMail), "rfc822", "rfc822; boundary=zz", 1)), true, "", ""},
+		{"a boundary on a plain file", wrap("b", strings.Replace(file("application/octet-stream", "x.eml", innerMail), "octet-stream", "octet-stream; boundary=zz", 1)), true, "", ""},
 		{"an .msg beside it", wrap("b", rfc822(innerMail), file("application/octet-stream", "x.msg", oleHeader), file("application/vnd.ms-outlook", "y", oleHeader)), true, "2 Outlook .msg files", ""},
 		{"several", wrap("b", rfc822(innerMail), rfc822(innerMail)), false, "2 attached emails", ""},
 		{"an Outlook .msg", wrap("b", file("application/vnd.ms-outlook", "x.msg", oleHeader+"rest")), false, ".msg", ""},
@@ -107,6 +108,22 @@ func TestParseAttachedEmailProvesNoPass(t *testing.T) {
 	}
 	if len(in.AuthResults) != 1 || !in.AuthResults[0].Trusted || !in.AuthResults[0].PassUnproven {
 		t.Errorf("AuthResults = %+v, want one from the trusted server, its pass unproven", in.AuthResults)
+	}
+}
+
+// enmime looks for parts in anything with a boundary, and an attachment then
+// had no content to check. A type cut to "multipart" still holds parts.
+func TestStrayBoundary(t *testing.T) {
+	m, err := Parse([]byte(wrap("b", strings.Replace(file("application/pdf", "a.pdf", "MZ program"), "/pdf", "/pdf; boundary=zz", 1))), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Attachments) != 1 || string(m.Attachments[0].Magic) != "MZ progr" {
+		t.Errorf("Attachments = %+v, want one starting with MZ", m.Attachments)
+	}
+	inner := "Content-Type: multipart; boundary=zz\r\n\r\n--zz\r\nContent-Type: text/html\r\n\r\n<a href=http://evil.example.net>x</a>\r\n--zz--"
+	if m, err = Parse([]byte(wrap("b", inner)), Options{}); err != nil || len(m.Links) != 1 {
+		t.Errorf("a part of type \"multipart\": %d links, %v", len(m.Links), err)
 	}
 }
 

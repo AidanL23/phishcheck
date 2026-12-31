@@ -15,6 +15,7 @@ Changes to scores or verdicts are always listed.
 ### Changed
 
 - A file that isn't an email, such as a saved web page, fails with a clear message instead of scoring `CLEAN`. An Outlook `.msg` file fails with advice to save it as `.eml`. (#75)
+- An attachment whose type has a stray `boundary` setting is checked. Before, its content was ignored, so a program named `invoice.pdf` gave no `ATTACHMENT_CONTENT_MISMATCH`. (#75)
 - An email whose file starts with a blank line or a byte order mark has its headers read. Before, its sender and subject were missed, so its score can change. (#75)
 
 ## [0.3.0] - 2026-12-27

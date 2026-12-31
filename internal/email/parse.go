@@ -20,11 +20,12 @@ var parser = enmime.NewParser(
 	enmime.SetCustomParseMediaType(parseMediaType),
 )
 
-// parseMediaType is enmime's own, except that an attached email never has a
-// boundary: with one, enmime looks for parts in it and drops its content.
+// parseMediaType is enmime's own, except that only a multipart has a boundary:
+// enmime looks for parts in anything with one, and drops an attachment's
+// content. A type with no slash, such as a cut "multipart", keeps it.
 func parseMediaType(ctype string) (string, map[string]string, []string, error) {
 	mtype, params, invalid, err := mediatype.Parse(ctype)
-	if isEmailType(mtype) {
+	if strings.Contains(mtype, "/") && !strings.HasPrefix(mtype, "multipart/") {
 		delete(params, "boundary")
 	}
 	return mtype, params, invalid, err

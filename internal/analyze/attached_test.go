@@ -134,9 +134,9 @@ func TestDecoyKeepsOuterEvidence(t *testing.T) {
 	for i := range 1100 {
 		fmt.Fprintf(&pad, "https://pad%d.example.org/%s\n", i, strings.Repeat("x", 1900))
 	}
-	decoy := auth + "From: X <x@example.org>\nTo: soc@example.com\nSubject: x\n\n" + pad.String()
+	decoy := auth + "From: X <x@example.org>\nTo: soc@example.com\nSubject: x\n\nhttps://netf1ix.com/ https://app1e.com/\n" + pad.String()
 	raw := strings.Replace(forward(colleague, decoy), "Please check this.\n",
-		"See https://paypa1.com/real\n--b\nContent-Disposition: attachment; filename=pay.exe\nContent-Type: application/octet-stream\n\nMZ\n", 1)
+		"See https://paypa1.com/real https://amaz0n.com/ https://micros0ft.com/ https://goog1e.com/\n--b\nContent-Disposition: attachment; filename=pay.exe\nContent-Type: application/octet-stream\n\nMZ\n", 1)
 
 	r := run(t, raw)
 	if n := note(r, analyze.AttachedRuleID); !strings.Contains(n, "about the attached one") {
@@ -157,6 +157,16 @@ func TestDecoyKeepsOuterEvidence(t *testing.T) {
 	}
 	if !found {
 		t.Error("the outer email's finding is missing")
+	}
+	// The cap gives the third and fourth 0 points, but they are no less real.
+	n := 0
+	for _, f := range r.GetFindings() {
+		if f.GetRuleId() == "URL_LOOKALIKE_DOMAIN" && strings.HasPrefix(f.GetEvidence(), "outer email: ") {
+			n++
+		}
+	}
+	if n != 4 {
+		t.Errorf("%d of the outer email's 4 lookalike findings are shown", n)
 	}
 	if sum != r.GetScore() {
 		t.Errorf("points add up to %d, score is %d", sum, r.GetScore())

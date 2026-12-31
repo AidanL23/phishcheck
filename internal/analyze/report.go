@@ -70,16 +70,16 @@ func Run(ctx context.Context, raw []byte, deps Deps) (*pb.Report, error) {
 		// one hides nothing. On a tie the attached one is the likelier sample.
 		about, other := "outer", "attached"
 		note := fmt.Sprintf("attached email %d, outer email %d; about the ", inRes.Total, res.Total)
-		otherFs, otherRes, otherURLs, otherAttachments := inFs, inRes, in.URLs(), in.Attachments
+		otherFs, otherURLs, otherAttachments := inFs, in.URLs(), in.Attachments
 		if inRes.Total >= res.Total {
 			about, other = other, about
-			otherFs, otherRes, otherURLs, otherAttachments = fs, res, urls, attachments
+			otherFs, otherURLs, otherAttachments = fs, urls, attachments
 			m, fs, res, urls, attachments = in, inFs, inRes, in.URLs(), in.Attachments
 		}
 		fs = append(fs, attachedNote(note+about+" one", m.From))
 		// The other email's evidence stays in the report, or a decoy that
 		// scores higher would hide the real link (review of PR #90).
-		fs = append(fs, otherFindings(other, otherFs, otherRes.Points)...)
+		fs = append(fs, otherFindings(other, otherFs)...)
 		res.Points = append(res.Points, make([]int32, len(fs)-len(res.Points))...)
 		urls = mergeURLs(urls, otherURLs)
 		attachments = slices.Concat(attachments, otherAttachments)
@@ -126,13 +126,13 @@ func attachedNote(evidence string, from *email.Address) rules.Finding {
 	}
 }
 
-// otherFindings returns what scored in the email the report isn't about, with
-// the evidence marked. The caller gives these 0 points: the score is one
-// email's. Notes are left out, except the one on emails that weren't read.
-func otherFindings(which string, fs []rules.Finding, points []int32) []rules.Finding {
+// otherFindings returns the findings of the email the score isn't from, with
+// the evidence marked, also those the rule cap left at 0 points. The caller gives these 0 points: the score is one
+// email's. Notes are left out, except those that say something is missing.
+func otherFindings(which string, fs []rules.Finding) []rules.Finding {
 	var out []rules.Finding
-	for i, f := range fs {
-		if points[i] > 0 || f.RuleID == "ATTACHED_EMAIL_SKIPPED" {
+	for _, f := range fs {
+		if f.Severity != pb.Severity_SEVERITY_INFO || f.RuleID == "ATTACHED_EMAIL_SKIPPED" || f.RuleID == TruncatedRuleID {
 			f.Evidence = which + " email: " + email.Clip(f.Evidence, maxFieldBytes)
 			out = append(out, f)
 		}
