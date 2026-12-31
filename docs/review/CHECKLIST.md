@@ -69,7 +69,7 @@ How to check: `grep -n 'defer\|os.Exit\|Set(\|HSet\|XAdd' -r cmd internal`.
 The worker reads hostile mail. The CI grep bans only direct `net/http` imports, so the rest is on the review.
 
 - No code under `internal/` or `cmd/worker/` dials, fetches or resolves anything taken from the email. The one exception is DNS for the From and Reply-To domains (Day 5), through the Resolver interface. Link hostnames are never looked up.
-- Attachment content is never opened, extracted, decompressed, executed or written to disk. Only metadata, the hash and the first bytes are kept.
+- Attachment content is never opened, extracted, decompressed, executed or written to disk. Only metadata, the hash and the first bytes are kept. The one exception is a single attached email, which is parsed as text like the outer one.
 - No `os/exec`.
 - Each new or upgraded dependency: what it does with the input, and whether it can make network calls or touch files while doing it.
 

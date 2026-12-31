@@ -19,6 +19,15 @@ The README lists the limitations most likely to matter. This page has the rest: 
 - `<base>` and meta refresh links aren't extracted.
 - A domain split across two nested links isn't compared.
 
+### Attached emails
+
+- Only a single attached email is analyzed, and only one level deep. Several, or one inside another, give an Info note and add no points.
+- The report shows the findings, links and attachments of one of the two emails, the one with the higher score. For the other it gives only the score. To see its findings, save it as its own `.eml`.
+- The attached email's SPF, DKIM and DMARC results are never trusted, so a sample whose only problem is `dmarc=fail` scores 0 when it is forwarded.
+- Two emails that each score 15 stay `CLEAN`, because the scores aren't added.
+- An email inside a `.zip`, a `.msg` or a `winmail.dat` isn't read. Only the `.msg` gives a note.
+- A web page saved as `.mhtml` has email headers, so it is analyzed as an email.
+
 ### Sender names
 
 - A word is read as Latin only if it has at least one Latin letter, and all its other letters are in a short table of Cyrillic, Greek, Armenian, Cherokee and Tai Le lookalikes. So a brand name written entirely in Cyrillic lookalikes, or with a letter outside the table, isn't caught in a display name. In a link's domain, a brand spelled entirely in lookalikes is caught.
@@ -54,6 +63,7 @@ The README lists the limitations most likely to matter. This page has the rest: 
 
 - **Mail sent through a mailing service**, even with SPF, DKIM and DMARC passing. This is most of the 19 of 81 held-back legitimate emails that v0.3.0 flags. Such mail often has a Reply-To on the business's own domain (`REPLY_TO_MISMATCH`), a sending subdomain without its own SPF or MX record (`SENDER_DOMAIN_NO_SPF`, `SENDER_DOMAIN_NO_MX`, `SENDER_DOMAIN_NXDOMAIN`) and a bounce address elsewhere (`RETURN_PATH_MISMATCH`), and two of those are enough. The subdomain exception doesn't help when the service's main domain has no MX record either.
 - **Link text that shows a site while the link goes through a tracker that isn't listed**, or through the sender's own second domain, gets `LINK_TEXT_MISMATCH` (25 points).
+- **An honest email forwarded as an attachment** is judged with no trusted server, which flags more legitimate mail (26 of the 81 held-back emails instead of 19). A bounce that returns the original message is judged on that message too.
 - **"Ledger" is also an ordinary word.** An accounting site such as `ledger.acme-accounting.com` gets `URL_BRAND_IN_UNRELATED_DOMAIN` (10 points). A domain one letter from ledger.com or ledger.fr, such as `pledger.com`, `ledgerx.com` or `leger.fr`, gets `URL_LOOKALIKE_DOMAIN` (25 points).
 - **"Correios" is Portuguese for post.** Another country's post office signing as "Correios de Cabo Verde" gets `DISPLAY_NAME_BRAND_MISMATCH` (10 points). Only Brazil's correios.com.br and Portugal's ctt.pt are listed.
 - **`mercadopago.com.ve` gets `URL_LOOKALIKE_DOMAIN`**, as one letter from mercadopago.com.pe. MercadoLibre left its Venezuelan business in 2017, so it isn't listed among Mercado Pago's country sites.

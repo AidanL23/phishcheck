@@ -6,6 +6,16 @@ Changes to scores or verdicts are always listed.
 
 ## [Unreleased]
 
+### Added
+
+- A phishing email forwarded as an attachment is analyzed. When an email holds one attached email, both are scored, and the report is about the one with the higher score. Such mail scored `CLEAN` before, so scores can rise. The attached email's own SPF, DKIM and DMARC results are never trusted. (#75)
+- `ATTACHED_EMAIL` (Info) says which of the two emails the report is about, and `ATTACHED_EMAIL_SKIPPED` (Info) that an attached email was not analyzed. (#75)
+- `submit-dir` names the files it skipped. (#75)
+
+### Changed
+
+- A file that isn't an email, such as a saved web page, fails with a clear message instead of scoring `CLEAN`. An Outlook `.msg` file fails with advice to save it as `.eml`. (#75)
+
 ## [0.3.0] - 2026-12-27
 
 This release flags far more phishing: 88.2% of 3,868 held-back emails from a phishing collection, up from 65.9% in 0.2.2.

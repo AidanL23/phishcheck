@@ -26,7 +26,8 @@ const maxDNSDomains = 3
 // MaxDNSLookups is the most queries one email can cause: MX, TXT and an
 // address lookup for each domain, plus the registered domain's MX when From
 // is a subdomain. The worker checks that this many lookups at the configured
-// timeout fit inside the job timeout.
+// timeout fit inside the job timeout. With an attached email there are two to
+// check, and analyze.Run halves the timeout of each lookup.
 const MaxDNSLookups = maxDNSDomains*3 + 1
 
 // DNS returns the rules that need the network. They are kept out of All() so

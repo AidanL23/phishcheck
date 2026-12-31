@@ -24,9 +24,18 @@ type Options struct {
 	TrustedAuthserv string // PHISHCHECK_TRUSTED_AUTHSERV; "" trusts no A-R header
 }
 
-// Parse turns raw .eml bytes into a Message. It errors only if the MIME
-// structure is unreadable; smaller problems go into ParseErrors.
+// Parse turns raw .eml bytes into a Message. It errors only if raw is not an
+// email or its MIME structure is unreadable; smaller problems go into ParseErrors.
 func Parse(raw []byte, opts Options) (*Message, error) {
+	return parse(raw, opts, false)
+}
+
+// parse is Parse; nested is true for an attached email, whose own attached
+// emails are not read.
+func parse(raw []byte, opts Options, nested bool) (*Message, error) {
+	if err := checkFormat(raw); err != nil {
+		return nil, err
+	}
 	// Hash before parsing so even a failed parse can be traced to its file.
 	sum := sha256.Sum256(raw)
 	m := &Message{RawSHA256: hex.EncodeToString(sum[:])}
@@ -75,6 +84,7 @@ func Parse(raw []byte, opts Options) (*Message, error) {
 	}
 
 	parseAttachments(m, env)
+	parseAttached(m, env, nested)
 	// Before the UTF-8 pass: link hrefs and text come straight from the HTML.
 	parseLinks(m)
 

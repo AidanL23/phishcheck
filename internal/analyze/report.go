@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -48,14 +49,31 @@ func Run(ctx context.Context, raw []byte, deps Deps) (*pb.Report, error) {
 		return nil, errors.New(email.Clip(msg, maxErrorBytes))
 	}
 
-	// Offline rules first, then DNS.
-	rs := slices.Concat(rules.All(), rules.DNS(deps.Resolver, deps.DNSTimeout))
-	fs, err := Findings(ctx, m, rs) // deduped and capped
+	sha := m.RawSHA256 // of the file submitted, whichever email the report is about
+	if m.Attached != nil {
+		deps.DNSTimeout /= 2 // twice the lookups in the same job timeout
+	}
+	fs, res, err := score(ctx, m, deps)
 	if err != nil {
 		return nil, err
 	}
-	// Score before sorting: Points[i] belongs to fs[i].
-	res := rules.Score(fs)
+	if in := m.Attached; in != nil {
+		inFs, inRes, err := score(ctx, in, deps)
+		if err != nil {
+			return nil, err
+		}
+		// The higher score wins, so attaching a harmless email to a phishing
+		// one hides nothing. On a tie the attached one is the likelier sample.
+		about, from := "outer", m.From
+		if inRes.Total >= res.Total {
+			about, from = "attached", in.From
+		}
+		note := attachedNote(about, from, inRes.Total, res.Total)
+		if about == "attached" {
+			m, fs, res = in, inFs, inRes
+		}
+		fs, res.Points = append(fs, note), append(res.Points, 0)
+	}
 
 	return &pb.Report{
 		Verdict:       res.Verdict,
@@ -64,9 +82,38 @@ func Run(ctx context.Context, raw []byte, deps Deps) (*pb.Report, error) {
 		Urls:          m.URLs(), // already unique and clipped
 		Attachments:   reportAttachments(m.Attachments),
 		ReceivedChain: reportHops(m.Received),
-		Sha256:        m.RawSHA256,
+		Sha256:        sha,
 		AnalyzedAt:    timestamppb.Now(),
 	}, nil
+}
+
+// score runs every rule on one email: offline rules first, then DNS.
+// Points[i] of the result belongs to finding i, so score before sorting.
+func score(ctx context.Context, m *email.Message, deps Deps) ([]rules.Finding, rules.Result, error) {
+	rs := slices.Concat(rules.All(), rules.DNS(deps.Resolver, deps.DNSTimeout))
+	fs, err := Findings(ctx, m, rs) // deduped and capped
+	if err != nil {
+		return nil, rules.Result{}, err
+	}
+	return fs, rules.Score(fs), nil
+}
+
+// AttachedRuleID marks the note saying which of two emails the report is
+// about. Run makes it, not a rule, because it needs both scores.
+const AttachedRuleID = "ATTACHED_EMAIL"
+
+func attachedNote(about string, from *email.Address, attached, outer int32) rules.Finding {
+	sender := "an unreadable sender"
+	if from != nil && from.Address != "" {
+		sender = email.Clip(from.Address, maxFieldBytes)
+	}
+	return rules.Finding{
+		RuleID:   AttachedRuleID,
+		Severity: pb.Severity_SEVERITY_INFO,
+		Description: "Another email is attached to the submitted one. Both were analyzed, and the report is about the one " +
+			"with the higher score. The attached email's own SPF, DKIM and DMARC results are never trusted",
+		Evidence: fmt.Sprintf("attached email %d, outer email %d; about the %s one, from %s", attached, outer, about, sender),
+	}
 }
 
 // reportFindings converts to proto and sorts by severity (HIGH first), then
